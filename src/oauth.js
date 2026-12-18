@@ -138,7 +138,7 @@ function codeStore(env, codeHash) {
   return env.TOPDESK_CONNECTIONS.getByName("oauth-code:" + codeHash);
 }
 
-async function fetchCimdClient(url) {
+async function fetchCimdClient(url, clientId) {
   let response;
   try {
     response = await fetch(url.href, {
@@ -162,7 +162,7 @@ async function fetchCimdClient(url) {
     return null;
   }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
-  if (doc.client_id !== url.href) return null;
+  if (doc.client_id !== clientId) return null;
   if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0 || doc.redirect_uris.length > 20) return null;
   if (!doc.redirect_uris.every(isValidRedirectUri)) return null;
   const authMethod = doc.token_endpoint_auth_method ?? "none";
@@ -186,7 +186,7 @@ export async function resolveClient(env, clientId, serverOrigin) {
   if (typeof clientId !== "string" || !clientId) return null;
   if (clientId.startsWith("https://")) {
     const url = parseCimdUrl(clientId, serverOrigin);
-    return url ? fetchCimdClient(url) : null;
+    return url ? fetchCimdClient(url, clientId) : null;
   }
   if (/^dcr_[a-zA-Z0-9_-]{20,64}$/.test(clientId) && storageReady(env)) {
     const record = await clientStore(env, clientId).getOAuthClient();
