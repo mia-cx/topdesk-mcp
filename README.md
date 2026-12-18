@@ -60,6 +60,7 @@ for (const pageStart of [0, 10]) {
     query: { pageStart, pageSize: 10 }
   });
   if (!page.ok) throw new Error("TOPdesk returned " + page.status);
+  if (page.status === 204) break;
   incidents.push(...page.data.map(({ number, briefDescription }) => ({ number, briefDescription })));
   if (page.data.length < 10) break;
 }
@@ -76,7 +77,7 @@ Scripts have 20 combined calls, a 48 MiB interpreter heap, 1.5 seconds per unint
 - **Bodies** use the first advertised media type, with JSON for wildcards. Supply `contentType` to select another. Pass JSON Patch as an array and XML or plain text as a string.
 - **Files** use multipart fields such as `"body":{"file":{"filename":"note.txt","type":"text/plain","base64":"SGk="}}`. Arrays repeat a part. Binary responses provide `data.base64`. Set `binary:true` to preserve exact bytes for any download.
 - **GraphQL** uses `{"operation":"POST /tas/api/knowledgeBase/public","body":"{ languages { id name } }"}` with a Self-Service Portal account.
-- **Reporting** uses `{"operation":"GET /services/reporting/v2/odata/Incidents","query":{"$top":5,"$select":"id,number"}}`. Inspect `GET /services/reporting/v2/odata` and its `/$metadata` route for the tenant's tables. Use `GET /services/reporting/v2/odata/{resource}` for tenant-specific or nested paths. [OData access](https://docs.topdesk.com/en/connecting-a-bi-tool-to-the-topdesk-odata-feed.html)
+- **Reporting** uses `{"operation":"GET /services/reporting/v2/odata/Incidents","query":{"$top":5,"$select":"id,incidentNumber"}}`. Inspect `GET /services/reporting/v2/odata` and its `/$metadata` route for the tenant's tables. Use `GET /services/reporting/v2/odata/{resource}` for tenant-specific or nested paths. [OData access](https://docs.topdesk.com/en/connecting-a-bi-tool-to-the-topdesk-odata-feed.html)
 
 ## Authentication options
 

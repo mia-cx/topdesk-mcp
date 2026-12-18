@@ -67,13 +67,13 @@ test("search resolves the schema for a write and preserves both Knowledge Base l
 test("OData query parameters, conditional headers and opaque download bytes round-trip", async () => {
   const call = createClient(env, async (url, init) => {
     assert.equal(url.pathname, "/services/reporting/v2/odata/Incidents");
-    assert.equal(url.searchParams.get("$filter"), "number eq 'A + B'");
+    assert.equal(url.searchParams.get("$filter"), "incidentNumber eq 'A + B'");
     assert.equal(init.headers.get("if-none-match"), '"abc"');
     return new Response("{}", { headers: { "content-type": "application/json", etag: '"xyz"' } });
   });
   const result = await call({
     operation: "GET /services/reporting/v2/odata/Incidents",
-    query: { $filter: "number eq 'A + B'" },
+    query: { $filter: "incidentNumber eq 'A + B'" },
     headers: { "If-None-Match": '"abc"' },
     binary: true
   });
