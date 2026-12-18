@@ -1,315 +1,274 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 import { orgStore, storageReady } from "./worker-connections.js";
+import { adminSession, listUserMemberships, orgId as orgIdPattern } from "./workos.js";
 
 const flowCookie = "__Host-topdesk-oauth";
+const topdeskConnectCookie = "__Host-topdesk-connect";
+const dcrClientPrefix = "dcr_";
+const accessTokenPrefix = "tdm_";
+const refreshTokenPrefix = "tdr_";
+const authCodeMaxAge = 120;
 const flowMaxAge = 600;
-const codeTtlMs = 300_000;
-const refreshTtlMs = 60 * 86400 * 1000;
+const accessTokenMaxAge = 3600;
+const refreshTokenMaxAge = 30 * 24 * 3600;
+const topdeskRefreshLeewayMs = 60_000;
 const maxCimdBytes = 65536;
-const maxRegisterBytes = 16384;
-const dcrClientId = /^dcr_[\w-]{20,64}$/;
-const pkceChallenge = /^[A-Za-z0-9_-]{43,128}$/;
-const pkceVerifier = /^[A-Za-z0-9._~-]{43,128}$/;
-const forbiddenSchemes = new Set(["http:", "javascript:", "data:", "vbscript:", "file:", "blob:", "about:"]);
-const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const authMethods = new Set(["none", "client_secret_post", "client_secret_basic"]);
-const supportedGrants = new Set(["authorization_code", "refresh_token"]);
+const maxDcrBytes = 16384;
+const defaultScope = "topdesk";
+const allowedGrantTypes = new Set(["authorization_code", "refresh_token"]);
 
-function corsHeaders(extra = {}) {
-  return {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
-    "Cache-Control": "no-store",
-    ...extra
-  };
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version"
+};
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...corsHeaders,
+      ...extraHeaders
+    }
+  });
+}
+
+function oauthError(error, description, status = 400, extraHeaders = {}) {
+  return json({ error, ...(description && { error_description: description }) }, status, extraHeaders);
 }
 
 export function oauthPreflight() {
-  return new Response(null, { status: 204, headers: corsHeaders() });
-}
-
-function jsonResponse(data, status = 200, extra = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: corsHeaders({ "Content-Type": "application/json", ...extra })
-  });
-}
-
-function oauthError(error, description, status = 400) {
-  return jsonResponse({ error, ...(description && { error_description: description }) }, status);
+  return new Response(null, { status: 204, headers: corsHeaders });
 }
 
 export function protectedResourceMetadata(origin) {
-  return jsonResponse({
+  return json({
     resource: origin + "/mcp",
     authorization_servers: [origin],
     bearer_methods_supported: ["header"],
-    scopes_supported: ["topdesk"]
-  });
+    scopes_supported: [defaultScope]
+  }, 200, { "Cache-Control": "public, max-age=300" });
 }
 
 export function authorizationServerMetadata(origin) {
-  return jsonResponse({
+  return json({
     issuer: origin,
     authorization_endpoint: origin + "/oauth/authorize",
     token_endpoint: origin + "/oauth/token",
     registration_endpoint: origin + "/oauth/register",
     response_types_supported: ["code"],
-    response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
-    code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
-    scopes_supported: ["topdesk"],
+    code_challenge_methods_supported: ["S256"],
+    scopes_supported: [defaultScope],
     client_id_metadata_document_supported: true
-  });
+  }, 200, { "Cache-Control": "public, max-age=300" });
 }
 
 export function unauthorizedResponse(origin, error) {
-  const parts = [];
-  if (error) parts.push('error="' + error + '"');
-  parts.push('resource_metadata="' + origin + '/.well-known/oauth-protected-resource"');
-  return new Response("Unauthorized", {
+  const parts = [`resource_metadata="${origin}/.well-known/oauth-protected-resource"`];
+  if (error) parts.push(`error="${error}"`);
+  return new Response(null, {
     status: 401,
     headers: {
-      "WWW-Authenticate": "Bearer " + parts.join(", "),
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      "WWW-Authenticate": "Bearer " + parts.join(", ")
     }
   });
 }
 
-function isPrivateOrLiteralHost(hostname) {
-  const host = hostname.toLowerCase();
-  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
-    return true;
-  }
-  if (host.startsWith("[") || host.includes(":")) return true;
-  if (/^\d+(?:\.\d+){3}$/.test(host)) return true;
+function isIpv4Literal(host) {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+}
+
+function isPrivateOrLocalHost(host) {
+  const lower = host.toLowerCase();
+  if (lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local") ||
+      lower.endsWith(".internal") || lower.endsWith(".invalid")) return true;
+  if (lower.startsWith("[") || lower.includes(":")) return true;
+  if (isIpv4Literal(lower)) return true;
   return false;
 }
 
 export function isValidRedirectUri(value) {
-  if (typeof value !== "string" || !value || value.length > 2048) return false;
-  const parsed = URL.parse(value);
-  if (!parsed || parsed.hash) return false;
-  if (parsed.protocol === "https:") return Boolean(parsed.hostname);
-  if (parsed.protocol === "http:") return loopbackHosts.has(parsed.hostname.toLowerCase());
-  return !forbiddenSchemes.has(parsed.protocol) && /^[a-z][a-z0-9+.-]*:$/.test(parsed.protocol);
+  if (typeof value !== "string" || value.length > 2048) return false;
+  const url = URL.parse(value);
+  if (!url || url.hash) return false;
+  if (url.protocol === "https:") return Boolean(url.hostname);
+  if (url.protocol === "http:") {
+    return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  }
+  if (/^[a-z][a-z0-9+.-]*:$/.test(url.protocol)) {
+    return !["javascript:", "data:", "file:", "blob:", "vbscript:"].includes(url.protocol);
+  }
+  return false;
 }
 
 export function parseCimdUrl(clientId, serverOrigin) {
-  if (typeof clientId !== "string" || clientId.length > 2048 || !clientId.startsWith("https://")) return null;
-  if (/[\\\u0000-\u001f]/.test(clientId)) return null;
-  const parsed = URL.parse(clientId);
-  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash) return null;
-  if (parsed.origin === serverOrigin) return null;
-  if (isPrivateOrLiteralHost(parsed.hostname)) return null;
-  if (!parsed.pathname || parsed.pathname === "/") return null;
-  const rawPath = clientId.slice(parsed.origin.length).split(/[?#]/)[0];
-  if (rawPath.split("/").some(seg => seg === "." || seg === "..")) return null;
-  return parsed;
+  if (typeof clientId !== "string" || clientId.length > 2048) return null;
+  const url = URL.parse(clientId);
+  if (!url || url.protocol !== "https:") return null;
+  if (url.username || url.password || url.hash) return null;
+  if (!url.pathname || url.pathname === "/") return null;
+  if (serverOrigin && url.origin === serverOrigin) return null;
+  if (isPrivateOrLocalHost(url.hostname)) return null;
+  return url;
 }
 
-async function readLimitedJson(response, limit) {
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const chunks = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return null;
+function parseGrantTypes(raw) {
+  if (raw === undefined) return ["authorization_code", "refresh_token"];
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 4) return null;
+  const seen = new Set();
+  for (const grant of raw) {
+    if (typeof grant !== "string" || !allowedGrantTypes.has(grant)) return null;
+    seen.add(grant);
   }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return null;
-  }
+  if (!seen.has("authorization_code")) return null;
+  return [...seen];
 }
 
-async function fetchCimdClient(clientId, serverOrigin) {
-  const parsed = parseCimdUrl(clientId, serverOrigin);
-  if (!parsed) return null;
+function clientStore(env, clientId) {
+  return env.TOPDESK_CONNECTIONS.getByName("oauth-client:" + clientId);
+}
+
+function codeStore(env, codeHash) {
+  return env.TOPDESK_CONNECTIONS.getByName("oauth-code:" + codeHash);
+}
+
+async function fetchCimdClient(url) {
   let response;
   try {
-    response = await fetch(parsed.href, {
+    response = await fetch(url.href, {
       method: "GET",
-      headers: { Accept: "application/json" },
       redirect: "manual",
-      signal: AbortSignal.timeout(5000)
+      signal: AbortSignal.timeout(5000),
+      headers: { Accept: "application/json" }
     });
   } catch {
     return null;
   }
-  if (!response.ok) {
-    await response.body?.cancel();
+  if (!response.ok) return null;
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxCimdBytes) return null;
+  const text = await response.text();
+  if (text.length > maxCimdBytes) return null;
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
     return null;
   }
-  const doc = await readLimitedJson(response, maxCimdBytes);
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
-  if (doc.client_id !== clientId) return null;
+  if (doc.client_id !== url.href) return null;
   if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0 || doc.redirect_uris.length > 20) return null;
   if (!doc.redirect_uris.every(isValidRedirectUri)) return null;
-  if (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== "none") return null;
-  if (doc.grant_types !== undefined && (!Array.isArray(doc.grant_types) || !doc.grant_types.includes("authorization_code"))) {
-    return null;
-  }
-  if (doc.response_types !== undefined && (!Array.isArray(doc.response_types) || !doc.response_types.includes("code"))) {
-    return null;
-  }
-  const name = typeof doc.client_name === "string" && doc.client_name.trim()
+  const authMethod = doc.token_endpoint_auth_method ?? "none";
+  if (authMethod !== "none") return null;
+  const grantTypes = parseGrantTypes(doc.grant_types);
+  if (!grantTypes) return null;
+  const clientName = typeof doc.client_name === "string" && doc.client_name.trim()
     ? doc.client_name.trim().slice(0, 120)
-    : parsed.hostname;
+    : url.hostname;
   return {
-    clientId,
-    clientName: name,
+    clientId: doc.client_id,
+    clientName,
     redirectUris: doc.redirect_uris,
     authMethod: "none",
-    cimd: true
+    grantTypes,
+    kind: "cimd"
   };
 }
 
 export async function resolveClient(env, clientId, serverOrigin) {
   if (typeof clientId !== "string" || !clientId) return null;
-  if (clientId.startsWith("https://")) return fetchCimdClient(clientId, serverOrigin);
-  if (dcrClientId.test(clientId) && storageReady(env)) {
-    return env.TOPDESK_CONNECTIONS.getByName("oauth-client:" + clientId).getOAuthClient();
+  if (clientId.startsWith("https://")) {
+    const url = parseCimdUrl(clientId, serverOrigin);
+    return url ? fetchCimdClient(url) : null;
+  }
+  if (/^dcr_[a-zA-Z0-9_-]{20,64}$/.test(clientId) && storageReady(env)) {
+    const record = await clientStore(env, clientId).getOAuthClient();
+    if (!record || record.clientId !== clientId) return null;
+    return {
+      ...record,
+      grantTypes: Array.isArray(record.grantTypes) ? record.grantTypes : ["authorization_code", "refresh_token"],
+      kind: "dcr"
+    };
   }
   return null;
 }
 
 export async function handleRegister(request, env) {
   if (request.method === "OPTIONS") return oauthPreflight();
-  if (request.method !== "POST") return new Response(null, { status: 405, headers: corsHeaders({ Allow: "POST, OPTIONS" }) });
-  if (!storageReady(env)) return oauthError("server_error", "OAuth storage is not configured.", 503);
-  const body = await readLimitedJson(request, maxRegisterBytes);
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST, OPTIONS" } });
+  if (!storageReady(env)) return oauthError("server_error", "OAuth storage unavailable", 503);
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxDcrBytes) {
+    return oauthError("invalid_client_metadata", "Registration payload too large");
+  }
+  const text = await request.text();
+  if (text.length > maxDcrBytes) return oauthError("invalid_client_metadata", "Registration payload too large");
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return oauthError("invalid_client_metadata", "Expected JSON body");
+  }
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return oauthError("invalid_client_metadata", "Request body must be a JSON object.");
+    return oauthError("invalid_client_metadata", "Expected JSON object");
   }
-  const { redirect_uris: redirectUris } = body;
-  if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > 20 || !redirectUris.every(isValidRedirectUri)) {
-    return oauthError("invalid_redirect_uri", "redirect_uris must be a non-empty list of valid HTTPS, loopback, or native app URIs.");
+  const redirectUris = body.redirect_uris;
+  if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > 20 ||
+      !redirectUris.every(isValidRedirectUri)) {
+    return oauthError("invalid_redirect_uri", "Provide one or more valid redirect_uris");
   }
-  const authMethod = body.token_endpoint_auth_method ?? "none";
-  if (typeof authMethod !== "string" || !authMethods.has(authMethod)) {
-    return oauthError("invalid_client_metadata", "Unsupported token_endpoint_auth_method.");
+  const authMethod = body.token_endpoint_auth_method ?? "client_secret_basic";
+  if (!["none", "client_secret_post", "client_secret_basic"].includes(authMethod)) {
+    return oauthError("invalid_client_metadata", "Unsupported token_endpoint_auth_method");
   }
-  const grantTypes = body.grant_types ?? ["authorization_code", "refresh_token"];
-  if (!Array.isArray(grantTypes) || !grantTypes.includes("authorization_code") || !grantTypes.every(g => supportedGrants.has(g))) {
-    return oauthError("invalid_client_metadata", "Unsupported grant_types.");
-  }
-  const responseTypes = body.response_types ?? ["code"];
-  if (!Array.isArray(responseTypes) || responseTypes.length !== 1 || responseTypes[0] !== "code") {
-    return oauthError("invalid_client_metadata", "Unsupported response_types.");
+  const grantTypes = parseGrantTypes(body.grant_types);
+  if (!grantTypes) {
+    return oauthError("invalid_client_metadata", "Unsupported grant_types");
   }
   const clientName = typeof body.client_name === "string" && body.client_name.trim()
     ? body.client_name.trim().slice(0, 120)
     : "MCP client";
-  const clientId = "dcr_" + randomToken().slice(0, 32);
-  const issuedAt = Math.floor(Date.now() / 1000);
-  const clientSecret = authMethod === "none" ? undefined : randomToken();
-  const secretHash = clientSecret ? base64url(await digest(clientSecret)) : undefined;
-  const record = {
+  const clientId = dcrClientPrefix + randomToken();
+  const createdAt = Math.floor(Date.now() / 1000);
+  let clientSecret;
+  let secretHash = null;
+  if (authMethod !== "none") {
+    clientSecret = randomToken();
+    secretHash = base64url(await digest(clientSecret));
+  }
+  await clientStore(env, clientId).saveOAuthClient({
     clientId,
     clientName,
     redirectUris,
     authMethod,
     grantTypes,
-    responseTypes,
-    ...(secretHash && { secretHash }),
-    issuedAt
-  };
-  await env.TOPDESK_CONNECTIONS.getByName("oauth-client:" + clientId).saveOAuthClient(record);
-  return jsonResponse({
+    secretHash,
+    createdAt
+  });
+  return json({
     client_id: clientId,
-    client_id_issued_at: issuedAt,
     ...(clientSecret && { client_secret: clientSecret, client_secret_expires_at: 0 }),
+    client_id_issued_at: createdAt,
     client_name: clientName,
     redirect_uris: redirectUris,
     grant_types: grantTypes,
-    response_types: responseTypes,
+    response_types: ["code"],
     token_endpoint_auth_method: authMethod
   }, 201);
 }
 
-function normalizeResource(resource, origin) {
-  if (!resource) return origin + "/mcp";
+function isValidResource(resource, origin) {
+  if (!resource) return true;
   const parsed = URL.parse(resource);
-  if (!parsed || parsed.origin !== origin || parsed.search || parsed.hash) return null;
-  const path = parsed.pathname.replace(/\/+$/, "");
-  if (path !== "" && path !== "/mcp") return null;
-  return origin + "/mcp";
-}
-
-export function redirectWithParams(redirectUri, params) {
-  const target = new URL(redirectUri);
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== "") target.searchParams.set(key, value);
-  }
-  return target.href;
-}
-
-export async function validateAuthorizeRequest(env, url) {
-  if (!storageReady(env)) return { status: 503, errorPage: "OAuth is unavailable on this server." };
-  const params = url.searchParams;
-  const clientId = params.get("client_id");
-  const redirectUri = params.get("redirect_uri");
-  const state = params.get("state") ?? undefined;
-  const client = await resolveClient(env, clientId, url.origin);
-  if (!client || !redirectUri || !client.redirectUris.includes(redirectUri)) {
-    return { status: 400, errorPage: "Unknown OAuth client or redirect URI." };
-  }
-  if (params.get("response_type") !== "code") {
-    return { redirectError: redirectWithParams(redirectUri, { error: "unsupported_response_type", state }) };
-  }
-  const codeChallenge = params.get("code_challenge");
-  if (!codeChallenge || !pkceChallenge.test(codeChallenge) || params.get("code_challenge_method") !== "S256") {
-    return {
-      redirectError: redirectWithParams(redirectUri, {
-        error: "invalid_request",
-        error_description: "PKCE with S256 is required.",
-        state
-      })
-    };
-  }
-  const resource = normalizeResource(params.get("resource"), url.origin);
-  if (!resource) {
-    return {
-      redirectError: redirectWithParams(redirectUri, {
-        error: "invalid_target",
-        error_description: "Invalid resource indicator.",
-        state
-      })
-    };
-  }
-  return {
-    flow: {
-      clientId: client.clientId,
-      clientName: client.clientName,
-      redirectUri,
-      state,
-      codeChallenge,
-      resource,
-      scope: "topdesk",
-      nonce: randomToken()
-    }
-  };
+  if (!parsed || parsed.hash) return false;
+  return parsed.href === origin + "/mcp" || parsed.href === origin + "/";
 }
 
 function readCookie(request, name) {
@@ -322,6 +281,7 @@ function formatCookie(name, value, maxAge) {
 }
 
 export const oauthFlowCookieName = flowCookie;
+export const topdeskConnectCookieName = topdeskConnectCookie;
 
 export function sealOAuthFlow(env, flow) {
   return seal(env.TOPDESK_STORAGE_PASSWORD, flowCookie, {
@@ -332,261 +292,422 @@ export function sealOAuthFlow(env, flow) {
 
 export async function readOAuthFlowCookie(request, env) {
   if (!storageReady(env)) return null;
-  const data = await open(env.TOPDESK_STORAGE_PASSWORD, flowCookie, readCookie(request, flowCookie));
+  const raw = readCookie(request, flowCookie);
+  const data = await open(env.TOPDESK_STORAGE_PASSWORD, flowCookie, raw);
   return data?.expires > Date.now() ? data : null;
 }
 
-export function clearOAuthFlowCookie() {
-  return formatCookie(flowCookie, "", 0);
+export function redirectWithParams(redirectUri, params) {
+  const url = new URL(redirectUri);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
+  }
+  return url.href;
 }
 
-async function exchangeTopdeskToken(creds, formParams) {
-  const body = new URLSearchParams({
-    ...formParams,
-    client_id: creds.TOPDESK_CLIENT_ID,
-    client_secret: creds.TOPDESK_CLIENT_SECRET
-  });
-  const response = await fetch(creds.TOPDESK_URL + "/oauth/token", {
-    method: "POST",
-    redirect: "manual",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body,
-    signal: AbortSignal.timeout(15000)
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    return null;
+export async function validateAuthorizeRequest(env, url) {
+  if (!storageReady(env)) {
+    return { errorPage: "OAuth is unavailable on this server.", status: 503 };
   }
-  const data = await response.json().catch(() => null);
-  if (!data || typeof data.access_token !== "string" || !data.access_token) return null;
-  const expiresIn = Number.isSafeInteger(data.expires_in) && data.expires_in > 0 ? data.expires_in : 900;
+  const params = url.searchParams;
+  const clientId = params.get("client_id");
+  const redirectUri = params.get("redirect_uri");
+  const responseType = params.get("response_type");
+  const codeChallenge = params.get("code_challenge");
+  const codeChallengeMethod = params.get("code_challenge_method");
+  const state = params.get("state") ?? "";
+  const scope = params.get("scope") ?? defaultScope;
+  const resource = params.get("resource") ?? "";
+
+  if (!clientId) return { errorPage: "Missing client_id.", status: 400 };
+  const client = await resolveClient(env, clientId, url.origin);
+  if (!client) return { errorPage: "Unknown or invalid OAuth client.", status: 400 };
+  if (!redirectUri || !client.redirectUris.includes(redirectUri)) {
+    return { errorPage: "Redirect URI does not match this OAuth client.", status: 400 };
+  }
+  if (responseType !== "code") {
+    return {
+      redirectError: redirectWithParams(redirectUri, {
+        error: "unsupported_response_type",
+        error_description: "Only response_type=code is supported.",
+        state
+      })
+    };
+  }
+  if (!codeChallenge || !/^[a-zA-Z0-9_-]{43,128}$/.test(codeChallenge) || codeChallengeMethod !== "S256") {
+    return {
+      redirectError: redirectWithParams(redirectUri, {
+        error: "invalid_request",
+        error_description: "PKCE with S256 is required.",
+        state
+      })
+    };
+  }
+  if (!isValidResource(resource, url.origin)) {
+    return {
+      redirectError: redirectWithParams(redirectUri, {
+        error: "invalid_target",
+        error_description: "Resource does not match this MCP server.",
+        state
+      })
+    };
+  }
   return {
-    accessToken: data.access_token,
-    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : undefined,
-    expiresIn
+    flow: {
+      clientId: client.clientId,
+      clientName: client.clientName,
+      redirectUri,
+      codeChallenge,
+      state,
+      scope,
+      resource,
+      nonce: randomToken()
+    }
   };
 }
 
-export async function handleOAuthCallback(request, env, url) {
-  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  const headers = new Headers({
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "same-origin",
-    "Set-Cookie": clearOAuthFlowCookie()
-  });
-  const flow = await readOAuthFlowCookie(request, env);
-  const state = url.searchParams.get("state");
-  if (!flow || !flow.upstreamState || !flow.orgId || state !== flow.upstreamState) {
-    return new Response("Invalid or expired OAuth sign-in session. Start again from your MCP client.", {
-      status: 400, headers
-    });
-  }
-  const redirectBack = params => {
-    headers.set("Location", redirectWithParams(flow.redirectUri, { ...params, state: flow.state }));
-    return new Response(null, { status: 302, headers });
-  };
-  const upstreamError = url.searchParams.get("error");
-  if (upstreamError) {
-    return redirectBack({
-      error: "access_denied",
-      error_description: url.searchParams.get("error_description") ?? "TOPdesk authorization was cancelled."
-    });
-  }
-  const topdeskCode = url.searchParams.get("code");
-  if (!topdeskCode) {
-    return redirectBack({ error: "access_denied", error_description: "Missing TOPdesk authorization code." });
-  }
-  const creds = await orgStore(env, flow.orgId).getOrgCredentials(flow.orgId);
-  if (!creds) {
-    return redirectBack({ error: "server_error", error_description: "TOPdesk environment is no longer configured." });
-  }
-  let tokens;
-  try {
-    tokens = await exchangeTopdeskToken(creds, {
-      grant_type: "authorization_code",
-      code: topdeskCode,
-      redirect_uri: url.origin + "/oauth/callback"
-    });
-  } catch {
-    tokens = null;
-  }
-  if (!tokens) {
-    return redirectBack({ error: "server_error", error_description: "TOPdesk token exchange failed." });
-  }
-  const mcpCode = randomToken();
-  const codeHash = base64url(await digest(mcpCode));
-  const sealedPayload = await seal(env.TOPDESK_STORAGE_PASSWORD, "oauth-code:" + codeHash, {
+export async function issueAuthorizationCode(env, flow, userId, orgId) {
+  const code = randomToken();
+  const codeHash = base64url(await digest(code));
+  const expiresAt = Date.now() + authCodeMaxAge * 1000;
+  const sealedRecord = await seal(env.TOPDESK_STORAGE_PASSWORD, "oauth-code:" + codeHash, {
     clientId: flow.clientId,
     redirectUri: flow.redirectUri,
     codeChallenge: flow.codeChallenge,
     resource: flow.resource,
-    scope: flow.scope,
-    orgId: creds.orgId,
-    tenantUrl: creds.TOPDESK_URL,
-    topdeskAccessToken: tokens.accessToken,
-    topdeskRefreshToken: tokens.refreshToken,
-    topdeskExpiresIn: tokens.expiresIn
+    scope: flow.scope || defaultScope,
+    userId,
+    orgId
   });
-  await env.TOPDESK_CONNECTIONS.getByName("oauth-code:" + codeHash).saveOAuthCode(sealedPayload, Date.now() + codeTtlMs);
-  return redirectBack({ code: mcpCode });
+  await codeStore(env, codeHash).saveOAuthCode(sealedRecord, expiresAt);
+  return code;
 }
 
-function extractClientAuth(request, form) {
-  const auth = request.headers.get("Authorization");
-  if (auth && /^Basic\s+/i.test(auth)) {
-    try {
-      const decoded = Buffer.from(auth.replace(/^Basic\s+/i, "").trim(), "base64").toString("utf8");
-      const sep = decoded.indexOf(":");
-      if (sep > 0) {
-        return {
-          clientId: decodeURIComponent(decoded.slice(0, sep)),
-          clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-          method: "client_secret_basic"
-        };
-      }
-    } catch {
-      return { invalid: true };
-    }
-    return { invalid: true };
-  }
-  const clientId = form.get("client_id");
-  const clientSecret = form.get("client_secret");
-  return {
-    clientId: typeof clientId === "string" ? clientId : "",
-    clientSecret: typeof clientSecret === "string" && clientSecret ? clientSecret : undefined,
-    method: clientSecret ? "client_secret_post" : "none"
-  };
-}
-
-async function verifyTokenClient(env, auth, expectedClientId) {
-  if (auth.invalid || !auth.clientId || auth.clientId !== expectedClientId) return false;
-  if (expectedClientId.startsWith("https://")) {
-    return auth.clientSecret === undefined;
-  }
-  if (!dcrClientId.test(expectedClientId)) return false;
-  const client = await env.TOPDESK_CONNECTIONS.getByName("oauth-client:" + expectedClientId).getOAuthClient();
-  if (!client) return false;
-  if (client.authMethod === "none") return auth.clientSecret === undefined;
-  if (!auth.clientSecret || !client.secretHash) return false;
-  const actual = await digest(auth.clientSecret);
-  const expected = Buffer.from(client.secretHash, "base64url");
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
-
-async function issueMcpTokens(env, { orgId, tenantUrl, clientId, topdeskAccessToken, topdeskRefreshToken, topdeskExpiresIn }) {
-  const accessToken = "tdm_" + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-access-token", {
+export async function startTopdeskConnect(env, userId, orgId, origin) {
+  const creds = await orgStore(env, orgId).getOrgCredentials(orgId);
+  if (!creds) return null;
+  const state = randomToken();
+  const cookieValue = await seal(env.TOPDESK_STORAGE_PASSWORD, topdeskConnectCookie, {
+    userId,
     orgId,
-    tenantUrl,
-    clientId,
-    topdeskAccessToken,
-    exp: Date.now() + topdeskExpiresIn * 1000
+    state,
+    expires: Date.now() + flowMaxAge * 1000
   });
-  const refreshToken = topdeskRefreshToken
-    ? "tdr_" + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-refresh-token", {
-      orgId,
-      tenantUrl,
-      clientId,
-      topdeskRefreshToken,
-      exp: Date.now() + refreshTtlMs
-    })
-    : undefined;
-  return jsonResponse({
+  const authorizeUrl = new URL("/services/oauth/authorize", creds.TOPDESK_URL);
+  authorizeUrl.search = new URLSearchParams({
+    response_type: "code",
+    client_id: creds.TOPDESK_CLIENT_ID,
+    redirect_uri: origin + "/oauth/callback",
+    state
+  }).toString();
+  return { location: authorizeUrl.href, cookieValue };
+}
+
+function clampLifetime(expiresIn) {
+  return Number.isFinite(expiresIn) && expiresIn > 0
+    ? Math.min(Math.floor(expiresIn), 86400)
+    : accessTokenMaxAge;
+}
+
+export async function handleOAuthCallback(request, env, url) {
+  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+  const clearCookie = formatCookie(topdeskConnectCookie, "", 0);
+  const redirectAdmin = (query = "") => new Response(null, {
+    status: 303,
+    headers: {
+      Location: "/admin" + query,
+      "Set-Cookie": clearCookie,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "same-origin"
+    }
+  });
+  if (!storageReady(env)) return redirectAdmin("?topdesk=error");
+  const session = await adminSession(request, env);
+  const flow = await open(env.TOPDESK_STORAGE_PASSWORD, topdeskConnectCookie, readCookie(request, topdeskConnectCookie));
+  const state = url.searchParams.get("state");
+  if (!session || !flow || flow.expires <= Date.now() || flow.userId !== session.user || !state || state !== flow.state) {
+    return redirectAdmin("?topdesk=error");
+  }
+  const upstreamError = url.searchParams.get("error");
+  const upstreamCode = url.searchParams.get("code");
+  if (upstreamError || !upstreamCode) {
+    return redirectAdmin(upstreamError === "access_denied" ? "?topdesk=denied" : "?topdesk=error");
+  }
+  if (!orgIdPattern.test(flow.orgId)) return redirectAdmin("?topdesk=error");
+  try {
+    const memberships = await listUserMemberships(env, session.user);
+    if (!memberships.some(member => member.organization_id === flow.orgId)) {
+      return redirectAdmin("?topdesk=error");
+    }
+  } catch {
+    return redirectAdmin("?topdesk=error");
+  }
+  const creds = await orgStore(env, flow.orgId).getOrgCredentials(flow.orgId);
+  if (!creds) return redirectAdmin("?topdesk=error");
+
+  let tokenResponse;
+  try {
+    tokenResponse = await fetch(new URL("/oauth/token", creds.TOPDESK_URL), {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: upstreamCode,
+        redirect_uri: url.origin + "/oauth/callback",
+        client_id: creds.TOPDESK_CLIENT_ID,
+        client_secret: creds.TOPDESK_CLIENT_SECRET
+      })
+    });
+  } catch {
+    return redirectAdmin("?topdesk=error");
+  }
+  if (!tokenResponse.ok) return redirectAdmin("?topdesk=error");
+  let tokenData;
+  try {
+    tokenData = await tokenResponse.json();
+  } catch {
+    return redirectAdmin("?topdesk=error");
+  }
+  if (typeof tokenData?.access_token !== "string" || !tokenData.access_token) {
+    return redirectAdmin("?topdesk=error");
+  }
+  const expiresAt = Date.now() + clampLifetime(Number(tokenData.expires_in)) * 1000;
+  const saved = await orgStore(env, flow.orgId).saveUserToken(flow.orgId, session.user, {
+    accessToken: tokenData.access_token,
+    refreshToken: typeof tokenData.refresh_token === "string" && tokenData.refresh_token ? tokenData.refresh_token : null,
+    expiresAt,
+    tenantUrl: creds.TOPDESK_URL
+  });
+  return redirectAdmin(saved ? "?connected=" + encodeURIComponent(flow.orgId) : "?topdesk=error");
+}
+
+function parseBasicAuth(header) {
+  if (!header?.startsWith("Basic ")) return null;
+  try {
+    const decoded = atob(header.slice(6).trim());
+    const colon = decoded.indexOf(":");
+    if (colon < 0) return null;
+    return {
+      clientId: decodeURIComponent(decoded.slice(0, colon)),
+      clientSecret: decodeURIComponent(decoded.slice(colon + 1))
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function authenticateClient(request, params, env, origin) {
+  const basic = parseBasicAuth(request.headers.get("Authorization"));
+  const bodyClientId = params.get("client_id");
+  const bodyClientSecret = params.get("client_secret");
+  if (basic && bodyClientId && basic.clientId !== bodyClientId) return null;
+  const clientId = basic?.clientId ?? bodyClientId;
+  const clientSecret = basic?.clientSecret ?? bodyClientSecret;
+  if (!clientId) return null;
+  const client = await resolveClient(env, clientId, origin);
+  if (!client) return null;
+  if (client.authMethod === "none") return client;
+  if (!clientSecret || !client.secretHash) return null;
+  const actual = await digest(clientSecret);
+  const expected = Buffer.from(client.secretHash, "base64url");
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+  return client;
+}
+
+async function issueMcpTokens(env, { clientId, userId, orgId, scope, resource, includeRefresh }) {
+  const now = Date.now();
+  const accessToken = accessTokenPrefix + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", {
+    clientId,
+    userId,
+    orgId,
+    scope: scope || defaultScope,
+    resource: resource || "",
+    exp: now + accessTokenMaxAge * 1000
+  });
+  const payload = {
     access_token: accessToken,
     token_type: "Bearer",
-    expires_in: topdeskExpiresIn,
-    scope: "topdesk",
-    ...(refreshToken && { refresh_token: refreshToken })
-  }, 200, { Pragma: "no-cache" });
+    expires_in: accessTokenMaxAge,
+    scope: scope || defaultScope
+  };
+  if (includeRefresh) {
+    payload.refresh_token = refreshTokenPrefix + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-refresh", {
+      clientId,
+      userId,
+      orgId,
+      scope: scope || defaultScope,
+      resource: resource || "",
+      exp: now + refreshTokenMaxAge * 1000
+    });
+  }
+  return json(payload);
 }
 
 export async function handleToken(request, env, url) {
   if (request.method === "OPTIONS") return oauthPreflight();
-  if (request.method !== "POST") return new Response(null, { status: 405, headers: corsHeaders({ Allow: "POST, OPTIONS" }) });
-  if (!storageReady(env)) return oauthError("server_error", "OAuth storage is not configured.", 503);
-  let form;
-  try {
-    form = new URLSearchParams(await request.text());
-  } catch {
-    return oauthError("invalid_request", "Expected application/x-www-form-urlencoded body.");
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST, OPTIONS" } });
+  if (!storageReady(env)) return oauthError("server_error", "OAuth storage unavailable", 503);
+
+  const contentType = request.headers.get("Content-Type") ?? "";
+  if (!contentType.toLowerCase().includes("application/x-www-form-urlencoded")) {
+    return oauthError("invalid_request", "Expected application/x-www-form-urlencoded");
   }
-  const grantType = form.get("grant_type");
-  const auth = extractClientAuth(request, form);
+  const params = new URLSearchParams(await request.text());
+  const grantType = params.get("grant_type");
+  const client = await authenticateClient(request, params, env, url.origin);
+  if (!client) {
+    return oauthError("invalid_client", "Client authentication failed", 401);
+  }
 
   if (grantType === "authorization_code") {
-    const code = form.get("code");
-    const redirectUri = form.get("redirect_uri");
-    const codeVerifier = form.get("code_verifier");
-    const resource = form.get("resource");
-    if (!code || !redirectUri || !codeVerifier || !pkceVerifier.test(codeVerifier)) {
-      return oauthError("invalid_request", "Missing or invalid authorization_code parameters.");
+    const code = params.get("code");
+    const redirectUri = params.get("redirect_uri");
+    const codeVerifier = params.get("code_verifier");
+    const resource = params.get("resource") ?? "";
+    if (!code || !redirectUri || !codeVerifier) {
+      return oauthError("invalid_request", "Missing code, redirect_uri, or code_verifier");
+    }
+    if (!/^[a-zA-Z0-9._~-]{43,128}$/.test(codeVerifier)) {
+      return oauthError("invalid_grant", "Invalid code_verifier");
     }
     const codeHash = base64url(await digest(code));
-    const sealedPayload = await env.TOPDESK_CONNECTIONS.getByName("oauth-code:" + codeHash).consumeOAuthCode();
-    if (!sealedPayload) return oauthError("invalid_grant", "Authorization code is invalid or expired.");
-    const payload = await open(env.TOPDESK_STORAGE_PASSWORD, "oauth-code:" + codeHash, sealedPayload);
-    if (!payload || payload.redirectUri !== redirectUri) {
-      return oauthError("invalid_grant", "Authorization code mismatch.");
+    const sealed = await codeStore(env, codeHash).consumeOAuthCode();
+    if (!sealed) return oauthError("invalid_grant", "Authorization code is invalid or expired");
+    const record = await open(env.TOPDESK_STORAGE_PASSWORD, "oauth-code:" + codeHash, sealed);
+    if (!record || record.clientId !== client.clientId || record.redirectUri !== redirectUri) {
+      return oauthError("invalid_grant", "Authorization code mismatch");
     }
-    if (!(await verifyTokenClient(env, auth, payload.clientId))) {
-      return oauthError("invalid_client", "Client authentication failed.", 401);
+    if (resource && record.resource && resource !== record.resource) {
+      return oauthError("invalid_target", "Resource mismatch");
     }
-    if (resource && normalizeResource(resource, url.origin) !== payload.resource) {
-      return oauthError("invalid_target", "Resource mismatch.");
+    if (resource && !isValidResource(resource, url.origin)) {
+      return oauthError("invalid_target", "Invalid resource");
     }
-    const computedChallenge = Buffer.from(base64url(await digest(codeVerifier)));
-    const expectedChallenge = Buffer.from(payload.codeChallenge);
-    if (computedChallenge.length !== expectedChallenge.length || !timingSafeEqual(computedChallenge, expectedChallenge)) {
-      return oauthError("invalid_grant", "PKCE verification failed.");
+    const computedChallenge = base64url(await digest(codeVerifier));
+    const a = Buffer.from(computedChallenge);
+    const b = Buffer.from(record.codeChallenge);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      return oauthError("invalid_grant", "PKCE verification failed");
     }
-    return issueMcpTokens(env, payload);
-  }
-
-  if (grantType === "refresh_token") {
-    const refreshToken = form.get("refresh_token");
-    if (!refreshToken || !refreshToken.startsWith("tdr_")) {
-      return oauthError("invalid_grant", "Invalid refresh token.");
+    const userToken = await orgStore(env, record.orgId).getUserToken(record.orgId, record.userId);
+    if (!userToken) {
+      return oauthError("invalid_grant", "TOPdesk connection is no longer active");
     }
-    const payload = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-refresh-token", refreshToken.slice(4));
-    if (!payload || !(payload.exp > Date.now())) {
-      return oauthError("invalid_grant", "Refresh token is invalid or expired.");
-    }
-    if (!(await verifyTokenClient(env, auth, payload.clientId))) {
-      return oauthError("invalid_client", "Client authentication failed.", 401);
-    }
-    const creds = await orgStore(env, payload.orgId).getOrgCredentials(payload.orgId);
-    if (!creds) return oauthError("invalid_grant", "TOPdesk environment is no longer configured.");
-    let tokens;
-    try {
-      tokens = await exchangeTopdeskToken(creds, {
-        grant_type: "refresh_token",
-        refresh_token: payload.topdeskRefreshToken
-      });
-    } catch {
-      tokens = null;
-    }
-    if (!tokens) return oauthError("invalid_grant", "TOPdesk refresh failed.");
     return issueMcpTokens(env, {
-      orgId: creds.orgId,
-      tenantUrl: creds.TOPDESK_URL,
-      clientId: payload.clientId,
-      topdeskAccessToken: tokens.accessToken,
-      topdeskRefreshToken: tokens.refreshToken ?? payload.topdeskRefreshToken,
-      topdeskExpiresIn: tokens.expiresIn
+      clientId: client.clientId,
+      userId: record.userId,
+      orgId: record.orgId,
+      scope: record.scope,
+      resource: resource || record.resource,
+      includeRefresh: client.grantTypes.includes("refresh_token")
     });
   }
 
-  return oauthError("unsupported_grant_type", "Supported grant types are authorization_code and refresh_token.");
+  if (grantType === "refresh_token") {
+    if (!client.grantTypes.includes("refresh_token")) {
+      return oauthError("unauthorized_client", "Client is not authorized for refresh_token");
+    }
+    const refreshToken = params.get("refresh_token");
+    const resource = params.get("resource") ?? "";
+    if (!refreshToken?.startsWith(refreshTokenPrefix)) {
+      return oauthError("invalid_grant", "Invalid refresh token");
+    }
+    const record = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-refresh", refreshToken.slice(refreshTokenPrefix.length));
+    if (!record || record.exp <= Date.now() || record.clientId !== client.clientId) {
+      return oauthError("invalid_grant", "Refresh token is invalid or expired");
+    }
+    if (resource && record.resource && resource !== record.resource) {
+      return oauthError("invalid_target", "Resource mismatch");
+    }
+    if (!orgIdPattern.test(record.orgId)) {
+      return oauthError("invalid_grant", "Environment is no longer active");
+    }
+    try {
+      const memberships = await listUserMemberships(env, record.userId);
+      if (!memberships.some(member => member.organization_id === record.orgId)) {
+        return oauthError("invalid_grant", "User is no longer a member of this environment");
+      }
+    } catch {
+      return oauthError("server_error", "Failed to verify membership", 502);
+    }
+    const userToken = await orgStore(env, record.orgId).getUserToken(record.orgId, record.userId);
+    if (!userToken) {
+      return oauthError("invalid_grant", "TOPdesk connection is no longer active");
+    }
+    return issueMcpTokens(env, {
+      clientId: client.clientId,
+      userId: record.userId,
+      orgId: record.orgId,
+      scope: record.scope,
+      resource: resource || record.resource,
+      includeRefresh: true
+    });
+  }
+
+  return oauthError("unsupported_grant_type", "Supported grant_types: authorization_code, refresh_token");
+}
+
+async function refreshUserTopdeskToken(env, orgId, userId, current) {
+  if (!current.refreshToken) return null;
+  const creds = await orgStore(env, orgId).getOrgCredentials(orgId);
+  if (!creds || creds.TOPDESK_URL !== current.tenantUrl) return null;
+  let response;
+  try {
+    response = await fetch(new URL("/oauth/token", creds.TOPDESK_URL), {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: current.refreshToken,
+        client_id: creds.TOPDESK_CLIENT_ID,
+        client_secret: creds.TOPDESK_CLIENT_SECRET
+      })
+    });
+  } catch {
+    return null;
+  }
+  if (!response.ok) return null;
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    return null;
+  }
+  if (typeof data?.access_token !== "string" || !data.access_token) return null;
+  const updated = {
+    accessToken: data.access_token,
+    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : current.refreshToken,
+    expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
+    tenantUrl: creds.TOPDESK_URL
+  };
+  const saved = await orgStore(env, orgId).saveUserToken(orgId, userId, updated);
+  return saved ? updated : null;
 }
 
 export async function verifyAccessToken(env, authorizationHeader) {
-  if (!authorizationHeader || !storageReady(env)) return null;
-  const match = /^Bearer\s+(\S+)$/i.exec(authorizationHeader.trim());
-  if (!match || !match[1].startsWith("tdm_")) return null;
-  const payload = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access-token", match[1].slice(4));
-  if (!payload || !(payload.exp > Date.now())) return null;
-  if (typeof payload.tenantUrl !== "string" || typeof payload.topdeskAccessToken !== "string") return null;
+  if (!storageReady(env) || typeof authorizationHeader !== "string") return null;
+  const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());
+  if (!match) return null;
+  const token = match[1].trim();
+  if (!token.startsWith(accessTokenPrefix)) return null;
+  const data = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", token.slice(accessTokenPrefix.length));
+  if (!data || data.exp <= Date.now() || !orgIdPattern.test(data.orgId) || typeof data.userId !== "string") {
+    return null;
+  }
+  let userToken = await orgStore(env, data.orgId).getUserToken(data.orgId, data.userId);
+  if (!userToken || typeof userToken.accessToken !== "string" || typeof userToken.tenantUrl !== "string") {
+    return null;
+  }
+  if (userToken.expiresAt <= Date.now() + topdeskRefreshLeewayMs) {
+    userToken = await refreshUserTopdeskToken(env, data.orgId, data.userId, userToken);
+    if (!userToken) return null;
+  }
   return {
-    TOPDESK_URL: payload.tenantUrl,
-    TOPDESK_BEARER_TOKEN: payload.topdeskAccessToken
+    TOPDESK_URL: userToken.tenantUrl,
+    TOPDESK_BEARER_TOKEN: userToken.accessToken
   };
 }

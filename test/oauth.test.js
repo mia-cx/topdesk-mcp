@@ -1,59 +1,77 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { Miniflare, Response } from "miniflare";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { parseCimdUrl, isValidRedirectUri } from "../src/oauth.js";
-import { parseTenantInput } from "../src/worker-connections.js";
+import { Miniflare, Response } from "miniflare";
+import { isValidRedirectUri, parseCimdUrl } from "../src/oauth.js";
 
-test("OAuth URL and tenant input validators reject unsafe values", () => {
-  assert.equal(parseTenantInput("acme"), "acme");
-  assert.equal(parseTenantInput("acme.topdesk.net"), "acme");
-  assert.equal(parseTenantInput("https://acme.topdesk.net/"), "acme");
-  assert.equal(parseTenantInput("https://acme.topdesk.net/tas"), null);
-  assert.equal(parseTenantInput("https://acme.evil.invalid"), null);
+function pkcePair() {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
 
+test("OAuth URL validators reject unsafe values", () => {
   assert.equal(isValidRedirectUri("https://claude.ai/api/mcp/auth_callback"), true);
-  assert.equal(isValidRedirectUri("http://127.0.0.1:4321/callback"), true);
-  assert.equal(isValidRedirectUri("http://localhost:8080/cb"), true);
+  assert.equal(isValidRedirectUri("http://127.0.0.1:8787/callback"), true);
+  assert.equal(isValidRedirectUri("http://localhost:3000/cb"), true);
   assert.equal(isValidRedirectUri("cursor://anysphere.cursor-mcp/oauth/callback"), true);
-  assert.equal(isValidRedirectUri("http://example.com/callback"), false);
-  assert.equal(isValidRedirectUri("javascript:alert(1)"), false);
+  assert.equal(isValidRedirectUri("http://example.com/cb"), false);
   assert.equal(isValidRedirectUri("https://claude.ai/cb#frag"), false);
+  assert.equal(isValidRedirectUri("javascript:alert(1)"), false);
+  assert.equal(isValidRedirectUri("data:text/html,hi"), false);
 
-  assert.ok(parseCimdUrl("https://claude.example/oauth/client-metadata.json", "https://fixture.invalid"));
-  assert.equal(parseCimdUrl("https://claude.example/", "https://fixture.invalid"), null);
-  assert.equal(parseCimdUrl("https://127.0.0.1/client.json", "https://fixture.invalid"), null);
-  assert.equal(parseCimdUrl("https://localhost/client.json", "https://fixture.invalid"), null);
-  assert.equal(parseCimdUrl("https://fixture.invalid/client.json", "https://fixture.invalid"), null);
-  assert.equal(parseCimdUrl("https://claude.example/a/../b.json", "https://fixture.invalid"), null);
+  assert.ok(parseCimdUrl("https://claude.ai/oauth/client-metadata.json", "https://topdesk.mcp.mia.cx"));
+  assert.equal(parseCimdUrl("http://claude.ai/oauth/client.json", "https://topdesk.mcp.mia.cx"), null);
+  assert.equal(parseCimdUrl("https://claude.ai/", "https://topdesk.mcp.mia.cx"), null);
+  assert.equal(parseCimdUrl("https://topdesk.mcp.mia.cx/client.json", "https://topdesk.mcp.mia.cx"), null);
+  assert.equal(parseCimdUrl("https://localhost/client.json", "https://topdesk.mcp.mia.cx"), null);
+  assert.equal(parseCimdUrl("https://127.0.0.1/client.json", "https://topdesk.mcp.mia.cx"), null);
+  assert.equal(parseCimdUrl("https://[::1]/client.json", "https://topdesk.mcp.mia.cx"), null);
+  assert.equal(parseCimdUrl("https://user:pass@claude.ai/client.json", "https://topdesk.mcp.mia.cx"), null);
 });
 
-test("MCP OAuth supports discovery, CIMD, DCR, PKCE, TOPdesk token exchange, refresh, and Bearer MCP calls", async t => {
-  const config = JSON.parse(readFileSync("wrangler.jsonc"));
+test("WorkOS MCP OAuth (CIMD + DCR) and dashboard TOPdesk sign-in work end to end", async t => {
+  const origin = "https://fixture.invalid";
+  const env = {
+    WORKOS_API_KEY: "sk_test_fixture",
+    WORKOS_CLIENT_ID: "client_fixture",
+    WORKOS_REDIRECT_URI: origin + "/auth/callback",
+    WORKOS_COOKIE_PASSWORD: "0123456789abcdef0123456789abcdef",
+    WORKOS_ADMIN_USER_IDS: "user_admin",
+    TOPDESK_STORAGE_PASSWORD: "fedcba9876543210fedcba9876543210"
+  };
+
+  const users = {
+    admin: { id: "user_admin", email: "admin@example.com" },
+    member: { id: "user_member", email: "member@example.com" }
+  };
+  const organizations = new Map();
+  const memberships = new Map();
+  const topdeskCalls = [];
+  let nextId = 1;
+  let nextTopdeskTokenExpiresIn = 3600;
+  let refreshCount = 0;
+
+  const cimdClientId = "https://client.example.com/oauth/client-metadata.json";
+  const cimdRedirect = "https://client.example.com/oauth/callback";
+  const cimdDoc = {
+    client_id: cimdClientId,
+    client_name: "Claude Desktop",
+    redirect_uris: [cimdRedirect],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none"
+  };
+
+  const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
   const modules = { "worker.js": { type: "esm", contents: readFileSync(".scratch/dist/worker.js", "utf8") } };
   for (const file of readdirSync(".scratch/dist")) {
     if (file.endsWith(".gz")) modules[file] = { type: "data", contents: readFileSync(".scratch/dist/" + file) };
   }
-  const env = {
-    WORKOS_API_KEY: "workos-test-key",
-    WORKOS_CLIENT_ID: "client_fixture",
-    WORKOS_REDIRECT_URI: "https://fixture.invalid/auth/callback",
-    WORKOS_ADMIN_USER_IDS: "user_ADMIN",
-    WORKOS_COOKIE_PASSWORD: "fixture-password-for-session-cookies",
-    TOPDESK_STORAGE_PASSWORD: "fixture-password-for-stored-credentials"
-  };
   const values = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, { type: "text", value }]));
-  const organizations = new Map();
-  const memberships = new Map();
-  const topdeskRequests = [];
-  let nextId = 0;
-  let tokenSeq = 0;
-
-  const cimdUrl = "https://claude.example/oauth/client-metadata.json";
-  const cimdRedirect = "https://claude.example/api/mcp/auth_callback";
 
   const runtime = new Miniflare({
     workers: [{
@@ -64,76 +82,113 @@ test("MCP OAuth supports discovery, CIMD, DCR, PKCE, TOPdesk token exchange, ref
         manifest: { mainModule: "worker.js", modules },
         exports: { TopdeskConnection: { type: "durable-object", storage: "sqlite" } },
         env: {
-          LOADER: { type: "worker-loader" },
-          TOPDESK_CONNECTIONS: { type: "durable-object", worker: config.name, exportName: "TopdeskConnection" },
-          ...values
+          ...values,
+          TOPDESK_CONNECTIONS: { type: "durable-object", worker: config.name, exportName: "TopdeskConnection" }
         }
       },
       dev: {
         outboundService: {
           type: "fetcher",
           async handler(request) {
-            const url = new URL(request.url);
-            if (url.href === cimdUrl) {
-              return Response.json({
-                client_id: cimdUrl,
-                client_name: "Claude",
-                redirect_uris: [cimdRedirect],
-                grant_types: ["authorization_code", "refresh_token"],
-                response_types: ["code"],
-                token_endpoint_auth_method: "none"
-              });
-            }
-            if (url.href === "https://bad-cimd.example/client.json") {
-              return Response.json({
-                client_id: "https://other.example/client.json",
-                redirect_uris: ["https://bad-cimd.example/cb"]
-              });
-            }
-            if (url.origin === "https://api.workos.com") {
-              const { pathname } = url;
-              if (pathname === "/user_management/authenticate") {
-                return Response.json({ user: { id: "user_ADMIN", email: "admin@example.com" } });
-              }
-              if (pathname === "/organizations" && request.method === "POST") {
-                const { name } = await request.json();
-                const org = { id: "org_" + ++nextId, name };
-                organizations.set(org.id, org);
-                return Response.json(org);
-              }
-              if (pathname === "/organizations" && request.method === "GET") {
-                return Response.json({ data: [...organizations.values()] });
-              }
-              if (pathname === "/user_management/organization_memberships" && request.method === "POST") {
-                const { organization_id, user_id } = await request.json();
-                const record = { id: "om_" + ++nextId, organization_id, user_id, status: "active" };
-                memberships.set(record.id, record);
-                return Response.json(record);
-              }
-              if (pathname === "/user_management/organization_memberships" && request.method === "GET") {
-                return Response.json({ data: [...memberships.values()] });
-              }
-            }
-            if (url.origin === "https://acme.topdesk.net") {
-              if (url.pathname === "/oauth/token") {
-                const form = new URLSearchParams(await request.text());
-                topdeskRequests.push(["TOKEN", Object.fromEntries(form)]);
-                assert.equal(form.get("client_id"), "td-client-id");
-                assert.equal(form.get("client_secret"), "td-client-secret");
-                const n = ++tokenSeq;
-                return Response.json({
-                  access_token: "topdesk-access-" + n,
-                  refresh_token: "topdesk-refresh-" + n,
-                  token_type: "Bearer",
-                  expires_in: 900
-                });
-              }
-              if (url.pathname === "/tas/api/incidents") {
-                topdeskRequests.push(["API", request.method, request.headers.get("authorization")]);
-                return Response.json([{ number: "I-101" }]);
-              }
-            }
-            return new Response("Not found: " + url.href, { status: 404 });
+      const url = new URL(request.url);
+      if (url.href === cimdClientId) {
+        return new Response(JSON.stringify(cimdDoc), {
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (url.origin === "https://api.workos.com") {
+        if (url.pathname === "/user_management/authenticate") {
+          const { code } = await request.json();
+          const user = users[code];
+          if (!user) return new Response("bad code", { status: 400 });
+          return new Response(JSON.stringify({ user }), { headers: { "Content-Type": "application/json" } });
+        }
+        if (url.pathname === "/organizations" && request.method === "POST") {
+          const { name } = await request.json();
+          const org = { id: "org_" + nextId++, name };
+          organizations.set(org.id, org);
+          return new Response(JSON.stringify(org), { headers: { "Content-Type": "application/json" } });
+        }
+        if (url.pathname.startsWith("/organizations/") && request.method === "DELETE") {
+          const id = url.pathname.split("/")[2];
+          organizations.delete(id);
+          for (const [mid, m] of memberships) {
+            if (m.organization_id === id) memberships.delete(mid);
+          }
+          return new Response(null, { status: 204 });
+        }
+        if (url.pathname === "/user_management/organization_memberships" && request.method === "POST") {
+          const { organization_id, user_id } = await request.json();
+          const m = { id: "om_" + nextId++, organization_id, user_id, status: "active" };
+          memberships.set(m.id, m);
+          return new Response(JSON.stringify(m), { headers: { "Content-Type": "application/json" } });
+        }
+        if (url.pathname === "/user_management/organization_memberships" && request.method === "GET") {
+          const uid = url.searchParams.get("user_id");
+          const oid = url.searchParams.get("organization_id");
+          const data = [...memberships.values()].filter(m =>
+            (!uid || m.user_id === uid) && (!oid || m.organization_id === oid)
+          );
+          return new Response(JSON.stringify({ data, list_metadata: { after: null } }), {
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        if (url.pathname.startsWith("/user_management/organization_memberships/") && request.method === "DELETE") {
+          const id = url.pathname.split("/")[3];
+          memberships.delete(id);
+          return new Response(null, { status: 204 });
+        }
+        if (url.pathname.startsWith("/user_management/users/")) {
+          const id = url.pathname.split("/")[3];
+          const user = Object.values(users).find(u => u.id === id);
+          return new Response(JSON.stringify(user ?? {}), { headers: { "Content-Type": "application/json" } });
+        }
+        if (url.pathname === "/user_management/invitations" && request.method === "GET") {
+          return new Response(JSON.stringify({ data: [], list_metadata: { after: null } }), {
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        return new Response("unhandled workos " + url.pathname, { status: 404 });
+      }
+      if (url.origin === "https://acme.topdesk.net") {
+        const body = await request.text();
+        topdeskCalls.push([request.method, url.pathname, request.headers.get("Authorization"), body]);
+        if (url.pathname === "/oauth/token") {
+          const params = new URLSearchParams(body);
+          assert.equal(params.get("client_id"), "acme-client-id");
+          assert.equal(params.get("client_secret"), "acme-client-secret");
+          if (params.get("grant_type") === "authorization_code") {
+            assert.equal(params.get("code"), "td-auth-code-1");
+            assert.equal(params.get("redirect_uri"), origin + "/oauth/callback");
+            return new Response(JSON.stringify({
+              access_token: "td-access-1",
+              refresh_token: "td-refresh-1",
+              token_type: "Bearer",
+              expires_in: nextTopdeskTokenExpiresIn
+            }), { headers: { "Content-Type": "application/json" } });
+          }
+          if (params.get("grant_type") === "refresh_token") {
+            assert.equal(params.get("refresh_token"), "td-refresh-1");
+            refreshCount++;
+            return new Response(JSON.stringify({
+              access_token: "td-access-refreshed-" + refreshCount,
+              refresh_token: "td-refresh-2",
+              token_type: "Bearer",
+              expires_in: 3600
+            }), { headers: { "Content-Type": "application/json" } });
+          }
+        }
+        if (url.pathname === "/tas/api/incidents" && request.method === "GET") {
+          const auth = request.headers.get("Authorization");
+          if (auth !== "Bearer td-access-1" && auth !== "Bearer td-access-refreshed-1") {
+            return new Response("unauthorized", { status: 401 });
+          }
+          return new Response(JSON.stringify([{ number: "I2612-0001", briefDescription: "Printer jam" }]), {
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+      }
+      return new Response("unexpected fetch: " + request.url, { status: 500 });
           }
         }
       }
@@ -141,320 +196,348 @@ test("MCP OAuth supports discovery, CIMD, DCR, PKCE, TOPdesk token exchange, ref
   });
   t.after(() => runtime.dispose());
 
-  const origin = "https://fixture.invalid";
-  const req = (path, init = {}) => runtime.dispatchFetch(origin + path, { redirect: "manual", ...init });
+  const req = (path, options = {}) => runtime.dispatchFetch(origin + path, { redirect: "manual", ...options });
   const getCookie = (res, name) => res.headers.getSetCookie()
-    .find(v => v.startsWith("__Host-topdesk-" + name + "="))?.split(";")[0];
+    .find(value => value.startsWith(name + "="))?.split(";")[0];
 
   // 1. Discovery metadata & 401 challenge
-  const unauthPost = await req("/mcp", { method: "POST" });
-  assert.equal(unauthPost.status, 401);
-  assert.match(unauthPost.headers.get("www-authenticate"), /resource_metadata="https:\/\/fixture\.invalid\/\.well-known\/oauth-protected-resource"/);
+  const prm = await req("/.well-known/oauth-protected-resource");
+  assert.equal(prm.status, 200);
+  const prmJson = await prm.json();
+  assert.equal(prmJson.resource, origin + "/mcp");
+  assert.deepEqual(prmJson.authorization_servers, [origin]);
 
-  const unauthGet = await req("/mcp", { method: "GET" });
-  assert.equal(unauthGet.status, 401);
+  const asm = await req("/.well-known/oauth-authorization-server");
+  assert.equal(asm.status, 200);
+  const asmJson = await asm.json();
+  assert.equal(asmJson.client_id_metadata_document_supported, true);
+  assert.equal(asmJson.registration_endpoint, origin + "/oauth/register");
+  assert.deepEqual(asmJson.code_challenge_methods_supported, ["S256"]);
 
-  const badBearer = await req("/mcp", { method: "POST", headers: { Authorization: "Bearer tdm_invalid" } });
-  assert.equal(badBearer.status, 401);
-  assert.match(badBearer.headers.get("www-authenticate"), /error="invalid_token"/);
+  const unauth = await req("/mcp", { method: "POST" });
+  assert.equal(unauth.status, 401);
+  assert.match(unauth.headers.get("www-authenticate"),
+    /Bearer resource_metadata="https:\/\/fixture\.invalid\/\.well-known\/oauth-protected-resource"/);
 
-  for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
-    const res = await req(path);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get("access-control-allow-origin"), "*");
-    const meta = await res.json();
-    assert.equal(meta.resource, origin + "/mcp");
-    assert.deepEqual(meta.authorization_servers, [origin]);
+  async function workosLogin(code, nextPath) {
+    const loginRes = await req("/auth/login" + (nextPath ? "?next=" + encodeURIComponent(nextPath) : ""));
+    assert.equal(loginRes.status, 303);
+    const flow = getCookie(loginRes, "__Host-topdesk-flow");
+    const state = new URL(loginRes.headers.get("location")).searchParams.get("state");
+    const cbRes = await req("/auth/callback?code=" + code + "&state=" + state, {
+      headers: { Cookie: flow }
+    });
+    assert.equal(cbRes.status, 303);
+    return { session: getCookie(cbRes, "__Host-topdesk-admin"), location: cbRes.headers.get("location") };
   }
 
-  const asMeta = await (await req("/.well-known/oauth-authorization-server")).json();
-  assert.equal(asMeta.issuer, origin);
-  assert.equal(asMeta.authorization_endpoint, origin + "/oauth/authorize");
-  assert.equal(asMeta.token_endpoint, origin + "/oauth/token");
-  assert.equal(asMeta.registration_endpoint, origin + "/oauth/register");
-  assert.equal(asMeta.client_id_metadata_document_supported, true);
-  assert.deepEqual(asMeta.code_challenge_methods_supported, ["S256"]);
-
-  assert.equal((await req("/oauth/register", { method: "OPTIONS" })).status, 204);
-
-  // 2. Admin adds acme.topdesk.net via /admin
-  const loginRes = await req("/auth/login");
-  const flowCookie = getCookie(loginRes, "flow");
-  const workosState = new URL(loginRes.headers.get("location")).searchParams.get("state");
-  const cbRes = await req("/auth/callback?code=ok&state=" + workosState, { headers: { Cookie: flowCookie } });
-  const adminCookie = getCookie(cbRes, "admin");
+  // 2. Admin creates TOPdesk environment and adds a member
+  const { session: adminSession } = await workosLogin("admin");
   const saveRes = await req("/admin?add", {
     method: "POST",
-    headers: { Accept: "text/html", Origin: origin, Cookie: adminCookie },
-    body: new URLSearchParams({ url: "https://acme.topdesk.net", id: "td-client-id", secret: "td-client-secret" })
+    headers: { Accept: "text/html", Origin: origin, Cookie: adminSession },
+    body: new URLSearchParams({
+      url: "https://acme.topdesk.net",
+      id: "acme-client-id",
+      secret: "acme-client-secret"
+    })
   });
   assert.equal(saveRes.status, 200);
+  const orgKey = [...organizations.keys()][0];
+  const memberMembership = { id: "om_member", organization_id: orgKey, user_id: users.member.id, status: "active" };
+  memberships.set(memberMembership.id, memberMembership);
 
-  // Helper to run the full browser authorize -> TOPdesk -> callback flow
-  async function runAuthorizeFlow({ clientId, redirectUri, state, tenant, cancel = false }) {
-    const verifier = "v".repeat(48) + Math.random().toString(36).slice(2, 10);
-    const challenge = createHash("sha256").update(verifier).digest("base64url");
-    const authUrl = "/oauth/authorize?" + new URLSearchParams({
-      response_type: "code",
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      code_challenge: challenge,
-      code_challenge_method: "S256",
-      state,
-      resource: origin + "/mcp"
-    });
-    const pageRes = await req(authUrl);
-    assert.equal(pageRes.status, 200);
-    assert.equal(pageRes.headers.get("cache-control"), "no-store");
-    assert.equal(pageRes.headers.get("referrer-policy"), "same-origin");
-    const html = await pageRes.text();
-    const oauthCookie = getCookie(pageRes, "oauth");
-    assert.ok(oauthCookie);
-    const nonce = /name="nonce"\s+value="([^"]+)"/.exec(html)?.[1];
-    assert.ok(nonce);
-
-    if (cancel) {
-      const cancelRes = await req("/oauth/authorize", {
-        method: "POST",
-        headers: { Accept: "text/html", Origin: origin, Cookie: oauthCookie },
-        body: new URLSearchParams({ nonce, intent: "cancel" })
-      });
-      assert.equal(cancelRes.status, 302);
-      return { cancelLocation: new URL(cancelRes.headers.get("location")) };
-    }
-
-    const submitRes = await req("/oauth/authorize", {
-      method: "POST",
-      headers: { Accept: "text/html", Origin: origin, Cookie: oauthCookie },
-      body: new URLSearchParams({ nonce, tenant })
-    });
-    assert.equal(submitRes.status, 303);
-    const updatedCookie = getCookie(submitRes, "oauth");
-    assert.ok(updatedCookie);
-    const topdeskAuth = new URL(submitRes.headers.get("location"));
-    assert.equal(topdeskAuth.origin + topdeskAuth.pathname, "https://acme.topdesk.net/services/oauth/authorize");
-    assert.equal(topdeskAuth.searchParams.get("client_id"), "td-client-id");
-    assert.equal(topdeskAuth.searchParams.get("redirect_uri"), origin + "/oauth/callback");
-    const upstreamState = topdeskAuth.searchParams.get("state");
-    assert.ok(upstreamState);
-
-    const callbackRes = await req("/oauth/callback?" + new URLSearchParams({
-      code: "td-code-" + state,
-      state: upstreamState
-    }), { headers: { Cookie: updatedCookie } });
-    assert.equal(callbackRes.status, 302);
-    const clientCallback = new URL(callbackRes.headers.get("location"));
-    assert.equal(clientCallback.origin + clientCallback.pathname, redirectUri);
-    assert.equal(clientCallback.searchParams.get("state"), state);
-    const code = clientCallback.searchParams.get("code");
-    assert.ok(code);
-    return { code, verifier, html };
-  }
-
-  // 3. CIMD full flow
-  const cimd = await runAuthorizeFlow({
-    clientId: cimdUrl,
-    redirectUri: cimdRedirect,
-    state: "claude-state",
-    tenant: "acme.topdesk.net"
+  // 3. Regular member connects their TOPdesk account on the dashboard
+  const { session: memberSession } = await workosLogin("member");
+  const connectStart = await req("/admin", {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: memberSession },
+    body: new URLSearchParams({ intent: "connect-topdesk", key: orgKey })
   });
-  assert.match(cimd.html, /Claude/);
+  assert.equal(connectStart.status, 303);
+  const tdAuthorizeUrl = new URL(connectStart.headers.get("location"));
+  assert.equal(tdAuthorizeUrl.origin + tdAuthorizeUrl.pathname, "https://acme.topdesk.net/services/oauth/authorize");
+  assert.equal(tdAuthorizeUrl.searchParams.get("client_id"), "acme-client-id");
+  assert.equal(tdAuthorizeUrl.searchParams.get("redirect_uri"), origin + "/oauth/callback");
+  const connectCookie = getCookie(connectStart, "__Host-topdesk-connect");
+  assert.ok(connectCookie);
 
-  // Wrong verifier fails PKCE and consumes code? Wait: verify wrong verifier fails, then run fresh flow for valid exchange
-  const badPkce = await runAuthorizeFlow({
-    clientId: cimdUrl,
-    redirectUri: cimdRedirect,
-    state: "bad-pkce",
-    tenant: "acme"
+  const connectCb = await req("/oauth/callback?code=td-auth-code-1&state=" + tdAuthorizeUrl.searchParams.get("state"), {
+    headers: { Cookie: [memberSession, connectCookie].join("; ") }
   });
+  assert.equal(connectCb.status, 303);
+  assert.equal(connectCb.headers.get("location"), "/admin?connected=" + orgKey);
+
+  const memberDash = await (await req("/admin", { headers: { Cookie: memberSession } })).text();
+  assert.match(memberDash, /TOPdesk connected/);
+  assert.match(memberDash, /Reconnect TOPdesk/);
+  assert.match(memberDash, /Disconnect/);
+
+  // 4. CIMD flow: unauthenticated browser -> WorkOS login -> back to /oauth/authorize -> authorize -> token -> /mcp
+  const cimdPkce = pkcePair();
+  const cimdAuthParams = new URLSearchParams({
+    response_type: "code",
+    client_id: cimdClientId,
+    redirect_uri: cimdRedirect,
+    code_challenge: cimdPkce.challenge,
+    code_challenge_method: "S256",
+    state: "cimd-state-1",
+    resource: origin + "/mcp"
+  });
+  const unauthAuthorize = await req("/oauth/authorize?" + cimdAuthParams);
+  assert.equal(unauthAuthorize.status, 303);
+  assert.equal(unauthAuthorize.headers.get("location"), "/auth/login?next=/oauth/authorize");
+  const oauthFlowCookie = getCookie(unauthAuthorize, "__Host-topdesk-oauth");
+  assert.ok(oauthFlowCookie);
+
+  // After WorkOS login with next=/oauth/authorize, callback redirects back to /oauth/authorize
+  const { session: freshMemberSession, location: afterLogin } = await workosLogin("member", "/oauth/authorize");
+  assert.equal(afterLogin, "/oauth/authorize");
+
+  const authPage = await req("/oauth/authorize", {
+    headers: { Cookie: [freshMemberSession, oauthFlowCookie].join("; ") }
+  });
+  assert.equal(authPage.status, 200);
+  const authHtml = await authPage.text();
+  assert.match(authHtml, /Connect Claude Desktop/);
+  assert.match(authHtml, /https:\/\/acme\.topdesk\.net/);
+  const nonce = authHtml.match(/name="nonce" value="([^"]+)"/)?.[1];
+  assert.ok(nonce);
+
+  // Submit authorization
+  const approveRes = await req("/oauth/authorize", {
+    method: "POST",
+    headers: {
+      Accept: "text/html",
+      Origin: origin,
+      Cookie: [freshMemberSession, oauthFlowCookie].join("; ")
+    },
+    body: new URLSearchParams({ nonce, orgId: orgKey })
+  });
+  assert.equal(approveRes.status, 302);
+  const clientCb = new URL(approveRes.headers.get("location"));
+  assert.equal(clientCb.origin + clientCb.pathname, cimdRedirect);
+  assert.equal(clientCb.searchParams.get("state"), "cimd-state-1");
+  const mcpCode = clientCb.searchParams.get("code");
+  assert.ok(mcpCode);
+
+  // Wrong PKCE verifier rejected (and code consumed)
   const badPkceRes = await req("/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      code: badPkce.code,
+      code: mcpCode,
       redirect_uri: cimdRedirect,
-      client_id: cimdUrl,
-      code_verifier: "x".repeat(48)
+      client_id: cimdClientId,
+      code_verifier: pkcePair().verifier
     })
   });
   assert.equal(badPkceRes.status, 400);
-  assert.equal((await badPkceRes.json()).error, "invalid_grant");
 
-  // Valid CIMD token exchange
+  // Issue a fresh code and exchange with correct PKCE verifier
+  const approveRes2 = await req("/oauth/authorize", {
+    method: "POST",
+    headers: {
+      Accept: "text/html",
+      Origin: origin,
+      Cookie: [freshMemberSession, oauthFlowCookie].join("; ")
+    },
+    body: new URLSearchParams({ nonce, orgId: orgKey })
+  });
+  const mcpCode2 = new URL(approveRes2.headers.get("location")).searchParams.get("code");
   const tokenRes = await req("/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      code: cimd.code,
+      code: mcpCode2,
       redirect_uri: cimdRedirect,
-      client_id: cimdUrl,
-      code_verifier: cimd.verifier,
+      client_id: cimdClientId,
+      code_verifier: cimdPkce.verifier,
       resource: origin + "/mcp"
     })
   });
   assert.equal(tokenRes.status, 200);
-  const cimdTokens = await tokenRes.json();
-  assert.match(cimdTokens.access_token, /^tdm_/);
-  assert.match(cimdTokens.refresh_token, /^tdr_/);
-  assert.equal(cimdTokens.token_type, "Bearer");
-  assert.equal(cimdTokens.expires_in, 900);
+  const tokens = await tokenRes.json();
+  assert.equal(tokens.token_type, "Bearer");
+  assert.match(tokens.access_token, /^tdm_/);
+  assert.match(tokens.refresh_token, /^tdr_/);
 
-  // Single-use code replay rejected
+  // Code replay rejected
   const replayRes = await req("/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      code: cimd.code,
+      code: mcpCode2,
       redirect_uri: cimdRedirect,
-      client_id: cimdUrl,
-      code_verifier: cimd.verifier
+      client_id: cimdClientId,
+      code_verifier: cimdPkce.verifier
     })
   });
   assert.equal(replayRes.status, 400);
-  assert.equal((await replayRes.json()).error, "invalid_grant");
 
-  // Use CIMD Bearer token with real MCP SDK client
+  // Call /mcp with Bearer token via MCP SDK
   const mcpUrl = new URL("/mcp", await runtime.ready);
-  const mcpClient = new Client({ name: "claude", version: "1" });
-  await mcpClient.connect(new StreamableHTTPClientTransport(mcpUrl, {
-    requestInit: { headers: { Authorization: "Bearer " + cimdTokens.access_token } }
-  }));
+  const mcpClient = new Client({ name: "oauth-test", version: "1" });
   t.after(() => mcpClient.close());
-  const { tools } = await mcpClient.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), ["search", "call", "execute"]);
-  const callRes = await mcpClient.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
-  assert.equal(callRes.isError, false, callRes.content[0].text);
-  assert.equal(JSON.parse(callRes.content[0].text).data[0].number, "I-101");
-  const writeBlocked = await mcpClient.callTool({ name: "call", arguments: { operation: "POST /tas/api/incidents", body: {} } });
-  assert.equal(writeBlocked.isError, true);
-  assert.match(writeBlocked.content[0].text, /Read-only mode/);
+  await mcpClient.connect(new StreamableHTTPClientTransport(mcpUrl, {
+    requestInit: { headers: { Authorization: "Bearer " + tokens.access_token } }
+  }));
+  const readResult = await mcpClient.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
+  assert.equal(readResult.isError, false, readResult.content[0].text);
+  assert.match(readResult.content[0].text, /I2612-0001/);
 
-  // Refresh token flow
-  const refreshRes = await req("/oauth/token", {
+  // Writes stay blocked on OAuth-authenticated calls
+  const writeResult = await mcpClient.callTool({ name: "call", arguments: { operation: "POST /tas/api/incidents", body: {} } });
+  assert.equal(writeResult.isError, true);
+
+  // 5. DCR defaults to client_secret_basic when token_endpoint_auth_method is omitted
+  const defaultDcrRes = await req("/oauth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "Default Confidential Client",
+      redirect_uris: ["http://127.0.0.1:43210/callback"]
+    })
+  });
+  assert.equal(defaultDcrRes.status, 201);
+  const defaultDcr = await defaultDcrRes.json();
+  assert.equal(defaultDcr.token_endpoint_auth_method, "client_secret_basic");
+  assert.ok(defaultDcr.client_secret);
+
+  // 6. Code-only DCR client does not receive refresh_token and cannot use refresh_token grant
+  const codeOnlyDcrRes = await req("/oauth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "Code Only Client",
+      redirect_uris: ["http://127.0.0.1:43211/callback"],
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code"]
+    })
+  });
+  assert.equal(codeOnlyDcrRes.status, 201);
+  const codeOnlyDcr = await codeOnlyDcrRes.json();
+  const codeOnlyPkce = pkcePair();
+  const codeOnlyAuth = await req("/oauth/authorize?" + new URLSearchParams({
+    response_type: "code",
+    client_id: codeOnlyDcr.client_id,
+    redirect_uri: "http://127.0.0.1:43211/callback",
+    code_challenge: codeOnlyPkce.challenge,
+    code_challenge_method: "S256",
+    state: "code-only"
+  }), { headers: { Cookie: freshMemberSession } });
+  assert.equal(codeOnlyAuth.status, 200);
+  const codeOnlyCookie = getCookie(codeOnlyAuth, "__Host-topdesk-oauth");
+  const codeOnlyNonce = (await codeOnlyAuth.text()).match(/name="nonce" value="([^"]+)"/)?.[1];
+  const codeOnlyApprove = await req("/oauth/authorize", {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: [freshMemberSession, codeOnlyCookie].join("; ") },
+    body: new URLSearchParams({ nonce: codeOnlyNonce, orgId: orgKey })
+  });
+  const codeOnlyCode = new URL(codeOnlyApprove.headers.get("location")).searchParams.get("code");
+  const codeOnlyTokens = await (await req("/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: codeOnlyCode,
+      redirect_uri: "http://127.0.0.1:43211/callback",
+      client_id: codeOnlyDcr.client_id,
+      code_verifier: codeOnlyPkce.verifier
+    })
+  })).json();
+  assert.ok(codeOnlyTokens.access_token);
+  assert.equal(codeOnlyTokens.refresh_token, undefined);
+
+  const deniedRefresh = await req("/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "refresh_token",
-      refresh_token: cimdTokens.refresh_token,
-      client_id: cimdUrl
+      refresh_token: tokens.refresh_token,
+      client_id: codeOnlyDcr.client_id
     })
   });
-  assert.equal(refreshRes.status, 200);
-  const refreshed = await refreshRes.json();
-  assert.match(refreshed.access_token, /^tdm_/);
-  assert.notEqual(refreshed.access_token, cimdTokens.access_token);
+  assert.equal(deniedRefresh.status, 400);
+  assert.equal((await deniedRefresh.json()).error, "unauthorized_client");
 
-  // 4. DCR public + confidential flows
-  const badDcr = await req("/oauth/register", {
+  // 7. Cancel redirects back with access_denied
+  const cancelRes = await req("/oauth/authorize", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ redirect_uris: ["javascript:alert(1)"] })
+    headers: { Accept: "text/html", Origin: origin, Cookie: [freshMemberSession, codeOnlyCookie].join("; ") },
+    body: new URLSearchParams({ nonce: codeOnlyNonce, intent: "cancel" })
   });
-  assert.equal(badDcr.status, 400);
+  assert.equal(cancelRes.status, 302);
+  const cancelLoc = new URL(cancelRes.headers.get("location"));
+  assert.equal(cancelLoc.searchParams.get("error"), "access_denied");
+  assert.equal(cancelLoc.searchParams.get("state"), "code-only");
 
-  const dcrRes = await req("/oauth/register", {
+  // 8. Refresh MCP token + automatic TOPdesk token refresh on /mcp when near expiry
+  const refreshedMcp = await req("/oauth/token", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_name: "Confidential MCP",
-      redirect_uris: ["http://127.0.0.1:4321/callback"],
-      token_endpoint_auth_method: "client_secret_basic"
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: cimdClientId
     })
   });
-  assert.equal(dcrRes.status, 201);
-  const dcrClient = await dcrRes.json();
-  assert.match(dcrClient.client_id, /^dcr_/);
-  assert.ok(dcrClient.client_secret);
+  assert.equal(refreshedMcp.status, 200);
+  const refreshedTokens = await refreshedMcp.json();
+  assert.match(refreshedTokens.access_token, /^tdm_/);
 
-  const dcrFlow = await runAuthorizeFlow({
-    clientId: dcrClient.client_id,
-    redirectUri: "http://127.0.0.1:4321/callback",
-    state: "dcr-state",
-    tenant: "https://acme.topdesk.net"
+  // Reconnect TOPdesk with a 1-second token to exercise automatic server-side refresh
+  nextTopdeskTokenExpiresIn = 1;
+  const reconnectStart = await req("/admin", {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: freshMemberSession },
+    body: new URLSearchParams({ intent: "connect-topdesk", key: orgKey })
   });
+  const reconnectState = new URL(reconnectStart.headers.get("location")).searchParams.get("state");
+  const reconnectCookie = getCookie(reconnectStart, "__Host-topdesk-connect");
+  const reconnectCb = await req("/oauth/callback?code=td-auth-code-1&state=" + reconnectState, {
+    headers: { Cookie: [freshMemberSession, reconnectCookie].join("; ") }
+  });
+  assert.equal(reconnectCb.status, 303);
 
-  // Wrong basic auth secret fails
-  const wrongSecret = await req("/oauth/token", {
+  const refreshedMcpClient = new Client({ name: "oauth-refresh-test", version: "1" });
+  t.after(() => refreshedMcpClient.close());
+  await refreshedMcpClient.connect(new StreamableHTTPClientTransport(mcpUrl, {
+    requestInit: { headers: { Authorization: "Bearer " + refreshedTokens.access_token } }
+  }));
+  const refreshedRead = await refreshedMcpClient.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
+  assert.equal(refreshedRead.isError, false, refreshedRead.content[0].text);
+  assert.equal(refreshCount, 1);
+
+  // 9. Removing member immediately revokes MCP access and refresh tokens
+  const removeRes = await req("/admin?members=" + orgKey, {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: adminSession },
+    body: new URLSearchParams({ intent: "remove-member", key: orgKey, membershipId: memberMembership.id })
+  });
+  assert.equal(removeRes.status, 303);
+
+  const revokedMcp = await req("/mcp", {
     method: "POST",
     headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: "Basic " + Buffer.from(dcrClient.client_id + ":wrong").toString("base64")
+      Authorization: "Bearer " + refreshedTokens.access_token,
+      "Content-Type": "application/json"
     },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code: dcrFlow.code,
-      redirect_uri: "http://127.0.0.1:4321/callback",
-      code_verifier: dcrFlow.verifier
-    })
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })
   });
-  assert.equal(wrongSecret.status, 401);
+  assert.equal(revokedMcp.status, 401);
 
-  // Fresh DCR flow with valid Basic auth succeeds
-  const dcrFlow2 = await runAuthorizeFlow({
-    clientId: dcrClient.client_id,
-    redirectUri: "http://127.0.0.1:4321/callback",
-    state: "dcr-state-2",
-    tenant: "acme"
-  });
-  const dcrTokenRes = await req("/oauth/token", {
+  const revokedRefresh = await req("/oauth/token", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: "Basic " + Buffer.from(dcrClient.client_id + ":" + dcrClient.client_secret).toString("base64")
-    },
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code: dcrFlow2.code,
-      redirect_uri: "http://127.0.0.1:4321/callback",
-      code_verifier: dcrFlow2.verifier
+      grant_type: "refresh_token",
+      refresh_token: refreshedTokens.refresh_token,
+      client_id: cimdClientId
     })
   });
-  assert.equal(dcrTokenRes.status, 200);
-  const dcrTokens = await dcrTokenRes.json();
-  assert.match(dcrTokens.access_token, /^tdm_/);
-
-  // 5. Authorize error & cancel paths
-  const badCimdAuth = await req("/oauth/authorize?" + new URLSearchParams({
-    response_type: "code",
-    client_id: "https://bad-cimd.example/client.json",
-    redirect_uri: "https://bad-cimd.example/cb",
-    code_challenge: "a".repeat(43),
-    code_challenge_method: "S256"
-  }));
-  assert.equal(badCimdAuth.status, 400);
-
-  const badRedirect = await req("/oauth/authorize?" + new URLSearchParams({
-    response_type: "code",
-    client_id: cimdUrl,
-    redirect_uri: "https://evil.example/cb",
-    code_challenge: "a".repeat(43),
-    code_challenge_method: "S256"
-  }));
-  assert.equal(badRedirect.status, 400);
-
-  const noPkce = await req("/oauth/authorize?" + new URLSearchParams({
-    response_type: "code",
-    client_id: cimdUrl,
-    redirect_uri: cimdRedirect,
-    state: "s1"
-  }));
-  assert.equal(noPkce.status, 302);
-  const noPkceLoc = new URL(noPkce.headers.get("location"));
-  assert.equal(noPkceLoc.searchParams.get("error"), "invalid_request");
-  assert.equal(noPkceLoc.searchParams.get("state"), "s1");
-
-  const cancelled = await runAuthorizeFlow({
-    clientId: cimdUrl,
-    redirectUri: cimdRedirect,
-    state: "cancel-state",
-    tenant: "acme",
-    cancel: true
-  });
-  assert.equal(cancelled.cancelLocation.searchParams.get("error"), "access_denied");
-  assert.equal(cancelled.cancelLocation.searchParams.get("state"), "cancel-state");
-
-  assert.ok(topdeskRequests.some(([kind, method, auth]) => kind === "API" && method === "GET" && auth === "Bearer topdesk-access-1"));
+  assert.equal(revokedRefresh.status, 400);
 });

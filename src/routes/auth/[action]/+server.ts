@@ -34,15 +34,20 @@ export const GET: RequestHandler = async ({
   if (!authReady(env, url.origin) || !storageReady(env))
     return response(503, "Admin setup unavailable");
   if (params.action === "login") {
-    const { location, cookie } = await startSignIn(env);
+    const next =
+      url.searchParams.get("next") === "/oauth/authorize"
+        ? "/oauth/authorize"
+        : "/admin";
+    const { location, cookie } = await startSignIn(env, next);
     return response(303, null, location, [cookie]);
   }
-  const { status, cookies } = await finishSignIn(
+  const { status, cookies, returnTo } = await finishSignIn(
     request,
     env,
     url.searchParams,
   );
-  if (status === 303) return response(status, null, "/admin", cookies);
+  if (status === 303)
+    return response(status, null, returnTo ?? "/admin", cookies);
   return response(
     status,
     status === 403

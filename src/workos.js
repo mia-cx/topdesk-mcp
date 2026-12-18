@@ -39,10 +39,6 @@ export function createOrganization(env, name) {
   return workosRequest(env, "organizations", { method: "POST", body: { name } });
 }
 
-export function listOrganizations(env) {
-  return list(env, "organizations", {});
-}
-
 export function deleteOrganization(env, id) {
   return workosRequest(env, "organizations/" + encodeURIComponent(id), { method: "DELETE", allowMissing: true });
 }
@@ -120,7 +116,8 @@ async function issue(env, name, data, maxAge) {
   return cookie(name, value, maxAge);
 }
 
-export async function startSignIn(env) {
+export async function startSignIn(env, returnTo = "/admin") {
+  const safeReturnTo = returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/admin";
   const state = randomToken();
   const verifier = randomToken();
   const url = new URL(workos + "authorize");
@@ -129,7 +126,7 @@ export async function startSignIn(env) {
     redirect_uri: env.WORKOS_REDIRECT_URI, state, code_challenge: base64url(await digest(verifier)),
     code_challenge_method: "S256"
   });
-  return { location: url.href, cookie: await issue(env, flowCookie, { state, verifier }, 600) };
+  return { location: url.href, cookie: await issue(env, flowCookie, { state, verifier, returnTo: safeReturnTo }, 600) };
 }
 
 export async function finishSignIn(request, env, params) {
@@ -161,7 +158,8 @@ export async function finishSignIn(request, env, params) {
   cookies.push(await issue(env, sessionCookie, {
     user: user.id, email: typeof user.email === "string" ? user.email.toLowerCase() : null
   }, 3600));
-  return { status: 303, cookies };
+  const returnTo = flow.returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/admin";
+  return { status: 303, cookies, returnTo };
 }
 
 export async function adminSession(request, env) {

@@ -26,9 +26,10 @@ export class TopdeskConnection extends DurableObject {
   resolveOrg(orgId, token) { return this.store.resolveOrg(orgId, token); }
   resolve(user, token, key) { return this.store.resolve(user, token, key); }
   getOrgCredentials(orgId) { return this.store.getOrgCredentials(orgId); }
-  getTenantOrgs() { return this.store.getTenantOrgs(); }
-  linkTenantOrg(orgId) { return this.store.linkTenantOrg(orgId); }
-  unlinkTenantOrg(orgId) { return this.store.unlinkTenantOrg(orgId); }
+  saveUserToken(orgId, userId, tokenData) { return this.store.saveUserToken(orgId, userId, tokenData); }
+  getUserToken(orgId, userId) { return this.store.getUserToken(orgId, userId); }
+  hasUserToken(userId) { return this.store.hasUserToken(userId); }
+  deleteUserToken(userId) { return this.store.deleteUserToken(userId); }
   saveOAuthClient(record) { return this.store.saveOAuthClient(record); }
   getOAuthClient() { return this.store.getOAuthClient(); }
   saveOAuthCode(sealedPayload, expiresAt) { return this.store.saveOAuthCode(sealedPayload, expiresAt); }

@@ -1,4 +1,5 @@
 import { error, fail, isRedirect, redirect } from "@sveltejs/kit";
+import { startTopdeskConnect, topdeskConnectCookieName } from "../../oauth.js";
 import {
   adminSession,
   authReady,
@@ -16,12 +17,9 @@ import {
   sendInvitation,
 } from "../../workos.js";
 import {
-  linkTenant,
   orgStore,
   storageReady,
   tenantName,
-  tenantNameFromUrl,
-  unlinkTenant,
 } from "../../worker-connections.js";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
@@ -31,8 +29,18 @@ type Environment = {
   id: string;
   ownerUserId: string;
   isOwner: boolean;
+  canManage: boolean;
+  connected: boolean;
 };
 type FormError = { message: string; fields?: { url: string; id: string } };
+
+const connectCookieOptions = {
+  path: "/",
+  secure: true,
+  httpOnly: true,
+  sameSite: "lax" as const,
+  maxAge: 600,
+};
 
 function ready(event: RequestEvent) {
   const env = event.platform?.env ?? {};
@@ -57,11 +65,16 @@ async function environmentsFor(env: Record<string, unknown>, user: string) {
   const keys = new Set(
     memberships.map((membership) => membership.organization_id as string),
   );
+  const userIsAdmin = isAdmin(env, user);
   const environments = await Promise.all(
     [...keys]
       .filter((key) => orgId.test(key))
       .map(async (key) => {
-        const org = await orgStore(env, key).getOrg();
+        const store = orgStore(env, key);
+        const [org, connected] = await Promise.all([
+          store.getOrg(),
+          store.hasUserToken(user),
+        ]);
         return org
           ? ({
               key: org.orgId,
@@ -69,6 +82,8 @@ async function environmentsFor(env: Record<string, unknown>, user: string) {
               id: org.id,
               ownerUserId: org.ownerUserId,
               isOwner: org.ownerUserId === user,
+              canManage: org.ownerUserId === user || userIsAdmin,
+              connected: Boolean(connected),
             } as Environment)
           : null;
       }),
@@ -92,7 +107,8 @@ export const load: PageServerLoad = async (event) => {
     environments.find(
       (record) =>
         record.key === event.url.searchParams.get(view) &&
-        (view !== "delete" || record.isOwner),
+        (view !== "delete" || record.isOwner) &&
+        (view !== "edit" || record.canManage),
     );
   const membershipOrg = env && view === "members" && selected ? selected : null;
   const [memberships, pendingInvitations] = membershipOrg
@@ -113,6 +129,11 @@ export const load: PageServerLoad = async (event) => {
     id: id as string,
     email: email as string,
   }));
+  const connectedParam = event.url.searchParams.get("connected");
+  const connectedEnv = connectedParam
+    ? (environments.find((item) => item.key === connectedParam)?.url ?? null)
+    : null;
+  const topdeskStatus = event.url.searchParams.get("topdesk");
   return {
     ready: Boolean(env),
     signedIn: Boolean(session),
@@ -123,10 +144,13 @@ export const load: PageServerLoad = async (event) => {
     selected,
     members,
     invitations,
+    connectedEnv,
+    topdeskStatus,
   };
 };
 
 async function manage(
+  event: RequestEvent,
   env: Record<string, unknown>,
   user: string,
   selected: Environment | undefined,
@@ -137,14 +161,29 @@ async function manage(
     return fail<FormError>(404, {
       message: "This environment no longer exists.",
     });
+  const { key } = selected;
+  if (intent === "connect-topdesk") {
+    const started = await startTopdeskConnect(env, user, key, event.url.origin);
+    if (!started)
+      return fail<FormError>(404, {
+        message: "This environment no longer exists.",
+      });
+    event.cookies.set(
+      topdeskConnectCookieName,
+      started.cookieValue,
+      connectCookieOptions,
+    );
+    redirect(303, started.location);
+  }
+  if (intent === "disconnect-topdesk") {
+    await orgStore(env, key).deleteUserToken(user);
+    redirect(303, "/admin");
+  }
   if (!selected.isOwner)
     return fail<FormError>(403, { message: "Only the owner can do that." });
-  const { key } = selected;
   switch (intent) {
     case "delete": {
-      const name = tenantNameFromUrl(selected.url);
       await orgStore(env, key).removeOrg();
-      if (name) await unlinkTenant(env, name, key);
       await deleteOrganization(env, key);
       redirect(303, "/admin");
     }
@@ -183,6 +222,7 @@ async function manage(
       if (member.user_id === selected.ownerUserId)
         return fail<FormError>(403, { message: "You can't remove the owner." });
       await deleteMembership(env, member.id);
+      await orgStore(env, key).deleteUserToken(member.user_id);
       break;
     }
     default:
@@ -201,10 +241,14 @@ export const actions = {
       const environments = await environmentsFor(env, user);
       const selected = environments.find((record) => record.key === key);
       if (intent !== null)
-        return await manage(env, user, selected, intent, form);
+        return await manage(event, env, user, selected, intent, form);
       if (key && !selected)
         return fail<FormError>(404, {
           message: "This environment no longer exists.",
+        });
+      if (selected && !selected.canManage)
+        return fail<FormError>(403, {
+          message: "Only environment admins can configure OAuth.",
         });
       if (!selected && !isAdmin(env, user))
         return fail<FormError>(403, {
@@ -277,13 +321,6 @@ async function save(
         fields,
       });
     token = result.token;
-    await linkTenant(env, name, selected.key);
-    if (selected.url !== url.origin) {
-      const previous = tenantNameFromUrl(selected.url);
-      if (previous && previous !== name.toLowerCase()) {
-        await unlinkTenant(env, previous, selected.key);
-      }
-    }
   } else {
     const org = await createOrganization(env, url.hostname);
     if (typeof org?.id !== "string" || !orgId.test(org.id))
@@ -291,7 +328,6 @@ async function save(
     try {
       await createMembership(env, org.id, user);
       ({ token } = await orgStore(env, org.id).saveOrg(org.id, user, config));
-      await linkTenant(env, name, org.id);
     } catch (cause) {
       await deleteOrganization(env, org.id);
       throw cause;

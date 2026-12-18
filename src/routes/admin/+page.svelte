@@ -16,19 +16,19 @@
   {#if !data.ready || !data.signedIn}
     <div class="admin-signin">
       <span class="brand-mark"><KeyRound size={22} aria-hidden="true" /></span>
-      <h1 class="display mt-5 text-4xl">TOPdesk admin</h1>
+      <h1 class="display mt-5 text-4xl">TOPdesk dashboard</h1>
       {#if data.ready}
         <p class="mt-4 max-w-sm text-muted-foreground">
-          Manage OAuth credentials and issue MCP connection tokens for your
-          environments.
+          Sign in with WorkOS to configure environment OAuth as an admin or
+          connect your TOPdesk account for MCP access.
         </p>
         <Button href="/auth/login" data-sveltekit-reload class="mt-6">
           Sign in with WorkOS <ArrowRight size={16} aria-hidden="true" />
         </Button>
       {:else}
         <p class="mt-4 max-w-sm text-muted-foreground">
-          Admin sign-in is unavailable. Contact the server owner to configure
-          WorkOS and storage.
+          Dashboard sign-in is unavailable. Contact the server owner to
+          configure WorkOS and storage.
         </p>
       {/if}
     </div>
@@ -40,12 +40,29 @@
       </form>
     </div>
 
+    {#if data.connectedEnv}
+      <p role="status" class="mt-5 text-sm text-primary">
+        Connected your TOPdesk account to {data.connectedEnv}. You can now
+        authorize your MCP client at
+        <code class="font-mono">{data.origin}/mcp</code>.
+      </p>
+    {:else if data.topdeskStatus === "denied"}
+      <p role="alert" class="mt-5 text-sm text-destructive">
+        TOPdesk sign-in was cancelled.
+      </p>
+    {:else if data.topdeskStatus === "error"}
+      <p role="alert" class="mt-5 text-sm text-destructive">
+        Couldn't complete TOPdesk sign-in. Try connecting again.
+      </p>
+    {/if}
+
     {#if form?.token}
       <div class="mt-9 max-w-2xl">
         <h2 class="display text-2xl">MCP connection for {form.environment}</h2>
         <p class="my-3 text-muted-foreground">
-          Copy this configuration now. Share it privately with the operators who
-          need read-only access to this environment.
+          Environment members can now connect their TOPdesk account on the
+          dashboard and sign in via OAuth from their MCP client. For clients
+          that don’t support OAuth, copy this token now.
         </p>
         <ConfigBlock config={clientConfig(data.origin, form.token)} />
         <Button href="/admin" data-sveltekit-reload class="mt-5">Done</Button>
@@ -99,8 +116,8 @@
           <p class="text-sm text-muted-foreground">
             Register <code class="font-mono text-foreground">
               {data.origin}/oauth/callback
-            </code> as a redirect URI on this TOPdesk Connected Application so operators
-            can sign in with OAuth.
+            </code> as a redirect URI on this TOPdesk Connected Application so environment
+            members can sign in with TOPdesk on the dashboard.
           </p>
           {#if selected}<p class="text-sm text-muted-foreground">
               Saving changes replaces this environment’s MCP token. Clients
@@ -120,7 +137,8 @@
       <div class="mt-9 max-w-xl overflow-wrap-anywhere">
         <h2 class="display text-2xl">Delete {selected.url}?</h2>
         <p class="mt-3 text-muted-foreground">
-          This removes its OAuth credentials and revokes its MCP token.
+          This removes its OAuth credentials, disconnects all member TOPdesk
+          sessions, and revokes its MCP token.
         </p>
         {#if form?.message}<p role="alert" class="mt-4 text-destructive">
             {form.message}
@@ -226,14 +244,15 @@
           <h2 class="display mt-4 text-2xl">No environments yet</h2>
           {#if data.canCreate}
             <p class="my-3 text-muted-foreground">
-              Add a TOPdesk environment to issue its first MCP token.
+              Add a TOPdesk environment to configure OAuth for your team.
             </p>
             <Button href="/admin?add">
               <Plus size={17} aria-hidden="true" /> Add environment
             </Button>
           {:else}
             <p class="my-3 text-muted-foreground">
-              An environment owner can invite you to manage their environment.
+              An environment admin can invite you to connect your TOPdesk
+              account.
             </p>
           {/if}
         </div>
@@ -256,17 +275,53 @@
                   {environment.id}
                 </p>
                 <p class="mt-1 text-sm text-muted-foreground">
-                  {environment.isOwner ? "Owner" : "Member"}
+                  {environment.isOwner ? "Owner" : "Member"} · {environment.connected
+                    ? "TOPdesk connected"
+                    : "TOPdesk not connected"}
                 </p>
               </div>
-              <div class="flex gap-1">
-                <Button
-                  href={"/admin?edit=" + environment.key}
-                  variant="outline"
-                  aria-label={"Edit " + environment.url}
-                >
-                  Edit
-                </Button>
+              <div class="flex flex-wrap gap-1">
+                <form method="POST">
+                  <input type="hidden" name="intent" value="connect-topdesk" />
+                  <input type="hidden" name="key" value={environment.key} />
+                  <Button
+                    type="submit"
+                    variant={environment.connected ? "outline" : "default"}
+                    aria-label={(environment.connected
+                      ? "Reconnect TOPdesk for "
+                      : "Connect TOPdesk for ") + environment.url}
+                  >
+                    {environment.connected
+                      ? "Reconnect TOPdesk"
+                      : "Connect TOPdesk"}
+                  </Button>
+                </form>
+                {#if environment.connected}
+                  <form method="POST">
+                    <input
+                      type="hidden"
+                      name="intent"
+                      value="disconnect-topdesk"
+                    />
+                    <input type="hidden" name="key" value={environment.key} />
+                    <Button
+                      type="submit"
+                      variant="ghost"
+                      aria-label={"Disconnect TOPdesk for " + environment.url}
+                    >
+                      Disconnect
+                    </Button>
+                  </form>
+                {/if}
+                {#if environment.canManage}
+                  <Button
+                    href={"/admin?edit=" + environment.key}
+                    variant="outline"
+                    aria-label={"Edit " + environment.url}
+                  >
+                    Edit
+                  </Button>
+                {/if}
                 <Button
                   href={"/admin?members=" + environment.key}
                   variant="ghost"

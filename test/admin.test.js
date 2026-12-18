@@ -314,15 +314,17 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   const memberSession = cookie(await login("invited"), "admin");
   const memberPage = await (await request("/admin", { headers: { Cookie: memberSession } })).text();
   assert.match(memberPage, /fixture-client/);
-  assert.match(memberPage, />Member</);
-  assert.doesNotMatch(memberPage, /Add environment|aria-label="Delete|another-client/);
+  assert.match(memberPage, />Member · TOPdesk not connected</);
+  assert.match(memberPage, /Connect TOPdesk/);
+  assert.doesNotMatch(memberPage, /Add environment|aria-label="Edit|aria-label="Delete|another-client/);
   assert.doesNotMatch(await managerPage(memberSession), /Send invite|Pending invites|>Remove</);
   assert.equal((await post("/admin", memberSession, removal)).status, 403);
   assert.equal((await manage(memberSession, "invite", { email: "stranger@example.com" })).status, 403);
   assert.equal((await manage(memberSession, "remove-member", { membershipId: owner.id })).status, 403);
   assert.equal((await post("/admin?add", memberSession, unavailable)).status, 403);
+  assert.equal((await post("/admin?edit=" + key, memberSession, editForm)).status, 403);
 
-  const rotated = await save("/admin?edit=" + key, editForm, memberSession);
+  const rotated = await save("/admin?edit=" + key, editForm, session);
   assert.notEqual(rotated, token);
   assert.equal((await attempt(token)).status, 401);
   assert.notEqual((await attempt(rotated)).status, 401);

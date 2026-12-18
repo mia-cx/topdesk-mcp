@@ -1,27 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { isAdmin, listOrganizations, orgId } from "./workos.js";
+import { isAdmin, orgId } from "./workos.js";
 
 export function tenantName(name) {
   return typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(name) ? name : null;
-}
-
-export function tenantNameFromUrl(origin) {
-  const url = URL.parse(origin);
-  if (!url || !url.hostname.endsWith(".topdesk.net")) return null;
-  const name = tenantName(url.hostname.slice(0, -".topdesk.net".length));
-  return name && url.href === "https://" + name.toLowerCase() + ".topdesk.net/" ? name.toLowerCase() : null;
-}
-
-export function parseTenantInput(input) {
-  if (typeof input !== "string") return null;
-  const trimmed = input.trim().toLowerCase().replace(/\/+$/, "");
-  if (!trimmed) return null;
-  if (trimmed.includes("://")) return tenantNameFromUrl(trimmed);
-  if (trimmed.endsWith(".topdesk.net")) {
-    return tenantName(trimmed.slice(0, -".topdesk.net".length));
-  }
-  return tenantName(trimmed);
 }
 
 export function storageReady(env) {
@@ -30,50 +12,6 @@ export function storageReady(env) {
 
 export function orgStore(env, organizationId) {
   return env.TOPDESK_CONNECTIONS.getByName(organizationId);
-}
-
-export function tenantStore(env, name) {
-  return env.TOPDESK_CONNECTIONS.getByName("tenant:" + name.toLowerCase());
-}
-
-export function linkTenant(env, name, organizationId) {
-  return tenantStore(env, name).linkTenantOrg(organizationId);
-}
-
-export function unlinkTenant(env, name, organizationId) {
-  return tenantStore(env, name).unlinkTenantOrg(organizationId);
-}
-
-export async function lookupTenantCredentials(env, name) {
-  const normalized = tenantName(name)?.toLowerCase();
-  if (!normalized || !storageReady(env)) return null;
-  const expectedUrl = "https://" + normalized + ".topdesk.net";
-  const orgIds = await tenantStore(env, normalized).getTenantOrgs();
-  for (let i = orgIds.length - 1; i >= 0; i--) {
-    const id = orgIds[i];
-    if (!orgId.test(id)) continue;
-    const creds = await orgStore(env, id).getOrgCredentials(id);
-    if (creds && creds.TOPDESK_URL === expectedUrl) return creds;
-  }
-  if (!env.WORKOS_API_KEY) return null;
-  try {
-    const organizations = await listOrganizations(env);
-    const ordered = [
-      ...organizations.filter(org => org.name?.toLowerCase() === normalized + ".topdesk.net"),
-      ...organizations.filter(org => org.name?.toLowerCase() !== normalized + ".topdesk.net")
-    ];
-    for (const org of ordered) {
-      if (typeof org?.id !== "string" || !orgId.test(org.id)) continue;
-      const creds = await orgStore(env, org.id).getOrgCredentials(org.id);
-      if (creds && creds.TOPDESK_URL === expectedUrl) {
-        await linkTenant(env, normalized, org.id);
-        return creds;
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 export async function storedConnection(env, token) {
@@ -106,6 +44,10 @@ export class TopdeskConnectionStore {
     return this.ctx.storage.transaction(async storage => {
       const previous = await storage.get("org");
       if (editing && !previous) return { error: "missing" };
+      if (previous && previous.url !== config.url) {
+        const userKeys = await storage.list({ prefix: "userToken:" });
+        if (userKeys.size) await storage.delete([...userKeys.keys()]);
+      }
       await storage.put("org", {
         orgId, url: config.url, id: config.id, ownerUserId: previous?.ownerUserId ?? ownerUserId, secret, tokenHash
       });
@@ -114,7 +56,7 @@ export class TopdeskConnectionStore {
   }
 
   removeOrg() {
-    return this.ctx.storage.delete("org");
+    return this.ctx.storage.deleteAll();
   }
 
   resolveOrg(orgId, token) {
@@ -138,28 +80,34 @@ export class TopdeskConnectionStore {
     };
   }
 
-  async getTenantOrgs() {
-    const orgs = await this.ctx.storage.get("tenantOrgs");
-    return Array.isArray(orgs) ? orgs : [];
+  async saveUserToken(orgId, userId, tokenData) {
+    const org = await this.ctx.storage.get("org");
+    if (!org || org.url !== tokenData.tenantUrl) return false;
+    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, tokenData);
+    await this.ctx.storage.put("userToken:" + userId, { tenantUrl: tokenData.tenantUrl, sealed });
+    return true;
   }
 
-  async linkTenantOrg(orgId) {
-    return this.ctx.storage.transaction(async storage => {
-      const current = await storage.get("tenantOrgs");
-      const next = (Array.isArray(current) ? current : []).filter(id => id !== orgId);
-      next.push(orgId);
-      await storage.put("tenantOrgs", next);
-    });
+  async getUserToken(orgId, userId) {
+    const [org, record] = await Promise.all([
+      this.ctx.storage.get("org"),
+      this.ctx.storage.get("userToken:" + userId)
+    ]);
+    if (!org || !record || record.tenantUrl !== org.url) return null;
+    const data = await open(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, record.sealed);
+    return data && data.tenantUrl === org.url ? data : null;
   }
 
-  async unlinkTenantOrg(orgId) {
-    return this.ctx.storage.transaction(async storage => {
-      const current = await storage.get("tenantOrgs");
-      if (!Array.isArray(current)) return;
-      const next = current.filter(id => id !== orgId);
-      if (next.length) await storage.put("tenantOrgs", next);
-      else await storage.delete("tenantOrgs");
-    });
+  async hasUserToken(userId) {
+    const [org, record] = await Promise.all([
+      this.ctx.storage.get("org"),
+      this.ctx.storage.get("userToken:" + userId)
+    ]);
+    return Boolean(org && record && record.tenantUrl === org.url);
+  }
+
+  deleteUserToken(userId) {
+    return this.ctx.storage.delete("userToken:" + userId);
   }
 
   saveOAuthClient(record) {

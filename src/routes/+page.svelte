@@ -188,19 +188,23 @@
     <h2 class="display section-heading">Connect your client</h2>
     <ol class="connect-steps mt-6">
       <li>
+        Sign in with WorkOS on the <a
+          href="/admin"
+          class="underline underline-offset-4"
+        >
+          dashboard
+        </a> and connect your TOPdesk account for your environment.
+      </li>
+      <li>
         In an OAuth-capable MCP client (such as Claude), add <code
           class="font-mono text-sm"
         >
           {data.origin}/mcp
-        </code> with OAuth (CIMD or DCR) and sign in with your TOPdesk account.
+        </code> with OAuth (CIMD or DCR) and sign in with WorkOS.
       </li>
       <li>
         Or, for header-based Streamable HTTP clients, ask your administrator for
         a connection token and paste the JSON config.
-      </li>
-      <li>
-        Ask your client to find the incident list operation and show five
-        incident numbers.
       </li>
     </ol>
   </div>
