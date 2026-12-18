@@ -363,6 +363,15 @@ test("a stdio client discovers typed tools and can combine calls into one small 
   const rejected = await run("create_incident", { body });
   assert.equal(rejected.isError, true);
   assert.match(rejected.content[0].text, /Read-only mode/);
+  const mainIncident = { number: "I 001" };
+  for (const body of [{ status: "partial" }, { status: "firstLine", mainIncident }, { mainIncident }]) {
+    const invalid = await run("create_incident", { body, dryRun: true });
+    assert.equal(invalid.isError, true);
+    assert.match(invalid.content[0].text, /Supply mainIncident for partial incidents only/);
+  }
+  const partial = await run("create_incident", { body: { status: "partial", mainIncident }, dryRun: true });
+  assert.equal(partial.isError, false, partial.content[0].text);
+  assert.equal(JSON.parse(partial.content[0].text).preview.operation, "POST /tas/api/incidents");
   const typedPreview = await run("update_incident", { number: "I 001", body, dryRun: true });
   assert.equal(typedPreview.isError, false, typedPreview.content[0].text);
   assert.equal(JSON.parse(typedPreview.content[0].text).preview.path, "/tas/api/incidents/number/I%20001");

@@ -91,7 +91,10 @@ export const workflows = [
     args => incidentRequest("GET", args), { refine: oneIncidentKey }),
   workflow("create_incident", "Create an incident with common fields. Use call for additional fields.", {
     body: z.strictObject({ ...incidentBody, status: z.enum(["firstLine", "secondLine", "partial"]).optional(),
-      mainIncident: z.union([byId, z.strictObject({ number: id })]).optional() })
+      mainIncident: z.union([byId, z.strictObject({ number: id })]).optional() }).refine(
+      ({ status, mainIncident }) => (status === "partial") === Boolean(mainIncident),
+      "Supply mainIncident for partial incidents only."
+    )
   }, args => ({ operation: "POST /tas/api/incidents", ...args }), { readOnlyHint: false }),
   workflow("update_incident", "Update common incident fields by ID or number. Use call for additional fields.", {
     ...incident, body: z.strictObject(incidentBody)
