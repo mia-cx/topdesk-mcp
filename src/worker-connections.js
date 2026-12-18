@@ -44,7 +44,7 @@ export class TopdeskConnectionStore {
     return this.ctx.storage.transaction(async storage => {
       const previous = await storage.get("org");
       if (editing && !previous) return { error: "missing" };
-      if (previous && previous.url !== config.url) {
+      if (previous && (previous.url !== config.url || previous.id !== config.id)) {
         const userKeys = await storage.list({ prefix: "userToken:" });
         if (userKeys.size) await storage.delete([...userKeys.keys()]);
       }
