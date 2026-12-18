@@ -119,7 +119,7 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   }
   const token = await save();
   const dashboard = await (await request("/admin", { headers: { Cookie: session } })).text();
-  assert.match(dashboard, /https:\/\/fixture\.topdesk\.net/);
+  assert.equal(dashboard.match(/<input name="url"[^>]* value="([^"]*)"/)?.[1], form.get("url"));
   assert.doesNotMatch(dashboard, /fixture-secret|user_ADMIN\./);
   const other = cookie(await login("other-admin"), "admin");
   assert.doesNotMatch(await (await request("/admin", { headers: { Cookie: other } })).text(), /fixture-client/);
