@@ -147,6 +147,21 @@ test("initial OAuth consent needs no existing user token and keeps the callback 
   assert.equal(result.data.browserUrl, env.TOPDESK_URL + "/services/oauth/authorize?" + new URLSearchParams(query));
 });
 
+test("OAuth redirects distinguish browser consent from a rejected request", async () => {
+  const query = { response_type: "code", client_id: "fixture", redirect_uri: "https://client.invalid/callback" };
+  for (const [location, ok] of [
+    ["/services/oauth/consent", true],
+    ["/services/oauth/error", false],
+    [query.redirect_uri + "?error=access_denied&state=private", false]
+  ]) {
+    const call = createClient(writable, async () => new Response(null, { status: 302, headers: { location } }));
+    const result = await call({ operation: "GET /services/oauth/authorize", query });
+    assert.equal(result.ok, ok, location);
+    assert.deepEqual(result.headers, {});
+    if (!ok) assert.equal(result.data, null);
+  }
+});
+
 test("OAuth credentials stay on the server across calls", async () => {
   const call = createClient(writable, async (url, init) => {
     if (url.pathname === "/oauth/token") {

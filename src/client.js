@@ -78,6 +78,18 @@ function checkRequired(detail, url, headers, body) {
   }
 }
 
+function isConsentRedirect(url, location) {
+  if (!location) return false;
+  const target = URL.parse(location, url);
+  if (!target || target.searchParams.has("error")) return false;
+  const callback = URL.parse(url.searchParams.get("redirect_uri"));
+  if (callback && target.origin === callback.origin && target.pathname === callback.pathname) {
+    return Boolean(target.searchParams.get("code"));
+  }
+  // The same 302 status can also point to an error page.
+  return target.origin === url.origin && /\b(consent|login)\b/i.test(target.pathname);
+}
+
 export function createClient(env, send = fetch) {
   const initialAuth = credentials(env);
   let authorization = initialAuth;
@@ -140,8 +152,10 @@ export function createClient(env, send = fetch) {
       } else {
         await response.body?.cancel();
         if (response.ok && operation === "GET /tas/api/logout") authorization = initialAuth;
-        if (consent && response.status === 302) result.ok = true;
-        result.data = consent ? { browserUrl: url.href } : null;
+        if (consent && response.status === 302) {
+          result.ok = isConsentRedirect(url, response.headers.get("location"));
+        }
+        result.data = consent && result.ok ? { browserUrl: url.href } : null;
       }
     } else {
       result.data = await decode(response, input.binary);
