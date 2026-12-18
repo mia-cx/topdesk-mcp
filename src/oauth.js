@@ -485,9 +485,10 @@ export async function handleOAuthCallback(request, env, url) {
 }
 
 function parseBasicAuth(header) {
-  if (!header?.startsWith("Basic ")) return null;
+  const match = typeof header === "string" ? /^Basic\s+(.+)$/i.exec(header.trim()) : null;
+  if (!match) return null;
   try {
-    const decoded = atob(header.slice(6).trim());
+    const decoded = atob(match[1].trim());
     const colon = decoded.indexOf(":");
     if (colon < 0) return null;
     return {
