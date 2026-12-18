@@ -73,6 +73,11 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
   assert.equal(preview.isError, false, preview.content[0].text);
   assert.equal(JSON.parse(preview.content[0].text).preview.operation, "POST /tas/api/incidents");
   assert.deepEqual(sent, []);
+  const codeSearch = await client.callTool({ name: "execute", arguments: {
+    code: "return (await search({family:'incident',limit:1})).hints[0].family"
+  } });
+  assert.equal(codeSearch.isError, false, codeSearch.content[0].text);
+  assert.equal(JSON.parse(codeSearch.content[0].text), "incident");
   const response = await client.callTool({ name: "execute", arguments: {
     dryRun: true,
     code: `

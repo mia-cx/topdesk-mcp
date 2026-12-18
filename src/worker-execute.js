@@ -1,15 +1,16 @@
 import { RpcTarget } from "cloudflare:workers";
-import { search } from "./catalog.js";
 
 // Only JSON crosses the isolate boundary. Credentials and limits live in the parent.
 class Tools extends RpcTarget {
   #count = 0;
   #call;
+  #discover;
   #signal;
 
-  constructor(call, signal) {
+  constructor(call, signal, discover) {
     super();
     this.#call = call;
+    this.#discover = discover;
     this.#signal = signal;
   }
 
@@ -18,13 +19,13 @@ class Tools extends RpcTarget {
     if (++this.#count > 20) throw new Error("Code mode allows 20 calls per script");
     if (typeof json !== "string") throw new Error("Expected JSON");
     const args = JSON.parse(json);
-    if (kind === "search") return JSON.stringify(search(args));
+    if (kind === "search") return JSON.stringify(this.#discover(args));
     if (kind === "call") return JSON.stringify(await this.#call(args, this.#signal));
     throw new Error("Unknown tool");
   }
 }
 
-export async function executeWorker(loader, code, call, signal) {
+export async function executeWorker(loader, code, call, signal, discover) {
   const stop = new AbortController();
   const deadline = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(30000)]);
   deadline.throwIfAborted();
@@ -62,7 +63,7 @@ export async function executeWorker(loader, code, call, signal) {
     deadline.addEventListener("abort", () => reject(deadline.reason), { once: true });
   });
   try {
-    const result = worker.getEntrypoint().run(new Tools(call, deadline));
+    const result = worker.getEntrypoint().run(new Tools(call, deadline, discover));
     return JSON.parse(await Promise.race([result, aborted]));
   } finally {
     stop.abort();

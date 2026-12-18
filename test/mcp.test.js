@@ -343,6 +343,13 @@ test("a stdio client discovers typed tools and can combine calls into one small 
   const family = await run("search", { family: "incident", limit: 3 });
   assert.equal(family.isError, false, family.content[0].text);
   assert.equal(JSON.parse(family.content[0].text).results.length, 3);
+  const searchCode = "return await search({family:'incident',limit:3})";
+  const executeSearch = await run("execute", { code: searchCode });
+  assert.equal(executeSearch.isError, false, executeSearch.content[0].text);
+  assert.equal(executeSearch.content[0].text, family.content[0].text);
+  const previewSearch = await run("execute", { code: searchCode, dryRun: true });
+  assert.equal(previewSearch.isError, false, previewSearch.content[0].text);
+  assert.deepEqual(JSON.parse(previewSearch.content[0].text).result, JSON.parse(family.content[0].text));
   const hits = await run("search", { query: "get incidents", limit: 1, dryRun: true });
   const { operation } = JSON.parse(hits.content[0].text).results[0];
   assert.equal(operation, "GET /tas/api/incidents");

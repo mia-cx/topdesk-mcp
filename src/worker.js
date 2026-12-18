@@ -98,7 +98,7 @@ export default {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true
     });
-    const server = createServer(config, (code, call, signal) => executeWorker(env.LOADER, code, call, signal));
+    const server = createServer(config, executeWorker.bind(null, env.LOADER));
     await server.connect(transport);
     try {
       const response = await transport.handleRequest(request);

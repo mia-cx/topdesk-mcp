@@ -3,7 +3,7 @@ import { search } from "./catalog.js";
 
 let active = 0;
 
-export async function execute(code, call, signal = new AbortController().signal) {
+export async function execute(code, call, signal = new AbortController().signal, discover = search) {
   signal.throwIfAborted();
   if (active >= 4) throw new Error("Too many concurrent scripts");
   const worker = new Worker(new URL("./sandbox.js", import.meta.url), {
@@ -27,7 +27,7 @@ export async function execute(code, call, signal = new AbortController().signal)
         if (++count > 20) return reject(new Error("Code mode allows 20 calls per script"));
         try {
           const args = JSON.parse(message.json);
-          const result = message.kind === "search" ? search(args) : await call(args, stop.signal);
+          const result = message.kind === "search" ? discover(args) : await call(args, stop.signal);
           if (!stop.signal.aborted) worker.postMessage({ id: message.id, json: JSON.stringify(result) });
         } catch (error) {
           if (!stop.signal.aborted) worker.postMessage({ id: message.id, error: error.message });

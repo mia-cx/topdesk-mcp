@@ -34,25 +34,27 @@ export function createServer(env, execute) {
     });
   }
 
-  tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", searchInput, args => {
+  function discover(args) {
     const result = search(args);
     if (!result.hints || Buffer.byteLength(JSON.stringify(result)) <= budget) return result;
     const { hints, ...discovery } = result;
     return discovery;
-  }, { readOnlyHint: true });
+  }
+
+  tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", searchInput, discover, { readOnlyHint: true });
   tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields.", callInput, call, { backedByCall: true });
   tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate.", z.strictObject({
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
   }), async ({ code, dryRun }, signal) => {
-    if (!dryRun) return execute(code, call, signal);
+    if (!dryRun) return execute(code, call, signal, discover);
     const previews = [];
     const previewCall = async (args, callSignal) => {
       const response = await call({ ...args, dryRun: true }, callSignal);
       if (response.preview) previews.push(response.preview);
       return response;
     };
-    const result = await execute(code, previewCall, signal);
+    const result = await execute(code, previewCall, signal, discover);
     return { dryRun: true, result, previews };
   });
   for (const { name, description, input, request, readOnlyHint } of workflows) {
