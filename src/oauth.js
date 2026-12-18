@@ -681,7 +681,11 @@ async function refreshUserTopdeskToken(env, orgId, userId, current) {
   }
   if (!response.ok) {
     if (response.status === 400 || response.status === 401) {
-      await orgStore(env, orgId).deleteUserToken(userId, current.sessionId);
+      let err;
+      try { err = await response.json(); } catch {}
+      if (err?.error === "invalid_grant") {
+        await orgStore(env, orgId).deleteUserToken(userId, current.sessionId);
+      }
     }
     return null;
   }
