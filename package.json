@@ -18,7 +18,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "wrangler dev --env staging",
+    "dev": "wrangler dev --env staging --infer-origin-from-routes=false",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "build": "wrangler deploy --dry-run --env staging --outdir .scratch/dist",
     "pretest": "npm run build",
