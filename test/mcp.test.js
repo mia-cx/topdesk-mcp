@@ -117,6 +117,18 @@ test("uploads, GraphQL text, JSON Patch and downloads preserve their wire format
   await call({ operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "123" }, body: [] });
 });
 
+test("initial OAuth consent needs no existing user token and keeps the callback private", async () => {
+  const call = createClient({ TOPDESK_URL: env.TOPDESK_URL, TOPDESK_ALLOW_WRITES: "true" }, async (url, init) => {
+    assert.equal(init.headers.has("authorization"), false);
+    return Response.redirect("https://client.invalid/callback?code=fixture", 302);
+  });
+  const query = { response_type: "code", client_id: "fixture", redirect_uri: "https://client.invalid/callback" };
+  const result = await call({ operation: "GET /services/oauth/authorize", query });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.headers, {});
+  assert.equal(result.data.browserUrl, env.TOPDESK_URL + "/services/oauth/authorize?" + new URLSearchParams(query));
+});
+
 test("OAuth credentials stay on the server across calls", async () => {
   const call = createClient(writable, async (url, init) => {
     if (url.pathname === "/oauth/token") {

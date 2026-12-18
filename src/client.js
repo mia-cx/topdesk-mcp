@@ -94,6 +94,7 @@ export function createClient(env, send = fetch) {
       headers.set(name, value);
     }
     const token = operation === "POST /oauth/token";
+    const consent = operation === "GET /services/oauth/authorize";
     const login = operation.startsWith("GET /tas/api/login/");
     let body = input.body;
     if (token) {
@@ -105,7 +106,7 @@ export function createClient(env, send = fetch) {
       if (body.grant_type === "authorization_code" && env.TOPDESK_AUTHORIZATION_CODE) {
         body.code = env.TOPDESK_AUTHORIZATION_CODE;
       }
-    } else if (operation !== "GET /.well-known/oauth-authorization-server") {
+    } else if (!consent && operation !== "GET /.well-known/oauth-authorization-server") {
       const auth = login ? initialAuth : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME and TOPDESK_APPLICATION_PASSWORD or TOPDESK_BEARER_TOKEN");
       headers.set("authorization", auth);
@@ -138,7 +139,8 @@ export function createClient(env, send = fetch) {
       } else {
         await response.body?.cancel();
         if (response.ok && operation === "GET /tas/api/logout") authorization = initialAuth;
-        result.data = operation === "GET /services/oauth/authorize" ? { browserUrl: url.href } : null;
+        if (consent && response.status === 302) result.ok = true;
+        result.data = consent ? { browserUrl: url.href } : null;
       }
     } else {
       result.data = await decode(response, input.binary);
