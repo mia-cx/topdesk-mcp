@@ -82,6 +82,14 @@ test("OData query parameters, conditional headers and opaque download bytes roun
   assert.deepEqual(result.data, { base64: "e30=" });
 });
 
+test("conditional role reads succeed when the cached version is current", async () => {
+  const call = createClient(env, async () => new Response(null, { status: 304 }));
+  const result = await call({ operation: "GET /services/permissions/roles", headers: { "If-None-Match": '"v1"' } });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 304);
+  assert.equal(result.data, null);
+});
+
 test("only configured operations, headers and write permissions reach the tenant", async () => {
   const call = createClient(env, () => assert.fail("Unexpected HTTP request"));
   const operation = "GET /tas/api/incidents/id/{id}";

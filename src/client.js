@@ -118,7 +118,8 @@ export function createClient(env, send = fetch) {
       method, headers, body: encode(body, media, headers), redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
     });
-    const result = { status: response.status, ok: response.ok, headers: {} };
+    const unchanged = method === "GET" && response.status === 304 && headers.has("if-none-match");
+    const result = { status: response.status, ok: response.ok || unchanged, headers: {} };
     for (const name of responseHeaders) {
       if (response.headers.has(name)) result.headers[name] = response.headers.get(name);
     }
