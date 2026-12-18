@@ -135,6 +135,20 @@ test("uploads, GraphQL text, JSON Patch and downloads preserve their wire format
   await call({ operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "123" }, body: [] });
 });
 
+test("operator and API account tokens work in direct calls and code mode", async () => {
+  for (const username of ["operator", "svc-mcp"]) {
+    const call = createClient({
+      TOPDESK_URL: env.TOPDESK_URL, TOPDESK_USERNAME: username, TOPDESK_API_KEY: "example-token"
+    }, async (url, init) => {
+      assert.equal(init.headers.get("authorization"), "Basic " + Buffer.from(username + ":example-token").toString("base64"));
+      return Response.json({ message: "ok" });
+    });
+    const operation = "GET /tas/api/version";
+    assert.deepEqual((await call({ operation })).data, { message: "ok" });
+    assert.deepEqual(await execute('return (await call({operation:"GET /tas/api/version"})).data', call), { message: "ok" });
+  }
+});
+
 test("initial OAuth consent needs no existing user token and keeps the callback private", async () => {
   const call = createClient({ TOPDESK_URL: env.TOPDESK_URL, TOPDESK_ALLOW_WRITES: "true" }, async (url, init) => {
     assert.equal(init.headers.has("authorization"), false);

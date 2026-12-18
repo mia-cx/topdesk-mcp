@@ -22,8 +22,9 @@ const responseHeaders = ["content-type", "content-disposition", "content-range",
 
 function credentials(env) {
   if (env.TOPDESK_BEARER_TOKEN) return "Bearer " + env.TOPDESK_BEARER_TOKEN;
-  if (env.TOPDESK_USERNAME && env.TOPDESK_APPLICATION_PASSWORD) {
-    return "Basic " + Buffer.from(env.TOPDESK_USERNAME + ":" + env.TOPDESK_APPLICATION_PASSWORD).toString("base64");
+  const key = env.TOPDESK_API_KEY || env.TOPDESK_APPLICATION_PASSWORD;
+  if (env.TOPDESK_USERNAME && key) {
+    return "Basic " + Buffer.from(env.TOPDESK_USERNAME + ":" + key).toString("base64");
   }
 }
 
@@ -120,7 +121,7 @@ export function createClient(env, send = fetch) {
       }
     } else if (!consent && operation !== "GET /.well-known/oauth-authorization-server") {
       const auth = login ? initialAuth : authorization;
-      if (!auth) throw new Error("Configure TOPDESK_USERNAME and TOPDESK_APPLICATION_PASSWORD or TOPDESK_BEARER_TOKEN");
+      if (!auth) throw new Error("Configure TOPDESK_USERNAME with TOPDESK_API_KEY or TOPDESK_APPLICATION_PASSWORD, or configure OAuth");
       headers.set("authorization", auth);
     }
 

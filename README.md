@@ -14,7 +14,7 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 ## Connect
 
 1. Install Node.js 22.15 or later. In the extracted project directory run `npm ci`.
-2. Add this entry to your MCP client's stdio configuration. Replace the path and supply credentials through the client's environment or secret store. Use the tenant origin, leaving off `/tas/api`. [Create an application password](https://developers.topdesk.com/tutorial.html)
+2. Add this entry to your MCP client's stdio configuration. Replace the path and supply credentials through the client's environment or secret store. Use the tenant origin, leaving off `/tas/api`. Choose an API account, operator or OAuth client under [Authentication options](#authentication-options).
 
 ```json
 {
@@ -24,8 +24,8 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
       "args": ["/absolute/path/to/topdesk-mcp/src/server.js"],
       "env": {
         "TOPDESK_URL": "https://your-tenant.topdesk.net",
-        "TOPDESK_USERNAME": "<operator>",
-        "TOPDESK_APPLICATION_PASSWORD": "<application password>"
+        "TOPDESK_USERNAME": "<API account or operator login name>",
+        "TOPDESK_API_KEY": "<application token>"
       }
     }
   }
@@ -81,7 +81,20 @@ Scripts have 20 combined calls, a 48 MiB interpreter heap, 1.5 seconds per unint
 
 ## Authentication options
 
-`TOPDESK_BEARER_TOKEN` takes precedence over username and application password. Each server process serves one tenant and identity.
+Each server process serves one tenant and identity. Choose one configuration.
+
+### API key for a service account or operator
+
+TOPdesk uses HTTP Basic authentication with a login name and an **application token**. Set `TOPDESK_USERNAME` to the login name and `TOPDESK_API_KEY` to the token. Older configurations can use `TOPDESK_APPLICATION_PASSWORD` in place of the key.
+
+- **Dedicated service account** — Open **New → Supporting Files → API account**. On the Dutch **Nieuw API-account** screen, enter **Naam**, **Vestiging** and **Inlognaam**, tick **Heeft toegang** and save. Under **Applicatietokens → Toevoegen**, create the token and save it when shown. Use **Inlognaam** for the username. [API account guide](https://docs.topdesk.com/nl/api-account.html)
+- **Operator** — Open **My settings → Application tokens → Add** and create a token for the operator. [TOPdesk tutorial](https://developers.topdesk.com/tutorial.html)
+
+Assign the account **REST API → Read**, **Use application tokens → Write** and the module permissions it needs. OData reporting also requires **Advanced reporting data access → Read**.
+
+### OAuth 2.0
+
+`TOPDESK_BEARER_TOKEN` takes precedence over username and application token.
 
 For OAuth token exchange set `TOPDESK_CLIENT_ID` and `TOPDESK_CLIENT_SECRET` in the server environment and enable writes. Call `POST /oauth/token` with `{"grant_type":"client_credentials"}` as the body. Successful token exchanges and legacy logins update process memory and return authentication status. Restarting resets the session.
 
