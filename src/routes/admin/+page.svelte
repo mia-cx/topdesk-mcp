@@ -58,7 +58,7 @@
         {#if form?.message}<p role="alert" class="mt-4 text-destructive">
             {form.message}
           </p>{/if}
-        <form method="POST" class="mt-5 grid gap-5">
+        <form method="POST" autocomplete="off" class="mt-5 grid gap-5">
           {#if selected}<input
               type="hidden"
               name="key"
@@ -90,6 +90,8 @@
               name="secret"
               type="password"
               autocomplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
               maxlength={1024}
               required
             />

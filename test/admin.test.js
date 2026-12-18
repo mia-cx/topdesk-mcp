@@ -129,6 +129,8 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.deepEqual(environments, ["https://another.topdesk.net", form.get("url")]);
   const edit = await (await request("/admin?edit=" + key, { headers: { Cookie: session } })).text();
   assert.match(edit, /value="https:\/\/fixture\.topdesk\.net"/);
+  assert.match(edit, /<form method="POST" autocomplete="off"/);
+  assert.match(edit, /<input name="secret" type="password" autocomplete="new-password" data-1p-ignore(?:="[^"]*")? data-lpignore="true"/);
   assert.doesNotMatch(edit, /fixture-secret/);
   assert.doesNotMatch(dashboard, /fixture-secret|user_ADMIN\./);
   const other = cookie(await login("other-admin"), "admin");
