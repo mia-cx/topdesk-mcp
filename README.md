@@ -1,2 +1,119 @@
-# topdesk-mcp
-TOPdesk MCP server with searchable API coverage and sandboxed JavaScript code mode.
+# TOPdesk MCP
+
+<a href="https://0rwx.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://0rwx.com/static/AI-W-dark.svg">
+    <img alt="AI:W" src="https://0rwx.com/static/AI-W-light.svg" height="48">
+  </picture>
+</a>
+
+Search TOPdesk, work with tickets and assets, and query reports from an MCP client. This server is developed with the [TOPdesk API](https://developers.topdesk.com/).
+
+Three tools cover 606 distinct method and path combinations in the API Explorer and 388 reporting tables. The client loads operation schemas only when it asks for them.
+
+## Connect
+
+1. Install Node.js 22.15 or later. In the extracted project directory run `npm ci`.
+2. Add this entry to your MCP client's stdio configuration. Replace the path and supply credentials through the client's environment or secret store. Use the tenant origin, leaving off `/tas/api`. Choose an API account, operator or OAuth client under [Authentication options](#authentication-options).
+
+```json
+{
+  "mcpServers": {
+    "topdesk": {
+      "command": "node",
+      "args": ["/absolute/path/to/topdesk-mcp/src/server.js"],
+      "env": {
+        "TOPDESK_URL": "https://your-tenant.topdesk.net",
+        "TOPDESK_USERNAME": "<API account or operator login name>",
+        "TOPDESK_API_KEY": "<application token>"
+      }
+    }
+  }
+}
+```
+
+3. Restart your client and ask it to **find the incident list operation and show the numbers of five incidents**. Discovery also works offline with an empty environment.
+
+The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. Both calling modes use the same permissions. TOPdesk enforces the configured account's access rights.
+
+## Choose a tool
+
+| Tool | Example input | Result |
+| --- | --- | --- |
+| `search` | `{"query":"get incidents","limit":3}` | Ranked operation templates. Use `{}` for families, then `family`, `offset` and `limit` to browse. |
+| `call` | `{"operation":"GET /tas/api/incidents","query":{"pageSize":5}}` | One HTTP response with `ok`, `status`, selected `headers` and `data`. |
+| `execute` | `{"code":"return (await search({family:'incident'})).total"}` | The JSON value returned by an async JavaScript body. |
+
+### Inspect an operation
+
+Pass `{"operation":"POST /tas/api/incidents"}` to `search` for parameters, media types, request and success schemas. Follow a schema reference by adding `"ref":"#/components/schemas/IncidentCreateBody"` to the same input. For a shared Knowledge Base route, select a listed `family` in both tools. The default uses the post-migration layout.
+
+### Compose calls in code mode
+
+Pass this body as the `code` string to `execute`. Only the selected fields return to the MCP client.
+
+```js
+const incidents = [];
+for (const pageStart of [0, 10]) {
+  const page = await call({
+    operation: "GET /tas/api/incidents",
+    query: { pageStart, pageSize: 10 }
+  });
+  if (!page.ok) throw new Error("TOPdesk returned " + page.status);
+  if (page.status === 204) break;
+  incidents.push(...page.data.map(({ number, briefDescription }) => ({ number, briefDescription })));
+  if (page.data.length < 10) break;
+}
+return incidents;
+```
+
+Each script gets a fresh QuickJS WebAssembly interpreter in a worker. The host supplies `search` and `call` through JSON messages and keeps credentials in the parent process. Await all requests. Each successful write takes effect immediately, including when a later call fails.
+
+Scripts have 20 combined calls, a 48 MiB interpreter heap, 1.5 seconds per uninterrupted execution turn and 30 seconds overall. Up to four scripts run concurrently. A tenant request has 20 seconds and an 8 MiB response limit. Tool output defaults to 64 KiB. Adjust `TOPDESK_OUTPUT_BYTES` between 1 KiB and 16 MiB for larger results. Check the HTTP status before retrying a write whose response exceeded the output budget.
+
+### Request formats
+
+- **Paths and queries** use raw values. Keep placeholders in the operation and pass `"path":{"id":"..."}` separately. Use arrays for repeated query values. Named headers support Accept, Accept-Language, If-Match and If-None-Match. The server returns redirects to the caller without following them.
+- **Bodies** use the first advertised media type, with JSON for wildcards. Supply `contentType` to select another. Pass JSON Patch as an array and XML or plain text as a string.
+- **Files** use multipart fields such as `"body":{"file":{"filename":"note.txt","type":"text/plain","base64":"SGk="}}`. Arrays repeat a part. Binary responses provide `data.base64`. Set `binary:true` to preserve exact bytes for any download.
+- **GraphQL** uses `{"operation":"POST /tas/api/knowledgeBase/public","body":"{ languages { id name } }"}` with a Self-Service Portal account.
+- **Reporting** uses `{"operation":"GET /services/reporting/v2/odata/Incidents","query":{"$top":5,"$select":"id,incidentNumber"}}`. Inspect `GET /services/reporting/v2/odata` and its `/$metadata` route for the tenant's tables. Use `GET /services/reporting/v2/odata/{resource}` for tenant-specific or nested paths. [OData access](https://docs.topdesk.com/en/connecting-a-bi-tool-to-the-topdesk-odata-feed.html)
+
+## Authentication options
+
+Each server process serves one tenant and identity. Choose one configuration.
+
+### API key for a service account or operator
+
+TOPdesk uses HTTP Basic authentication with a login name and an **application token**. Set `TOPDESK_USERNAME` to the login name and `TOPDESK_API_KEY` to the token. Older configurations can use `TOPDESK_APPLICATION_PASSWORD` in place of the key.
+
+- **Dedicated service account** — Open **New → Supporting Files → API account**. On the Dutch **Nieuw API-account** screen, enter **Naam**, **Vestiging** and **Inlognaam**, tick **Heeft toegang** and save. Under **Applicatietokens → Toevoegen**, create the token and save it when shown. Use **Inlognaam** for the username. [API account guide](https://docs.topdesk.com/nl/api-account.html)
+- **Operator** — Open **My settings → Application tokens → Add** and create a token for the operator. [TOPdesk tutorial](https://developers.topdesk.com/tutorial.html)
+
+Assign the account **REST API → Read**, **Use application tokens → Write** and the module permissions it needs. OData reporting also requires **Advanced reporting data access → Read**.
+
+### OAuth 2.0
+
+**Unattended application** — Create an application integration in **Connected applications** and grant the permissions it needs. Replace the username and API key in the example with the following environment entries. [TOPdesk OAuth setup](https://docs.topdesk.com/en/creating-a-new-application-integration.html)
+
+```json
+{
+  "TOPDESK_URL": "https://your-tenant.topdesk.net",
+  "TOPDESK_CLIENT_ID": "<integration client ID>",
+  "TOPDESK_CLIENT_SECRET": "<integration client secret>"
+}
+```
+
+The first authenticated request obtains a token with `client_credentials`. Concurrent calls share it. The server renews it on demand near expiry. This works with read-only access. Automatic exchange requires the client ID and secret as the only credentials.
+
+**Existing access token** — Set `TOPDESK_BEARER_TOKEN` to the raw OAuth access token. It takes precedence over the username and application token. Your token provider handles renewal.
+
+**User-delegated OAuth** — Set the client ID and secret, and enable `TOPDESK_ALLOW_WRITES=true` for explicit session operations. Call `GET /services/oauth/authorize` with `response_type=code`, the client ID, registered redirect URI and a fresh `state`. Open the returned browser URL and verify the callback state. Supply the returned code as `TOPDESK_AUTHORIZATION_CODE` in the server environment, restart and call `POST /oauth/token` with `{"grant_type":"authorization_code","redirect_uri":"<registered URI>"}` as the body.
+
+To refresh, call `POST /oauth/token` with `{"grant_type":"refresh_token"}`. The server uses the latest refresh token in memory or an initial `TOPDESK_REFRESH_TOKEN` supplied at startup. Token exchanges return authentication status. Restarting clears the in-memory tokens.
+
+## Coverage and maintenance
+
+The bundled snapshot covers the latest versions selected in the [API Explorer](https://developers.topdesk.com/), the SaaS variants and both Knowledge Base layouts. Their 631 definitions share 25 routes. The [OData dictionary](https://developers.topdesk.com/odata_ui/) adds 2,592 fields. The feed root, metadata and resource template bring the searchable total to 997. Historical versions and tenant permissions vary.
+
+Run `npm test` for offline checks. They exercise request construction across the catalog against a mock transport and run the MCP client over stdio with synthetic responses. Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
