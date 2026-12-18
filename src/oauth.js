@@ -594,7 +594,7 @@ export async function handleToken(request, env, url) {
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       return oauthError("invalid_grant", "PKCE verification failed");
     }
-    const userToken = await orgStore(env, record.orgId).getUserToken(record.orgId, record.userId);
+    const userToken = await resolveLiveUserTopdeskToken(env, record.orgId, record.userId);
     if (!userToken) {
       return oauthError("invalid_grant", "TOPdesk connection is no longer active");
     }
@@ -636,8 +636,8 @@ export async function handleToken(request, env, url) {
     } catch {
       return oauthError("server_error", "Failed to verify membership", 502);
     }
-    const userToken = await orgStore(env, record.orgId).getUserToken(record.orgId, record.userId);
-    if (!userToken || !record.sessionId || userToken.sessionId !== record.sessionId) {
+    const userToken = await resolveLiveUserTopdeskToken(env, record.orgId, record.userId, record.sessionId);
+    if (!userToken) {
       return oauthError("invalid_grant", "TOPdesk connection is no longer active");
     }
     return issueMcpTokens(env, {
@@ -655,7 +655,10 @@ export async function handleToken(request, env, url) {
 }
 
 async function refreshUserTopdeskToken(env, orgId, userId, current) {
-  if (!current.refreshToken) return null;
+  if (!current.refreshToken) {
+    if (current.expiresAt <= Date.now()) await orgStore(env, orgId).deleteUserToken(userId);
+    return null;
+  }
   const creds = await orgStore(env, orgId).getOrgCredentials(orgId);
   if (!creds || creds.TOPDESK_URL !== current.tenantUrl) return null;
   let response;
@@ -675,7 +678,12 @@ async function refreshUserTopdeskToken(env, orgId, userId, current) {
   } catch {
     return null;
   }
-  if (!response.ok) return null;
+  if (!response.ok) {
+    if (response.status === 400 || response.status === 401) {
+      await orgStore(env, orgId).deleteUserToken(userId);
+    }
+    return null;
+  }
   let data;
   try {
     data = await response.json();
@@ -694,6 +702,22 @@ async function refreshUserTopdeskToken(env, orgId, userId, current) {
   return saved ? updated : null;
 }
 
+async function resolveLiveUserTopdeskToken(env, orgId, userId, expectedSessionId = null) {
+  let userToken = await orgStore(env, orgId).getUserToken(orgId, userId);
+  if (!userToken || typeof userToken.accessToken !== "string" ||
+    typeof userToken.tenantUrl !== "string" || typeof userToken.sessionId !== "string") {
+    return null;
+  }
+  if (expectedSessionId !== null && userToken.sessionId !== expectedSessionId) {
+    return null;
+  }
+  if (userToken.expiresAt <= Date.now() + topdeskRefreshLeewayMs) {
+    userToken = await refreshUserTopdeskToken(env, orgId, userId, userToken);
+    if (!userToken) return null;
+  }
+  return userToken;
+}
+
 export async function verifyAccessToken(env, authorizationHeader) {
   if (!storageReady(env) || typeof authorizationHeader !== "string") return null;
   const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());
@@ -705,15 +729,8 @@ export async function verifyAccessToken(env, authorizationHeader) {
     typeof data.userId !== "string" || typeof data.sessionId !== "string") {
     return null;
   }
-  let userToken = await orgStore(env, data.orgId).getUserToken(data.orgId, data.userId);
-  if (!userToken || userToken.sessionId !== data.sessionId ||
-    typeof userToken.accessToken !== "string" || typeof userToken.tenantUrl !== "string") {
-    return null;
-  }
-  if (userToken.expiresAt <= Date.now() + topdeskRefreshLeewayMs) {
-    userToken = await refreshUserTopdeskToken(env, data.orgId, data.userId, userToken);
-    if (!userToken) return null;
-  }
+  const userToken = await resolveLiveUserTopdeskToken(env, data.orgId, data.userId, data.sessionId);
+  if (!userToken) return null;
   return {
     TOPDESK_URL: userToken.tenantUrl,
     TOPDESK_BEARER_TOKEN: userToken.accessToken
