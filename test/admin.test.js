@@ -288,6 +288,16 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   });
   assert.equal((await attempt(token.replace(key, secondKey))).status, 401);
 
+  const sharedUrlToken = await save("/admin?add", form, other);
+  const sharedUrlKey = sharedUrlToken.split(".")[0];
+  membership(sharedUrlKey, users.approved.id);
+  const sharedUrlEdit = new URLSearchParams({ ...Object.fromEntries(form), key: sharedUrlKey });
+  const sharedUrlRotated = await save("/admin?edit=" + sharedUrlKey, sharedUrlEdit);
+  assert.notEqual(sharedUrlRotated, sharedUrlToken);
+  assert.equal((await attempt(sharedUrlToken)).status, 401);
+  const changedUrlEdit = new URLSearchParams({ ...Object.fromEntries(form), key: secondKey });
+  assert.equal((await post("/admin?edit=" + secondKey, session, changedUrlEdit)).status, 409);
+
   const invited = await manage(session, "invite", { email: "Member@Example.com" });
   assert.equal(invited.status, 200);
   assert.match(await invited.text(), /Invite sent to member@example.com/);

@@ -249,9 +249,8 @@ async function save(
     });
   }
   if (
-    environments.some(
-      (org) => org.key !== selected?.key && org.url === url.origin,
-    )
+    url.origin !== selected?.url &&
+    environments.some((org) => org.url === url.origin)
   )
     return fail<FormError>(409, {
       message: "That TOPdesk environment is already on your list.",
