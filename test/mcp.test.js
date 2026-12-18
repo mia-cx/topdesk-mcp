@@ -109,6 +109,42 @@ test("only configured operations, headers and write permissions reach the tenant
   await assert.rejects(execute('return await call({operation:"POST /tas/api/incidents",body:{}})', call), /Read-only/);
 });
 
+test("dry runs validate writes and preview session changes without sending credentials or requests", async () => {
+  const operation = "PATCH /tas/api/incidents/id/{id}";
+  const update = { operation, dryRun: true, path: { id: "A B" }, body: { briefDescription: "example" } };
+  for (const config of [env, writable, {}]) {
+    const call = createClient(config, () => assert.fail("Unexpected HTTP request"));
+    const result = await call(update);
+    assert.equal(result.dryRun, true);
+    assert.equal(result.status, null);
+    assert.equal(result.preview.path, "/tas/api/incidents/id/A%20B");
+    assert.deepEqual(result.preview.fields, ["briefDescription"]);
+    assert.deepEqual(result.preview.responses, search({ operation }).responses);
+    await assert.rejects(call({ ...update, path: {} }), /Missing path/);
+    await assert.rejects(call({ ...update, headers: { Authorization: "bad" } }), /Unsupported header/);
+    for (const action of ["GET /tas/api/logout", "POST /oauth/token"]) {
+      const response = await call({ operation: action, dryRun: true, body: { code: "private-value" } });
+      assert.equal(response.preview.operation, action);
+      assert.doesNotMatch(JSON.stringify(response), /private-value|fixture/);
+    }
+  }
+});
+
+test("a dry run permits real reads and a subsequent live write still requires opt-in", async () => {
+  const sent = [];
+  const send = async (url, init) => {
+    sent.push(init.method);
+    return Response.json({ number: "I-42" });
+  };
+  const call = createClient(writable, send);
+  const read = await call({ operation: "GET /tas/api/incidents/id/{id}", path: { id: "42" }, dryRun: true });
+  assert.equal(read.data.number, "I-42");
+  const update = { operation: "POST /tas/api/incidents", body: {}, dryRun: false };
+  await assert.rejects(createClient(env, send)(update), /Read-only/);
+  await call(update);
+  assert.deepEqual(sent, ["GET", "POST"]);
+});
+
 test("uploads, GraphQL text, JSON Patch and downloads preserve their wire formats", async () => {
   const call = createClient(writable, async (url, init) => {
     const request = new Request(url, init);
@@ -252,9 +288,10 @@ test("a stdio client sees three tools and can combine calls into one small resul
   t.after(() => client.close());
   const list = await client.listTools();
   assert.deepEqual(list.tools.map(t => t.name), ["search", "call", "execute"]);
+  for (const tool of list.tools) assert.equal(tool.inputSchema.properties.dryRun.type, "boolean");
   assert.ok(JSON.stringify(list).length < 3200);
   const run = (name, args) => client.callTool({ name, arguments: args });
-  const hits = await run("search", { query: "get incidents", limit: 1 });
+  const hits = await run("search", { query: "get incidents", limit: 1, dryRun: true });
   const { operation } = JSON.parse(hits.content[0].text).results[0];
   assert.equal(operation, "GET /tas/api/incidents");
   const large = await run("call", { operation });
@@ -268,4 +305,16 @@ test("a stdio client sees three tools and can combine calls into one small resul
     "}));"
   ].join("\n") });
   assert.deepEqual(JSON.parse(result.content[0].text), ["0", "1"]);
+  const preview = await run("call", { operation: "POST /tas/api/incidents", body: {}, dryRun: true });
+  assert.equal(preview.isError, false);
+  assert.equal(JSON.parse(preview.content[0].text).preview.operation, "POST /tas/api/incidents");
+  const script = await run("execute", { dryRun: true, code: [
+    "const page = await call({operation:'GET /tas/api/incidents', query:{pageStart:5}});",
+    "await call({operation:'POST /tas/api/incidents',body:{},dryRun:false});",
+    "return page.data[0].id;"
+  ].join("\n") });
+  assert.equal(script.isError, false);
+  const report = JSON.parse(script.content[0].text);
+  assert.equal(report.result, "5");
+  assert.equal(report.previews[0].operation, "POST /tas/api/incidents");
 });

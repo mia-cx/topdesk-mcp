@@ -4,6 +4,7 @@ import { encode, decode } from "./body.js";
 
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 export const callInput = z.strictObject({
+  dryRun: z.boolean().optional().describe("Run reads. Preview writes and session changes locally."),
   operation: z.string().describe("Exact METHOD /path/{template} from search"),
   family: z.string().optional(),
   path: z.record(z.string(), scalar).optional(),
@@ -110,10 +111,11 @@ export function createClient(env, send = fetch) {
     if (!result.ok) throw new Error("TOPdesk OAuth token request failed (HTTP " + result.status + ")");
   }
 
-  async function request(input, detail, signal) {
+  async function request(input, detail, signal, preview = false) {
     const { operation, contentType } = input;
     const method = operation.split(" ")[0];
-    const url = requestUrl(tenant(env.TOPDESK_URL), operation.slice(method.length + 1), input, detail);
+    const origin = preview ? "https://preview.invalid" : tenant(env.TOPDESK_URL);
+    const url = requestUrl(origin, operation.slice(method.length + 1), input, detail);
     const headers = new Headers();
     for (const [name, value] of Object.entries(input.headers ?? {})) {
       if (!allowedHeaders.has(name.toLowerCase())) throw new Error("Unsupported header " + name);
@@ -123,6 +125,16 @@ export function createClient(env, send = fetch) {
     const consent = operation === "GET /services/oauth/authorize";
     const login = operation.startsWith("GET /tas/api/login/");
     let body = input.body;
+    const media = token ? "application/x-www-form-urlencoded" : contentType ?? detail.media?.[0];
+    if (preview) {
+      checkRequired(detail, url, headers, body);
+      encode(body, media, headers);
+      const fields = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      return {
+        dryRun: true, ok: true, status: null, headers: {}, data: null,
+        preview: { operation, family: detail.family, path: url.pathname, fields, responses: detail.responses }
+      };
+    }
     if (token) {
       if (!env.TOPDESK_CLIENT_ID || !env.TOPDESK_CLIENT_SECRET) {
         throw new Error("Set TOPDESK_CLIENT_ID and TOPDESK_CLIENT_SECRET for token exchange");
@@ -145,7 +157,6 @@ export function createClient(env, send = fetch) {
     }
 
     checkRequired(detail, url, headers, body);
-    const media = token ? "application/x-www-form-urlencoded" : contentType ?? detail.media?.[0];
     const response = await send(url, {
       method, headers, body: encode(body, media, headers), redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
@@ -197,6 +208,7 @@ export function createClient(env, send = fetch) {
     const detail = lookup(input.operation, input.family);
     const session = sessions.has(input.operation);
     const read = input.operation.startsWith("GET ") && !session || detail.family === "knowledgebase-graphql";
+    if (input.dryRun && !read) return request(input, detail, signal, true);
     if (!read && env.TOPDESK_ALLOW_WRITES !== "true") throw new Error("Read-only mode. Set TOPDESK_ALLOW_WRITES=true to enable this operation.");
     if (changingSession || (session && pendingGrant)) throw new Error("Wait for the authentication request to finish");
     if (session) changingSession = true;

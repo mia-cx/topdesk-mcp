@@ -44,6 +44,21 @@ The server starts **read-only**. It permits GET requests outside session managem
 | `call` | `{"operation":"GET /tas/api/incidents","query":{"pageSize":5}}` | One HTTP response with `ok`, `status`, selected `headers` and `data`. |
 | `execute` | `{"code":"return (await search({family:'incident'})).total"}` | The JSON value returned by an async JavaScript body. |
 
+### Preview a workflow
+
+All three tools accept an optional boolean `dryRun` (default `false`). Search always returns local results. Read-only operations return real TOPdesk data using the configured credentials. With `dryRun: true`, other operations including login, logout and explicit token exchanges stop before sending a request, even when writes are enabled.
+
+For example, pass this to `execute` to inspect an incident and preview an update.
+
+```json
+{
+  "dryRun": true,
+  "code": "const path = {id:'<incident ID>'}; const current = await call({operation:'GET /tas/api/incidents/id/{id}',path}); if (!current.ok) throw Error('Read failed'); await call({operation:'PATCH /tas/api/incidents/id/{id}',path,body:{briefDescription:'Printer offline'}}); return current.data.briefDescription;"
+}
+```
+
+The report contains the script's `result` and a `previews` list. The host enforces dry run even if a nested call sets `dryRun: false`. A direct write preview returns `dryRun: true`, `status: null`, `data: null` and a `preview` with the target path, top-level body field names and documented success responses. Use `search` to inspect any schema references. Here `ok: true` confirms local request preparation only. Permissions, server validation and generated values require a live request.
+
 ### Inspect an operation
 
 Pass `{"operation":"POST /tas/api/incidents"}` to `search` for parameters, media types, request and success schemas. Follow a schema reference by adding `"ref":"#/components/schemas/IncidentCreateBody"` to the same input. For a shared Knowledge Base route, select a listed `family` in both tools. The default uses the post-migration layout.
