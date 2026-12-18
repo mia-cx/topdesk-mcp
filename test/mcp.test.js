@@ -60,6 +60,25 @@ test("search resolves the schema for a write and preserves both Knowledge Base l
   assert.ok(search({ operation, ref }).properties.briefDescription);
   const query = "GET /services/knowledge-base-v1/knowledgeItems";
   assert.equal(search({ query }).results[0].variants.length, 2);
+  assert.equal(search({ query: "get person" }).results[0].operation, "GET /tas/api/persons");
+  assert.ok(search({ query: "close incident" }).results.some(hit => hit.operation === "PATCH /tas/api/incidents/id/{id}"));
+});
+
+test("OData query parameters, conditional headers and opaque download bytes round-trip", async () => {
+  const call = createClient(env, async (url, init) => {
+    assert.equal(url.pathname, "/services/reporting/v2/odata/Incidents");
+    assert.equal(url.searchParams.get("$filter"), "number eq 'A + B'");
+    assert.equal(init.headers.get("if-none-match"), '"abc"');
+    return new Response("{}", { headers: { "content-type": "application/json", etag: '"xyz"' } });
+  });
+  const result = await call({
+    operation: "GET /services/reporting/v2/odata/Incidents",
+    query: { $filter: "number eq 'A + B'" },
+    headers: { "If-None-Match": '"abc"' },
+    binary: true
+  });
+  assert.equal(result.headers.etag, '"xyz"');
+  assert.deepEqual(result.data, { base64: "e30=" });
 });
 
 test("only configured operations, headers and write permissions reach the tenant", async () => {
@@ -103,6 +122,7 @@ test("OAuth credentials stay on the server across calls", async () => {
     if (url.pathname === "/oauth/token") {
       assert.equal(init.headers.has("authorization"), false);
       assert.equal(init.body.get("client_id"), "fixture");
+      if (init.body.get("grant_type") === "refresh_token") assert.equal(init.body.get("refresh_token"), "refresh");
       return Response.json({ access_token: "issued", refresh_token: "refresh", expires_in: 90 });
     }
     assert.equal(init.headers.get("authorization"), "Bearer issued");
@@ -110,6 +130,7 @@ test("OAuth credentials stay on the server across calls", async () => {
   });
   const response = await call({ operation: "POST /oauth/token", body: { grant_type: "client_credentials" } });
   assert.deepEqual(response.data, { authenticated: true, expiresIn: 90 });
+  await call({ operation: "POST /oauth/token", body: { grant_type: "refresh_token" } });
   assert.equal((await call({ operation: "GET /tas/api/version" })).data, null);
 });
 
