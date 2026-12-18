@@ -1,0 +1,86 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { z } from "zod";
+
+const snapshot = readFileSync(new URL("../catalog.json.gz", import.meta.url));
+const { modules, tables, files } = JSON.parse(gunzipSync(snapshot));
+const routes = new Map();
+
+function register(operation, family, detail) {
+  const variants = routes.get(operation) ?? new Map();
+  variants.set(family, detail);
+  routes.set(operation, variants);
+}
+
+for (const [family, api] of Object.entries(modules)) {
+  for (const [operation, detail] of Object.entries(api.operations)) {
+    register(operation, family, detail);
+  }
+}
+
+const feed = "GET /services/reporting/v2/odata";
+register(feed, "odata", { summary: "List the tenant's OData entity sets" });
+register(feed + "/$metadata", "odata", { summary: "Get the tenant's OData metadata (XML)" });
+register(feed + "/{resource}", "odata", {
+  summary: "Query an OData resource, including nested paths and $count",
+  parameters: [{ name: "resource", in: "path", required: true }]
+});
+for (const [table, fields] of Object.entries(tables)) {
+  register(feed + "/" + table, "odata", { summary: "Report on " + table, fields });
+}
+
+export function lookup(operation, family) {
+  const variants = routes.get(operation);
+  if (!variants) throw new Error("Unknown operation. Use search and copy the exact operation, including placeholders.");
+  const selected = family ?? [...variants.keys()].at(-1);
+  const detail = variants.get(selected);
+  if (!detail) throw new Error("Choose a family from " + [...variants.keys()].join(", "));
+  return { family: selected, ...detail };
+}
+
+export const searchInput = z.strictObject({
+  query: z.string().max(256).optional(),
+  family: z.string().optional(),
+  operation: z.string().optional().describe("Exact operation for details"),
+  ref: z.string().optional().describe("Look up a $ref with its operation"),
+  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().min(1).max(30).default(10)
+});
+
+function schema(family, ref) {
+  const match = ref.match(/^#\/(definitions|components\/schemas)\/([^/]+)$/);
+  if (!match || !modules[family]) throw new Error("Expected a local schema $ref");
+  const api = modules[family];
+  const definitions = match[1] === "definitions" ? api.definitions : api.components.schemas;
+  if (!definitions || !Object.hasOwn(definitions, match[2])) throw new Error("Unknown schema");
+  return definitions[match[2]];
+}
+
+export function search(input) {
+  const { operation, family, ref, query, offset, limit } = searchInput.parse(input);
+  if (operation) {
+    const detail = lookup(operation, family);
+    if (ref) return schema(detail.family, ref);
+    return { operation, ...detail, source: files[detail.family] ?? "odata_ui" };
+  }
+  if (ref) throw new Error("Supply the operation that returned this $ref");
+  if (!query && !family) {
+    return { families: [...Object.keys(modules), "odata"], operations: routes.size };
+  }
+
+  const terms = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+  const matches = [];
+  for (const [operation, variants] of routes) {
+    if (family && !variants.has(family)) continue;
+    const { family: name, summary, operationId, tags, fields } = lookup(operation, family);
+    const title = (operation + " " + summary).toLowerCase();
+    const index = [title, name, operationId, tags, ...Object.keys(fields ?? {})].join(" ").toLowerCase();
+    if (!terms.every(term => index.includes(term))) continue;
+    const score = terms.filter(term => title.includes(term)).length;
+    const result = { operation, family: name, summary };
+    if (variants.size > 1) result.variants = [...variants.keys()];
+    matches.push({ score, result });
+  }
+  matches.sort((a, b) => b.score - a.score || a.result.operation.length - b.result.operation.length);
+  return { total: matches.length, results: matches.slice(offset, offset + limit).map(m => m.result) };
+}
