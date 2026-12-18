@@ -1,0 +1,150 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { search } from "../src/catalog.js";
+import { createClient } from "../src/client.js";
+import { execute } from "../src/execute.js";
+
+const env = {
+  TOPDESK_URL: "https://example.invalid",
+  TOPDESK_USERNAME: "fixture",
+  TOPDESK_APPLICATION_PASSWORD: "fixture"
+};
+const writable = { ...env, TOPDESK_ALLOW_WRITES: "true", TOPDESK_CLIENT_ID: "fixture", TOPDESK_CLIENT_SECRET: "fixture" };
+
+test("every published operation and reporting table is searchable and dispatchable", async () => {
+  const routes = new Set();
+  const tables = new Set();
+  let definitions = 0;
+  for (const family of search({}).families) {
+    for (let offset = 0; ; offset += 30) {
+      const { results, total } = search({ family, offset, limit: 30 });
+      for (const { operation } of results) {
+        const detail = search({ operation, family });
+        if (family !== "odata") {
+          routes.add(operation);
+          definitions++;
+        } else if (detail.fields) tables.add(operation);
+        const args = { operation, family, path: {}, query: {}, headers: {} };
+        for (const param of detail.parameters ?? []) {
+          if (param.in === "path") args.path[param.name] = "sample";
+          if (!param.required) continue;
+          if (param.in === "header") args.headers[param.name] = "sample";
+          if (param.in === "query") args.query[param.name] = "sample";
+          if (param.in === "body") args.body = "sample";
+          if (param.in === "formData") args.body = { [param.name]: { filename: "f", base64: "YQ==" } };
+        }
+        if (detail.request?.required) args.body = {};
+        const call = createClient(writable, async (url, init) => {
+          const request = new Request(url, init);
+          assert.equal(url.origin, env.TOPDESK_URL);
+          assert.equal(request.redirect, "manual");
+          assert.equal(request.method + " " + decodeURIComponent(url.pathname), operation.replace(/\{[^}]+\}/g, "sample"));
+          return Response.json({ message: "fixture" }, { status: 403 });
+        });
+        assert.equal((await call(args)).status, 403);
+      }
+      if (offset + 30 >= total) break;
+    }
+  }
+  assert.ok(routes.size >= 606);
+  assert.ok(definitions >= 631);
+  assert.ok(tables.size >= 388);
+});
+
+test("search resolves the schema for a write and preserves both Knowledge Base layouts", () => {
+  const operation = "POST /tas/api/incidents";
+  const { request } = search({ operation });
+  const ref = request.content["*/*"].schema.$ref;
+  assert.ok(search({ operation, ref }).properties.briefDescription);
+  const query = "GET /services/knowledge-base-v1/knowledgeItems";
+  assert.equal(search({ query }).results[0].variants.length, 2);
+});
+
+test("only configured operations, headers and write permissions reach the tenant", async () => {
+  const call = createClient(env, () => assert.fail("Unexpected HTTP request"));
+  const operation = "GET /tas/api/incidents/id/{id}";
+  await assert.rejects(call({ operation: "GET https://elsewhere.invalid/" }), /Unknown operation/);
+  await assert.rejects(call({ operation, path: { id: ".." } }), /traversal/);
+  await assert.rejects(call({ operation, headers: { authorization: "other" }, path: { id: "x" } }), /Unsupported header/);
+  await assert.rejects(call({ operation: "GET /tas/api/logout" }), /Read-only/);
+  await assert.rejects(execute('return await call({operation:"POST /tas/api/incidents",body:{}})', call), /Read-only/);
+});
+
+test("uploads, GraphQL text, JSON Patch and downloads preserve their wire formats", async () => {
+  const call = createClient(writable, async (url, init) => {
+    const request = new Request(url, init);
+    if (url.pathname.endsWith("attachments")) {
+      const form = await request.formData();
+      assert.equal(form.get("file").name, "photo.bin");
+      assert.equal(await form.get("file").text(), "abc");
+      assert.equal(form.get("invisibleForCaller"), "false");
+    } else if (url.pathname.endsWith("public")) {
+      assert.equal(request.headers.get("content-type"), "text/plain");
+      assert.equal(await request.text(), "{ languages { id } }");
+    } else {
+      assert.equal(request.headers.get("content-type"), "application/json-patch+json");
+      assert.deepEqual(await request.json(), []);
+    }
+    return new Response(Uint8Array.of(0, 255), { headers: { "Content-Type": "application/octet-stream" } });
+  });
+  const result = await call({
+    operation: "POST /tas/api/incidents/id/{incidentId}/attachments", path: { incidentId: "123" },
+    body: { file: { filename: "photo.bin", base64: "YWJj" }, invisibleForCaller: false }
+  });
+  assert.equal(result.data.base64, "AP8=");
+  await call({ operation: "POST /tas/api/knowledgeBase/public", body: "{ languages { id } }" });
+  await call({ operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "123" }, body: [] });
+});
+
+test("OAuth credentials stay on the server across calls", async () => {
+  const call = createClient(writable, async (url, init) => {
+    if (url.pathname === "/oauth/token") {
+      assert.equal(init.headers.has("authorization"), false);
+      assert.equal(init.body.get("client_id"), "fixture");
+      return Response.json({ access_token: "issued", refresh_token: "refresh", expires_in: 90 });
+    }
+    assert.equal(init.headers.get("authorization"), "Bearer issued");
+    return new Response(null, { status: 204 });
+  });
+  const response = await call({ operation: "POST /oauth/token", body: { grant_type: "client_credentials" } });
+  assert.deepEqual(response.data, { authenticated: true, expiresIn: 90 });
+  assert.equal((await call({ operation: "GET /tas/api/version" })).data, null);
+});
+
+test("code mode isolates globals, limits work and stops runaway code", async () => {
+  assert.deepEqual(await execute("return [typeof process,typeof fetch,typeof require]"), Array(3).fill("undefined"));
+  await assert.rejects(execute("while (true) {}"), /interrupted/);
+  await assert.rejects(execute("for(let i=0;i<21;i++) await search()"), /20 calls/);
+  await assert.rejects(execute("return await new Promise(()=>{})"), /unresolved/);
+});
+
+test("a stdio client sees three tools and can combine calls into one small result", async t => {
+  const fixture = "globalThis.fetch = async url => Response.json([{id:url.searchParams.get('pageStart'),text:'x'.repeat(5000)}])";
+  const client = new Client({ name: "fixture", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "data:text/javascript," + encodeURIComponent(fixture), "src/server.js"],
+    env: { ...env, TOPDESK_OUTPUT_BYTES: "2048" }
+  }));
+  t.after(() => client.close());
+  const list = await client.listTools();
+  assert.deepEqual(list.tools.map(t => t.name), ["search", "call", "execute"]);
+  assert.ok(JSON.stringify(list).length < 3200);
+  const run = (name, args) => client.callTool({ name, arguments: args });
+  const hits = await run("search", { query: "get incidents", limit: 1 });
+  const { operation } = JSON.parse(hits.content[0].text).results[0];
+  assert.equal(operation, "GET /tas/api/incidents");
+  const large = await run("call", { operation });
+  assert.equal(large.isError, true);
+  assert.match(large.content[0].text, /output budget/);
+  const result = await run("execute", { code: [
+    "const {results} = await search({query:'get incidents',limit:1});",
+    "return Promise.all([0,1].map(async pageStart => {",
+    "  const response = await call({operation:results[0].operation,query:{pageStart}});",
+    "  return response.data[0].id;",
+    "}));"
+  ].join("\n") });
+  assert.deepEqual(JSON.parse(result.content[0].text), ["0", "1"]);
+});
