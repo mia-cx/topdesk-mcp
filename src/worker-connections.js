@@ -82,10 +82,30 @@ export class TopdeskConnectionStore {
 
   async saveUserToken(orgId, userId, tokenData) {
     const org = await this.ctx.storage.get("org");
-    if (!org || org.url !== tokenData.tenantUrl) return false;
+    if (!org || org.url !== tokenData.tenantUrl || typeof tokenData.sessionId !== "string") return false;
     const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, tokenData);
-    await this.ctx.storage.put("userToken:" + userId, { tenantUrl: tokenData.tenantUrl, sealed });
+    await this.ctx.storage.put("userToken:" + userId, {
+      tenantUrl: tokenData.tenantUrl, sessionId: tokenData.sessionId, sealed
+    });
     return true;
+  }
+
+  async updateUserToken(orgId, userId, expectedSessionId, tokenData) {
+    if (typeof expectedSessionId !== "string" || tokenData.sessionId !== expectedSessionId) return false;
+    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, tokenData);
+    return this.ctx.storage.transaction(async storage => {
+      const [org, existing] = await Promise.all([
+        storage.get("org"),
+        storage.get("userToken:" + userId)
+      ]);
+      if (!org || !existing || org.url !== tokenData.tenantUrl || existing.sessionId !== expectedSessionId) {
+        return false;
+      }
+      await storage.put("userToken:" + userId, {
+        tenantUrl: tokenData.tenantUrl, sessionId: tokenData.sessionId, sealed
+      });
+      return true;
+    });
   }
 
   async getUserToken(orgId, userId) {

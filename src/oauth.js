@@ -475,6 +475,7 @@ export async function handleOAuthCallback(request, env, url) {
   }
   const expiresAt = Date.now() + clampLifetime(Number(tokenData.expires_in)) * 1000;
   const saved = await orgStore(env, flow.orgId).saveUserToken(flow.orgId, session.user, {
+    sessionId: randomToken(),
     accessToken: tokenData.access_token,
     refreshToken: typeof tokenData.refresh_token === "string" && tokenData.refresh_token ? tokenData.refresh_token : null,
     expiresAt,
@@ -516,12 +517,13 @@ async function authenticateClient(request, params, env, origin) {
   return client;
 }
 
-async function issueMcpTokens(env, { clientId, userId, orgId, scope, resource, includeRefresh }) {
+async function issueMcpTokens(env, { clientId, userId, orgId, sessionId, scope, resource, includeRefresh }) {
   const now = Date.now();
   const accessToken = accessTokenPrefix + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", {
     clientId,
     userId,
     orgId,
+    sessionId,
     scope: scope || defaultScope,
     resource: resource || "",
     exp: now + accessTokenMaxAge * 1000
@@ -537,6 +539,7 @@ async function issueMcpTokens(env, { clientId, userId, orgId, scope, resource, i
       clientId,
       userId,
       orgId,
+      sessionId,
       scope: scope || defaultScope,
       resource: resource || "",
       exp: now + refreshTokenMaxAge * 1000
@@ -599,6 +602,7 @@ export async function handleToken(request, env, url) {
       clientId: client.clientId,
       userId: record.userId,
       orgId: record.orgId,
+      sessionId: userToken.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
       includeRefresh: client.grantTypes.includes("refresh_token")
@@ -633,13 +637,14 @@ export async function handleToken(request, env, url) {
       return oauthError("server_error", "Failed to verify membership", 502);
     }
     const userToken = await orgStore(env, record.orgId).getUserToken(record.orgId, record.userId);
-    if (!userToken) {
+    if (!userToken || !record.sessionId || userToken.sessionId !== record.sessionId) {
       return oauthError("invalid_grant", "TOPdesk connection is no longer active");
     }
     return issueMcpTokens(env, {
       clientId: client.clientId,
       userId: record.userId,
       orgId: record.orgId,
+      sessionId: userToken.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
       includeRefresh: true
@@ -679,12 +684,13 @@ async function refreshUserTopdeskToken(env, orgId, userId, current) {
   }
   if (typeof data?.access_token !== "string" || !data.access_token) return null;
   const updated = {
+    sessionId: current.sessionId,
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : current.refreshToken,
     expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
     tenantUrl: creds.TOPDESK_URL
   };
-  const saved = await orgStore(env, orgId).saveUserToken(orgId, userId, updated);
+  const saved = await orgStore(env, orgId).updateUserToken(orgId, userId, current.sessionId, updated);
   return saved ? updated : null;
 }
 
@@ -695,11 +701,13 @@ export async function verifyAccessToken(env, authorizationHeader) {
   const token = match[1].trim();
   if (!token.startsWith(accessTokenPrefix)) return null;
   const data = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", token.slice(accessTokenPrefix.length));
-  if (!data || data.exp <= Date.now() || !orgIdPattern.test(data.orgId) || typeof data.userId !== "string") {
+  if (!data || data.exp <= Date.now() || !orgIdPattern.test(data.orgId) ||
+    typeof data.userId !== "string" || typeof data.sessionId !== "string") {
     return null;
   }
   let userToken = await orgStore(env, data.orgId).getUserToken(data.orgId, data.userId);
-  if (!userToken || typeof userToken.accessToken !== "string" || typeof userToken.tenantUrl !== "string") {
+  if (!userToken || userToken.sessionId !== data.sessionId ||
+    typeof userToken.accessToken !== "string" || typeof userToken.tenantUrl !== "string") {
     return null;
   }
   if (userToken.expiresAt <= Date.now() + topdeskRefreshLeewayMs) {
