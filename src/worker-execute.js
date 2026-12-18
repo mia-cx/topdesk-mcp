@@ -38,11 +38,21 @@ export async function executeWorker(loader, code, call, signal) {
         import { WorkerEntrypoint } from "cloudflare:workers";
         export default class extends WorkerEntrypoint {
           async run(tools) {
-            const search = async (args = {}) => JSON.parse(await tools.invoke("search", JSON.stringify(args)));
-            const call = async args => JSON.parse(await tools.invoke("call", JSON.stringify(args)));
+            let pending = 0;
+            const invoke = async (kind, args) => {
+              pending++;
+              try {
+                return JSON.parse(await tools.invoke(kind, JSON.stringify(args)));
+              } finally {
+                pending--;
+              }
+            };
+            const search = (args = {}) => invoke("search", args);
+            const call = args => invoke("call", args);
             const result = await (async () => {
               ${code}
             })();
+            if (pending) throw new Error("Await all calls before returning");
             return JSON.stringify(result ?? null);
           }
         }`

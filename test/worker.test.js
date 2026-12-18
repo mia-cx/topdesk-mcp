@@ -7,6 +7,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 test("the hosted MCP scopes credentials to one request and previews writes inside isolated scripts", async t => {
   const sent = [];
+  let finishWrite;
+  const write = new Promise(resolve => { finishWrite = resolve; });
   const config = JSON.parse(readFileSync("wrangler.jsonc"));
   const modules = { "worker.js": { type: "esm", contents: readFileSync(".scratch/dist/worker.js", "utf8") } };
   for (const file of readdirSync(".scratch/dist")) {
@@ -24,8 +26,9 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
       dev: {
         outboundService: {
           type: "fetcher",
-          handler(request) {
+          async handler(request) {
             sent.push([request.method, request.url, request.headers.get("authorization")]);
+            if (request.method === "POST") await write;
             return Response.json([{ number: "I-42" }]);
           }
         }
@@ -70,4 +73,13 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
   assert.equal(blocked.isError, true);
   assert.deepEqual(sent, [["GET", "https://fixture.topdesk.net/tas/api/incidents",
     "Basic " + Buffer.from("user:example").toString("base64")]]);
+  try {
+    const unfinished = await client.callTool({ name: "execute", arguments: {
+      code: "call({operation:'POST /tas/api/incidents', body:{}}); return 'done';"
+    } });
+    assert.equal(unfinished.isError, true);
+    assert.match(unfinished.content[0].text, /Await all calls/);
+  } finally {
+    finishWrite();
+  }
 });
