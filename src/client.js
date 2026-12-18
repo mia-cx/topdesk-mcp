@@ -18,7 +18,7 @@ const sessions = new Set(["GET /tas/api/login/operator", "GET /tas/api/login/per
   "GET /services/oauth/authorize", "POST /oauth/token"]);
 const allowedHeaders = new Set(["accept", "accept-language", "if-match", "if-none-match"]);
 const responseHeaders = ["content-type", "content-disposition", "content-range", "etag", "last-modified",
-  "link", "location", "retry-after", "x-total-count"];
+  "link", "location", "retry-after", "x-next-page-url", "x-total-count"];
 
 function credentials(env) {
   if (env.TOPDESK_BEARER_TOKEN) return "Bearer " + env.TOPDESK_BEARER_TOKEN;

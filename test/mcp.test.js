@@ -82,6 +82,15 @@ test("OData query parameters, conditional headers and opaque download bytes roun
   assert.deepEqual(result.data, { base64: "e30=" });
 });
 
+test("partial incident lists expose TOPdesk's next page URL", async () => {
+  const next = env.TOPDESK_URL + "/tas/api/incidents?pageStart=10";
+  const call = createClient(env, async () => Response.json([], {
+    status: 206, headers: { "X-Next-Page-URL": next }
+  }));
+  const result = await call({ operation: "GET /tas/api/incidents" });
+  assert.equal(result.headers["x-next-page-url"], next);
+});
+
 test("conditional role reads succeed when the cached version is current", async () => {
   const call = createClient(env, async () => new Response(null, { status: 304 }));
   const result = await call({ operation: "GET /services/permissions/roles", headers: { "If-None-Match": '"v1"' } });
