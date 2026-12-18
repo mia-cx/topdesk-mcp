@@ -41,6 +41,7 @@ export function lookup(operation, family) {
 }
 
 export const searchInput = z.strictObject({
+  dryRun: z.boolean().optional().describe("Search always runs offline."),
   query: z.string().max(256).optional(),
   family: z.string().optional(),
   operation: z.string().optional().describe("Exact operation for details"),

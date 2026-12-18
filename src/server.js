@@ -21,6 +21,7 @@ function tool(name, description, inputSchema, handler) {
       const result = await handler(args, signal);
       const text = JSON.stringify(result);
       if (Buffer.byteLength(text) > budget) {
+        if (args.dryRun) throw new Error("Dry run exceeded the output budget. Use smaller pages or return fewer fields.");
         const status = name === "call" ? "HTTP " + result.status + ". " : "";
         throw new Error(status + "Result exceeded the output budget. Use smaller pages or return selected fields in execute. Check completed writes before retrying.");
       }
@@ -34,7 +35,18 @@ function tool(name, description, inputSchema, handler) {
 tool("search", "Discover TOPdesk offline. Empty input lists families. Search by keywords or family, then pass operation for parameters and schemas, plus ref to inspect a $ref.", searchInput, search);
 tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields.", callInput, call);
 tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Writes are immediate.", z.strictObject({
+  dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
   code: z.string().min(1).max(32000)
-}), ({ code }, signal) => execute(code, call, signal));
+}), async ({ code, dryRun }, signal) => {
+  if (!dryRun) return execute(code, call, signal);
+  const previews = [];
+  const previewCall = async (args, callSignal) => {
+    const response = await call({ ...args, dryRun: true }, callSignal);
+    if (response.preview) previews.push(response.preview);
+    return response;
+  };
+  const result = await execute(code, previewCall, signal);
+  return { dryRun: true, result, previews };
+});
 
 await server.connect(new StdioServerTransport());
