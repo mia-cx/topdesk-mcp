@@ -16,9 +16,12 @@ import {
   sendInvitation,
 } from "../../workos.js";
 import {
+  linkTenant,
   orgStore,
   storageReady,
   tenantName,
+  tenantNameFromUrl,
+  unlinkTenant,
 } from "../../worker-connections.js";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
@@ -138,10 +141,13 @@ async function manage(
     return fail<FormError>(403, { message: "Only the owner can do that." });
   const { key } = selected;
   switch (intent) {
-    case "delete":
+    case "delete": {
+      const name = tenantNameFromUrl(selected.url);
       await orgStore(env, key).removeOrg();
+      if (name) await unlinkTenant(env, name, key);
       await deleteOrganization(env, key);
       redirect(303, "/admin");
+    }
     case "invite": {
       const value = form.get("email");
       const email = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -271,6 +277,13 @@ async function save(
         fields,
       });
     token = result.token;
+    await linkTenant(env, name, selected.key);
+    if (selected.url !== url.origin) {
+      const previous = tenantNameFromUrl(selected.url);
+      if (previous && previous !== name.toLowerCase()) {
+        await unlinkTenant(env, previous, selected.key);
+      }
+    }
   } else {
     const org = await createOrganization(env, url.hostname);
     if (typeof org?.id !== "string" || !orgId.test(org.id))
@@ -278,6 +291,7 @@ async function save(
     try {
       await createMembership(env, org.id, user);
       ({ token } = await orgStore(env, org.id).saveOrg(org.id, user, config));
+      await linkTenant(env, name, org.id);
     } catch (cause) {
       await deleteOrganization(env, org.id);
       throw cause;

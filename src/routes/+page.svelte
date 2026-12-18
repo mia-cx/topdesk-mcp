@@ -188,12 +188,15 @@
     <h2 class="display section-heading">Connect your client</h2>
     <ol class="connect-steps mt-6">
       <li>
-        Ask your TOPdesk administrator for a connection token. You don’t need an
-        OAuth client ID or secret.
+        In an OAuth-capable MCP client (such as Claude), add <code
+          class="font-mono text-sm"
+        >
+          {data.origin}/mcp
+        </code> with OAuth (CIMD or DCR) and sign in with your TOPdesk account.
       </li>
       <li>
-        Copy the JSON into a Streamable HTTP MCP client that supports custom
-        headers. Replace the placeholder with your token.
+        Or, for header-based Streamable HTTP clients, ask your administrator for
+        a connection token and paste the JSON config.
       </li>
       <li>
         Ask your client to find the incident list operation and show five

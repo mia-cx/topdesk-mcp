@@ -96,6 +96,12 @@
               required
             />
           </label>
+          <p class="text-sm text-muted-foreground">
+            Register <code class="font-mono text-foreground">
+              {data.origin}/oauth/callback
+            </code> as a redirect URI on this TOPdesk Connected Application so operators
+            can sign in with OAuth.
+          </p>
           {#if selected}<p class="text-sm text-muted-foreground">
               Saving changes replaces this environment’s MCP token. Clients
               using the old token will need the new one.

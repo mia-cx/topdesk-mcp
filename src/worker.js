@@ -2,8 +2,18 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { DurableObject } from "cloudflare:workers";
 import site from "../.svelte-kit/cloudflare/_worker.js";
 import { createServer } from "./mcp.js";
+import {
+  authorizationServerMetadata,
+  handleOAuthCallback,
+  handleRegister,
+  handleToken,
+  oauthPreflight,
+  protectedResourceMetadata,
+  unauthorizedResponse,
+  verifyAccessToken
+} from "./oauth.js";
 import { executeWorker } from "./worker-execute.js";
-import { storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 
 export class TopdeskConnection extends DurableObject {
   constructor(ctx, env) {
@@ -15,6 +25,14 @@ export class TopdeskConnection extends DurableObject {
   removeOrg() { return this.store.removeOrg(); }
   resolveOrg(orgId, token) { return this.store.resolveOrg(orgId, token); }
   resolve(user, token, key) { return this.store.resolve(user, token, key); }
+  getOrgCredentials(orgId) { return this.store.getOrgCredentials(orgId); }
+  getTenantOrgs() { return this.store.getTenantOrgs(); }
+  linkTenantOrg(orgId) { return this.store.linkTenantOrg(orgId); }
+  unlinkTenantOrg(orgId) { return this.store.unlinkTenantOrg(orgId); }
+  saveOAuthClient(record) { return this.store.saveOAuthClient(record); }
+  getOAuthClient() { return this.store.getOAuthClient(); }
+  saveOAuthCode(sealedPayload, expiresAt) { return this.store.saveOAuthCode(sealedPayload, expiresAt); }
+  consumeOAuthCode() { return this.store.consumeOAuthCode(); }
 }
 
 // Only the caller's TOPdesk credentials are in scope for this request.
@@ -34,18 +52,45 @@ function connection(headers) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/.well-known/oauth-protected-resource" ||
+        url.pathname === "/.well-known/oauth-protected-resource/mcp") {
+      if (request.method === "OPTIONS") return oauthPreflight();
+      if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
+      return protectedResourceMetadata(url.origin);
+    }
+    if (url.pathname === "/.well-known/oauth-authorization-server" ||
+        url.pathname === "/.well-known/openid-configuration") {
+      if (request.method === "OPTIONS") return oauthPreflight();
+      if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
+      return authorizationServerMetadata(url.origin);
+    }
+    if (url.pathname === "/oauth/register") return handleRegister(request, env);
+    if (url.pathname === "/oauth/token") return handleToken(request, env, url);
+    if (url.pathname === "/oauth/callback") return handleOAuthCallback(request, env, url);
     if (url.pathname !== "/mcp") return site.fetch(request, env, ctx);
     const origin = request.headers.get("Origin");
     if (origin && origin !== url.origin) return new Response("Forbidden origin", { status: 403 });
     const noContent = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    const authorization = request.headers.get("Authorization");
+    const token = request.headers.get("X-Topdesk-Connection-Token");
+    const environment = request.headers.get("X-Topdesk-Environment");
+    let config = null;
+    if (authorization !== null) {
+      config = await verifyAccessToken(env, authorization);
+      if (!config) return unauthorizedResponse(url.origin, "invalid_token");
+    } else if (token !== null) {
+      config = await storedConnection(env, token);
+      if (!config) {
+        return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
+    } else if (environment !== null) {
+      config = connection(request.headers);
+    } else if (storageReady(env)) {
+      return unauthorizedResponse(url.origin);
+    }
     if (request.method === "GET" || request.method === "HEAD") return noContent();
     if (request.method !== "POST") {
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    }
-    const token = request.headers.get("X-Topdesk-Connection-Token");
-    const config = token === null ? connection(request.headers) : await storedConnection(env, token);
-    if (token !== null && !config) {
-      return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     if (!config && (!request.body || request.headers.get("Content-Length") === "0")) return noContent();
     const transport = new WebStandardStreamableHTTPServerTransport({

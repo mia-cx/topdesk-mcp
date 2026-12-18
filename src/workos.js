@@ -39,6 +39,10 @@ export function createOrganization(env, name) {
   return workosRequest(env, "organizations", { method: "POST", body: { name } });
 }
 
+export function listOrganizations(env) {
+  return list(env, "organizations", {});
+}
+
 export function deleteOrganization(env, id) {
   return workosRequest(env, "organizations/" + encodeURIComponent(id), { method: "DELETE", allowMissing: true });
 }
