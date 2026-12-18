@@ -1,0 +1,152 @@
+import { z } from "zod";
+import { lookup } from "./catalog.js";
+import { encode, decode } from "./body.js";
+
+const scalar = z.union([z.string(), z.number(), z.boolean()]);
+export const callInput = z.strictObject({
+  operation: z.string().describe("Exact METHOD /path/{template} from search"),
+  family: z.string().optional(),
+  path: z.record(z.string(), scalar).optional(),
+  query: z.record(z.string(), z.union([scalar, z.array(scalar)])).optional(),
+  headers: z.record(z.string(), z.string()).optional().describe("Accept, Accept-Language, If-Match, If-None-Match"),
+  contentType: z.string().optional(),
+  body: z.unknown().optional().describe("JSON, text, or form fields. File values use {filename,base64,type?}.")
+});
+
+const sessions = new Set(["GET /tas/api/login/operator", "GET /tas/api/login/person", "GET /tas/api/logout",
+  "GET /services/oauth/authorize", "POST /oauth/token"]);
+const allowedHeaders = new Set(["accept", "accept-language", "if-match", "if-none-match"]);
+const responseHeaders = ["content-type", "content-disposition", "content-range", "etag", "last-modified",
+  "link", "location", "retry-after", "x-total-count"];
+
+function credentials(env) {
+  if (env.TOPDESK_BEARER_TOKEN) return "Bearer " + env.TOPDESK_BEARER_TOKEN;
+  if (env.TOPDESK_USERNAME && env.TOPDESK_APPLICATION_PASSWORD) {
+    return "Basic " + Buffer.from(env.TOPDESK_USERNAME + ":" + env.TOPDESK_APPLICATION_PASSWORD).toString("base64");
+  }
+}
+
+function tenant(origin) {
+  if (!origin) throw new Error("Set TOPDESK_URL to the HTTPS tenant origin");
+  const url = new URL(origin);
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("TOPDESK_URL must be an HTTPS origin without credentials, path, query or fragment");
+  }
+  return url.origin;
+}
+
+function segment(value) {
+  if (!value || /[\\\u0000-\u001f]|%[a-f0-9]{2}/i.test(value) || value.split("/").some(s => s === "." || s === "..")) {
+    throw new Error("Expected a nonempty, unencoded path value without traversal");
+  }
+  return encodeURIComponent(value);
+}
+
+function requestUrl(origin, template, { path = {}, query = {} }, detail) {
+  const unused = new Set(Object.keys(path));
+  const pathname = template.replace(/\{([^}]+)\}/g, (_, key) => {
+    if (!Object.hasOwn(path, key)) throw new Error("Missing path parameter " + key);
+    unused.delete(key);
+    const value = String(path[key]);
+    if (detail.family === "odata" && key === "resource") return value.split("/").map(segment).join("/");
+    return segment(value);
+  });
+  if (unused.size) throw new Error("Unexpected path parameter " + [...unused].join(", "));
+  const url = new URL(pathname, origin);
+  if (url.origin !== origin) throw new Error("Invalid tenant path");
+  for (const [name, value] of Object.entries(query)) {
+    const param = detail.parameters?.find(p => p.in === "query" && p.name === name);
+    const csv = param && (detail.swagger ? param.collectionFormat !== "multi" : param.explode === false);
+    if (Array.isArray(value) && !csv) {
+      for (const item of value) url.searchParams.append(name, item);
+    } else {
+      url.searchParams.set(name, value);
+    }
+  }
+  return url;
+}
+
+function checkRequired(detail, url, headers, body) {
+  if (detail.request?.required && body === undefined) throw new Error("Missing request body");
+  for (const param of detail.parameters ?? []) {
+    if (!param.required) continue;
+    if (param.in === "query" && !url.searchParams.has(param.name)) throw new Error("Missing query parameter " + param.name);
+    if (param.in === "header" && !headers.has(param.name)) throw new Error("Missing header " + param.name);
+    if (param.in === "body" && body === undefined) throw new Error("Missing request body");
+    if (param.in === "formData" && !Object.hasOwn(body ?? {}, param.name)) throw new Error("Missing field " + param.name);
+  }
+}
+
+export function createClient(env, send = fetch) {
+  const initialAuth = credentials(env);
+  let authorization = initialAuth;
+  let changingSession = false;
+
+  async function request(input, detail, signal) {
+    const { operation, contentType } = input;
+    const method = operation.split(" ")[0];
+    const url = requestUrl(tenant(env.TOPDESK_URL), operation.slice(method.length + 1), input, detail);
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(input.headers ?? {})) {
+      if (!allowedHeaders.has(name.toLowerCase())) throw new Error("Unsupported header " + name);
+      headers.set(name, value);
+    }
+    const token = operation === "POST /oauth/token";
+    const login = operation.startsWith("GET /tas/api/login/");
+    let body = input.body;
+    if (token) {
+      if (!env.TOPDESK_CLIENT_ID || !env.TOPDESK_CLIENT_SECRET) {
+        throw new Error("Set TOPDESK_CLIENT_ID and TOPDESK_CLIENT_SECRET for token exchange");
+      }
+      body = { ...body, client_id: env.TOPDESK_CLIENT_ID, client_secret: env.TOPDESK_CLIENT_SECRET };
+    } else if (operation !== "GET /.well-known/oauth-authorization-server") {
+      const auth = login ? initialAuth : authorization;
+      if (!auth) throw new Error("Configure TOPDESK_USERNAME and TOPDESK_APPLICATION_PASSWORD or TOPDESK_BEARER_TOKEN");
+      headers.set("authorization", auth);
+    }
+
+    checkRequired(detail, url, headers, body);
+    const media = token ? "application/x-www-form-urlencoded" : contentType ?? detail.media?.[0];
+    const response = await send(url, {
+      method, headers, body: encode(body, media, headers), redirect: "manual",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
+    });
+    const result = { status: response.status, ok: response.ok, headers: {} };
+    for (const name of responseHeaders) {
+      if (response.headers.has(name)) result.headers[name] = response.headers.get(name);
+    }
+    // Authentication responses belong to this server process, never to the script or model.
+    if (sessions.has(operation)) {
+      result.headers = {};
+      if (response.ok && (token || login)) {
+        const data = await decode(response);
+        if (token && typeof data?.access_token === "string") authorization = "Bearer " + data.access_token;
+        else if (login && typeof data === "string") authorization = 'TOKEN id="' + data + '"';
+        else throw new Error("Unexpected TOPdesk authentication response");
+        result.data = { authenticated: true, expiresIn: data.expires_in };
+      } else {
+        await response.body?.cancel();
+        if (response.ok && operation === "GET /tas/api/logout") authorization = initialAuth;
+        result.data = operation === "GET /services/oauth/authorize" ? { browserUrl: url.href } : null;
+      }
+    } else {
+      result.data = await decode(response);
+    }
+    return result;
+  }
+
+  return async function call(args, signal = new AbortController().signal) {
+    const input = callInput.parse(args);
+    const detail = lookup(input.operation, input.family);
+    const session = sessions.has(input.operation);
+    const read = input.operation.startsWith("GET ") && !session || detail.family === "knowledgebase-graphql";
+    if (!read && env.TOPDESK_ALLOW_WRITES !== "true") throw new Error("Read-only mode. Set TOPDESK_ALLOW_WRITES=true to enable this operation.");
+    if (changingSession) throw new Error("Wait for the authentication request to finish");
+    if (session) changingSession = true;
+    try {
+      return await request(input, detail, signal);
+    } finally {
+      if (session) changingSession = false;
+    }
+  };
+}
