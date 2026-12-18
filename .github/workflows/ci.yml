@@ -28,17 +28,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm exec -- wrangler deploy --dry-run --env production
-      - name: Detect a Changesets release
+      - name: Find the current unpublished Changesets release
         id: version
         if: github.event_name == 'push'
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
-          # A batched push may contain unreleased commits after the version bump.
-          if [[ "$BEFORE" =~ ^0+$ ]]; then exit 0; fi
-          git log --first-parent --diff-filter=D --format=%H "$BEFORE..HEAD" -- '.changeset/*.md' > "$RUNNER_TEMP/bumps"
+          # A newer push takes over if the release run lost its staging slot.
+          version="$(jq -r .version package.json)"
+          if git show-ref --verify --quiet "refs/tags/v$version"; then exit 0; fi
+          git log --first-parent --diff-filter=D --format=%H -- '.changeset/*.md' > "$RUNNER_TEMP/bumps"
           while read -r revision; do
-            version="$(git show "$revision:package.json" | jq -r .version)"
+            if [[ "$(git show "$revision:package.json" | jq -r .version)" != "$version" ]]; then break; fi
             previous="$(git show "$revision^:package.json" | jq -r .version)"
             if [[ "$version" != "$previous" ]]; then
               echo "release=$version" >> "$GITHUB_OUTPUT"
