@@ -26,7 +26,9 @@ function connection(headers) {
     const value = headers.get("X-Topdesk-" + key);
     if (value) config["TOPDESK_" + key.toUpperCase().replaceAll("-", "_")] = value;
   }
-  return config;
+  const { TOPDESK_BEARER_TOKEN, TOPDESK_USERNAME, TOPDESK_API_KEY, TOPDESK_CLIENT_ID, TOPDESK_CLIENT_SECRET } = config;
+  return TOPDESK_BEARER_TOKEN || (TOPDESK_USERNAME && TOPDESK_API_KEY) ||
+    (TOPDESK_CLIENT_ID && TOPDESK_CLIENT_SECRET) ? config : null;
 }
 
 export default {
@@ -35,6 +37,8 @@ export default {
     if (url.pathname !== "/mcp") return site.fetch(request, env, ctx);
     const origin = request.headers.get("Origin");
     if (origin && origin !== url.origin) return new Response("Forbidden origin", { status: 403 });
+    const noContent = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    if (request.method === "GET" || request.method === "HEAD") return noContent();
     if (request.method !== "POST") {
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
     }
@@ -43,7 +47,7 @@ export default {
     if (token !== null && !config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
-    if (!config) return new Response("Expected X-Topdesk-Environment (tenant name only)", { status: 400 });
+    if (!config && (!request.body || request.headers.get("Content-Length") === "0")) return noContent();
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true
     });

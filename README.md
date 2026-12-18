@@ -42,7 +42,7 @@ Use a Streamable HTTP client that supports custom headers. For `https://example.
 
 For OAuth, replace the username and API key with `X-Topdesk-Bearer-Token` or the pair `X-Topdesk-Client-Id` and `X-Topdesk-Client-Secret`. Each HTTP request gets its own TOPdesk client. Credentials and session changes last for that request, including all calls in one script. Use stdio for other tenant domains or a session that spans multiple tool invocations.
 
-Search and local previews work with just the environment name. TOPdesk checks credentials on live requests. To opt into writes, set `X-Topdesk-Allow-Writes` to `true` in your client.
+Hosted tool discovery requires connection credentials. TOPdesk validates direct credentials on live requests, not during discovery. To opt into writes, set `X-Topdesk-Allow-Writes` to `true` in your client.
 
 Each HTTP request runs independently. A separate MCP cancellation notification cannot stop a running script. If you cancel a write-enabled script, check the affected records before retrying.
 
@@ -170,7 +170,7 @@ To refresh, call `POST /oauth/token` with `{"grant_type":"refresh_token"}`. The 
 
 Grant `mia-cx/topdesk-mcp` access to the organization Actions secret `CLOUDFLARE_API_TOKEN` for Worker deployments and custom domains. Enable Dynamic Workers on the Cloudflare account and allow GitHub Actions to create pull requests in repository settings.
 
-Run `npx changeset` with each user-facing change. CI checks pull requests and pushes to main. In `mia-cx`, main deploys to `https://staging.topdesk.mcp.mia.cx/mcp` and opens or updates the Changesets release PR. A manual run on main also starts staging and Changesets. Merging the version bump consumes the changesets, deploys to `https://topdesk.mcp.mia.cx/mcp` after staging passes, then publishes the GitHub release. Each deploy verifies tool discovery without tenant credentials.
+Run `npx changeset` with each user-facing change. CI checks pull requests and pushes to main. In `mia-cx`, main deploys to `https://staging.topdesk.mcp.mia.cx/mcp` and opens or updates the Changesets release PR. A manual run on main also starts staging and Changesets. Merging the version bump consumes the changesets, deploys to `https://topdesk.mcp.mia.cx/mcp` after staging passes, then publishes the GitHub release. Each deploy verifies tool discovery with placeholder credentials, without contacting TOPdesk.
 
 ### Catalog
 

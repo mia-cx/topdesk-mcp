@@ -6,7 +6,8 @@ import manifest from "../package.json" with { type: "json" };
 
 export function createServer(env, execute) {
   const { version } = manifest;
-  const server = new McpServer({ name: "topdesk", version });
+  const server = new McpServer({ name: "topdesk", version }, env ? undefined : { capabilities: { tools: {} } });
+  if (!env) return server;
   const call = createClient(env);
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);
   if (!Number.isSafeInteger(budget) || budget < 1024 || budget > 16 * 1024 * 1024) {

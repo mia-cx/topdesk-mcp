@@ -37,6 +37,21 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
   });
   t.after(() => runtime.dispose());
   const url = new URL("/mcp", await runtime.ready);
+  await t.test("anonymous probes and tool discovery succeed without exposing tools", async t => {
+    for (const method of ["GET", "HEAD", "POST"]) {
+      assert.equal((await fetch(url, { method })).status, 204, method);
+    }
+    assert.equal((await fetch(url, { headers: { Origin: "https://other.invalid" } })).status, 403);
+    const anonymous = new Client({ name: "anonymous", version: "1" });
+    await anonymous.connect(new StreamableHTTPClientTransport(url));
+    t.after(() => anonymous.close());
+    assert.deepEqual((await anonymous.listTools()).tools, []);
+    const blocked = await anonymous.callTool({ name: "search", arguments: {} });
+    assert.equal(blocked.isError, true);
+    assert.match(blocked.content[0].text, /not found/);
+    assert.deepEqual(sent, []);
+  });
+
   const headers = {
     "X-Topdesk-Environment": "fixture",
     "X-Topdesk-Username": "user",
@@ -67,6 +82,7 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
     requestInit: { headers: { "X-Topdesk-Environment": "other" } }
   }));
   t.after(() => other.close());
+  assert.deepEqual((await other.listTools()).tools, []);
   const missing = await other.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
   assert.equal(missing.isError, true);
   const blocked = await client.callTool({ name: "execute", arguments: { code: "await fetch('https://example.invalid');" } });

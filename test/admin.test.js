@@ -177,7 +177,7 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.doesNotMatch(home, /X-Topdesk-Client-Secret/);
   assert.match(await (await request("/admin")).text(), /Sign in with WorkOS/);
   assert.equal((await post("/admin", null, form)).status, 401);
-  assert.equal((await request("/mcp", { method: "POST" })).status, 400);
+  assert.equal((await request("/mcp", { method: "POST" })).status, 204);
 
   async function login(code, expected = code === "denied" ? 403 : 303) {
     const loginResponse = await request("/auth/login");
