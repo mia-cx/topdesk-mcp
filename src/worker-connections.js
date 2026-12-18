@@ -126,8 +126,13 @@ export class TopdeskConnectionStore {
     return Boolean(org && record && record.tenantUrl === org.url);
   }
 
-  deleteUserToken(userId) {
-    return this.ctx.storage.delete("userToken:" + userId);
+  deleteUserToken(userId, expectedSessionId = null) {
+    if (expectedSessionId === null) return this.ctx.storage.delete("userToken:" + userId);
+    return this.ctx.storage.transaction(async storage => {
+      const existing = await storage.get("userToken:" + userId);
+      if (!existing || existing.sessionId !== expectedSessionId) return false;
+      return storage.delete("userToken:" + userId);
+    });
   }
 
   saveOAuthClient(record) {

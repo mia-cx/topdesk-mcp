@@ -657,7 +657,7 @@ export async function handleToken(request, env, url) {
 
 async function refreshUserTopdeskToken(env, orgId, userId, current) {
   if (!current.refreshToken) {
-    if (current.expiresAt <= Date.now()) await orgStore(env, orgId).deleteUserToken(userId);
+    if (current.expiresAt <= Date.now()) await orgStore(env, orgId).deleteUserToken(userId, current.sessionId);
     return null;
   }
   const creds = await orgStore(env, orgId).getOrgCredentials(orgId);
@@ -681,7 +681,7 @@ async function refreshUserTopdeskToken(env, orgId, userId, current) {
   }
   if (!response.ok) {
     if (response.status === 400 || response.status === 401) {
-      await orgStore(env, orgId).deleteUserToken(userId);
+      await orgStore(env, orgId).deleteUserToken(userId, current.sessionId);
     }
     return null;
   }
