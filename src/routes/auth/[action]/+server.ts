@@ -1,0 +1,61 @@
+import {
+  authReady,
+  finishSignIn,
+  signOut,
+  startSignIn,
+} from "../../../workos.js";
+import { storageReady } from "../../../worker-connections.js";
+import type { RequestHandler } from "./$types";
+
+function response(
+  status: number,
+  text: string | null,
+  location?: string,
+  cookies: string[] = [],
+) {
+  const headers = new Headers({
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "same-origin",
+  });
+  if (location) headers.set("Location", location);
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(text, { status, headers });
+}
+
+export const GET: RequestHandler = async ({
+  request,
+  url,
+  params,
+  platform,
+}) => {
+  if (params.action !== "login" && params.action !== "callback")
+    return response(404, "Not found");
+  const env = platform?.env ?? {};
+  if (!authReady(env, url.origin) || !storageReady(env))
+    return response(503, "Admin setup unavailable");
+  if (params.action === "login") {
+    const { location, cookie } = await startSignIn(env);
+    return response(303, null, location, [cookie]);
+  }
+  const { status, cookies } = await finishSignIn(
+    request,
+    env,
+    url.searchParams,
+  );
+  if (status === 303) return response(status, null, "/admin", cookies);
+  return response(
+    status,
+    status === 403
+      ? "Admin access denied. Use an approved WorkOS account."
+      : "Couldn't sign in. Return to /admin to try again.",
+    undefined,
+    cookies,
+  );
+};
+
+export const POST: RequestHandler = ({ request, url, params }) => {
+  if (params.action !== "logout") return response(405, "Method not allowed");
+  if (request.headers.get("Origin") !== url.origin)
+    return response(403, "Forbidden");
+  return response(303, null, "/", signOut());
+};

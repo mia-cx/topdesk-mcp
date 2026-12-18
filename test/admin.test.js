@@ -61,9 +61,12 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   const cookie = (response, name) => response.headers.getSetCookie()
     .find(value => value.startsWith("__Host-topdesk-" + name + "="))?.split(";")[0];
   const post = (path, session, body, from = origin) =>
-    request(path, { method: "POST", headers: { Origin: from, Cookie: session ?? "" }, body });
+    request(path, { method: "POST", headers: { Accept: "text/html", Origin: from, Cookie: session ?? "" }, body });
   const form = new URLSearchParams({ url: "https://fixture.topdesk.net", id: "fixture-client", secret: "fixture-secret" });
-  assert.match(await (await request("/")).text(), /Open admin setup/);
+  const home = await (await request("/")).text();
+  assert.match(home, /Open admin setup/);
+  assert.match(home, /X-Topdesk-Connection-Token/);
+  assert.doesNotMatch(home, /X-Topdesk-Client-Secret/);
   assert.match(await (await request("/admin")).text(), /Sign in with WorkOS/);
   assert.equal((await post("/admin", null, form)).status, 401);
   assert.equal((await request("/mcp", { method: "POST" })).status, 400);
@@ -107,23 +110,31 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   for (const url of ["https://other.invalid", "https://fixture.topdesk.net.evil.invalid", "https://fixture.topdesk.net/path"]) {
     assert.equal((await post("/admin", session, new URLSearchParams({ ...Object.fromEntries(form), url }))).status, 400);
   }
-  async function save() {
-    const response = await post("/admin", session, form);
+  async function save(path = "/admin?add", fields = form) {
+    const response = await post(path, session, fields);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     const html = await response.text();
     assert.doesNotMatch(html, /fixture-secret/);
-    const match = html.match(/user_ADMIN\.[\w-]{43}/);
+    const match = html.match(/user_ADMIN\.[a-f0-9]{32}\.[\w-]{43}/);
     assert.ok(match);
     return match[0];
   }
   const token = await save();
+  const key = token.split(".")[1];
+  const second = await save("/admin?add", new URLSearchParams({ url: "https://another.topdesk.net", id: "another-client", secret: "another-secret" }));
+  assert.equal((await post("/admin?add", session, form)).status, 409);
   const dashboard = await (await request("/admin", { headers: { Cookie: session } })).text();
-  assert.equal(dashboard.match(/<input name="url"[^>]* value="([^"]*)"/)?.[1], form.get("url"));
+  assert.match(dashboard, /https:\/\/fixture\.topdesk\.net/);
+  assert.match(dashboard, /https:\/\/another\.topdesk\.net/);
+  const edit = await (await request("/admin?edit=" + key, { headers: { Cookie: session } })).text();
+  assert.match(edit, /value="https:\/\/fixture\.topdesk\.net"/);
+  assert.doesNotMatch(edit, /fixture-secret/);
   assert.doesNotMatch(dashboard, /fixture-secret|user_ADMIN\./);
   const other = cookie(await login("other-admin"), "admin");
   assert.doesNotMatch(await (await request("/admin", { headers: { Cookie: other } })).text(), /fixture-client/);
-  assert.equal((await post("/admin/disconnect", other)).status, 303);
+  const removal = new URLSearchParams({ intent: "delete", key });
+  assert.equal((await post("/admin", other, removal)).status, 404);
 
   const mcpURL = new URL("/mcp", await runtime.ready);
   const client = new Client({ name: "admin-connection-test", version: "1" });
@@ -145,10 +156,13 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
     method: "POST", headers: { "X-Topdesk-Connection-Token": token, "X-Topdesk-Environment": "other" }
   });
   assert.equal((await attempt(token.replace("user_ADMIN", "user_OTHERADMIN"))).status, 401);
-  const rotated = await save();
+  const rotated = await save("/admin?edit=" + key, new URLSearchParams({ ...Object.fromEntries(form), key }));
   assert.notEqual(rotated, token);
   assert.equal((await attempt(token)).status, 401);
-  assert.equal((await post("/admin/disconnect", session)).status, 303);
+  const confirmation = await (await request("/admin?delete=" + key, { headers: { Cookie: session } })).text();
+  assert.match(confirmation, /Delete https:\/\/fixture\.topdesk\.net\?/);
+  assert.equal((await post("/admin?delete=" + key, session, removal)).status, 303);
   assert.equal((await attempt(rotated)).status, 401);
+  assert.notEqual((await attempt(second)).status, 401);
   assert.match((await post("/auth/logout", session)).headers.get("Set-Cookie"), /Max-Age=0/);
 });

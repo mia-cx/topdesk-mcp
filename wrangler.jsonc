@@ -2,6 +2,8 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "topdesk-mcp",
   "main": "src/worker.js",
+  "build": { "command": "npm run build:web" },
+  "assets": { "directory": ".svelte-kit/cloudflare", "binding": "ASSETS", "run_worker_first": true },
   "account_id": "492214885e7a580ccc1d141dfdb4dc5f",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],

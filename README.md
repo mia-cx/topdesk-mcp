@@ -17,7 +17,9 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 
 Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection instructions.
 
-**Connect with an admin-issued token.** In **Admin setup**, sign in with an approved WorkOS account and enter your TOPdesk SaaS URL (for example, `https://example.topdesk.net`) plus the client ID and secret from [TOPdesk Connected applications](https://docs.topdesk.com/en/creating-a-new-application-integration.html). Copy the generated MCP configuration into your client's secret store. It uses the `X-Topdesk-Connection-Token` header instead of the TOPdesk credential headers below. Saving does not test the credentials; TOPdesk checks them on the first live request. Each admin can store one environment. The token is shown once, allows read-only access with the integration's TOPdesk permissions, and stays valid until you save again, disconnect, or lose admin access. Signing out only ends the browser session.
+**Connect with an admin-issued token.** Ask your administrator for the configuration for your TOPdesk environment and put the token in your MCP client's secret store. Your client uses the `X-Topdesk-Connection-Token` header; you don't need a TOPdesk OAuth client ID or secret.
+
+**Set up an environment as an admin.** Sign in to **Admin setup** with an approved WorkOS account. Add the TOPdesk SaaS URL (for example, `https://example.topdesk.net`) and its client ID and secret. Copy the generated configuration and share it privately with operators who need access. Each admin can manage multiple environments. The token is shown once and grants read-only access with the integration's TOPdesk permissions. Editing or deleting an environment revokes its token; signing out only ends the browser session. Saving does not test credentials; TOPdesk checks them on the first live request.
 
 **Connect with your own headers.** This option does not require WorkOS.
 

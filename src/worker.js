@@ -1,10 +1,20 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { DurableObject } from "cloudflare:workers";
+import site from "../.svelte-kit/cloudflare/_worker.js";
 import { createServer } from "./mcp.js";
 import { executeWorker } from "./worker-execute.js";
-import { handleSite } from "./site.js";
-import { storedConnection, tenantName } from "./worker-connections.js";
+import { storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 
-export { TopdeskConnection } from "./worker-connections.js";
+export class TopdeskConnection extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.store = new TopdeskConnectionStore(ctx, env);
+  }
+  list() { return this.store.list(); }
+  save(user, config, key) { return this.store.save(user, config, key); }
+  remove(key) { return this.store.remove(key); }
+  resolve(user, token, key) { return this.store.resolve(user, token, key); }
+}
 
 // Only the caller's TOPdesk credentials are in scope for this request.
 function connection(headers) {
@@ -19,9 +29,9 @@ function connection(headers) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname !== "/mcp") return handleSite(request, url, env);
+    if (url.pathname !== "/mcp") return site.fetch(request, env, ctx);
     const origin = request.headers.get("Origin");
     if (origin && origin !== url.origin) return new Response("Forbidden origin", { status: 403 });
     if (request.method !== "POST") {
