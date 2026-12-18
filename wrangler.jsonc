@@ -8,16 +8,19 @@
   "workers_dev": false,
   "preview_urls": false,
   "rules": [{ "type": "Data", "globs": ["**/*.json.gz"], "fallthrough": true }],
+  "migrations": [{ "tag": "topdesk-connections-v1", "new_sqlite_classes": ["TopdeskConnection"] }],
   "env": {
     "staging": {
       "name": "topdesk-mcp-staging",
       "routes": [{ "pattern": "staging.topdesk.mcp.mia.cx", "custom_domain": true }],
-      "worker_loaders": [{ "binding": "LOADER" }]
+      "worker_loaders": [{ "binding": "LOADER" }],
+      "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     },
     "production": {
       "name": "topdesk-mcp",
       "routes": [{ "pattern": "topdesk.mcp.mia.cx", "custom_domain": true }],
-      "worker_loaders": [{ "binding": "LOADER" }]
+      "worker_loaders": [{ "binding": "LOADER" }],
+      "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     }
   }
 }

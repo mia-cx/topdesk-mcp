@@ -1,11 +1,15 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createServer } from "./mcp.js";
 import { executeWorker } from "./worker-execute.js";
+import { handleSite } from "./site.js";
+import { storedConnection, tenantName } from "./worker-connections.js";
+
+export { TopdeskConnection } from "./worker-connections.js";
 
 // Only the caller's TOPdesk credentials are in scope for this request.
 function connection(headers) {
-  const name = headers.get("X-Topdesk-Environment");
-  if (!name || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(name)) return null;
+  const name = tenantName(headers.get("X-Topdesk-Environment"));
+  if (!name) return null;
   const config = { TOPDESK_URL: "https://" + name + ".topdesk.net" };
   for (const key of ["Username", "Api-Key", "Bearer-Token", "Client-Id", "Client-Secret", "Allow-Writes"]) {
     const value = headers.get("X-Topdesk-" + key);
@@ -17,13 +21,17 @@ function connection(headers) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== "/mcp") return new Response("Not found", { status: 404 });
+    if (url.pathname !== "/mcp") return handleSite(request, url, env);
     const origin = request.headers.get("Origin");
     if (origin && origin !== url.origin) return new Response("Forbidden origin", { status: 403 });
     if (request.method !== "POST") {
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
     }
-    const config = connection(request.headers);
+    const token = request.headers.get("X-Topdesk-Connection-Token");
+    const config = token === null ? connection(request.headers) : await storedConnection(env, token);
+    if (token !== null && !config) {
+      return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
     if (!config) return new Response("Expected X-Topdesk-Environment (tenant name only)", { status: 400 });
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true

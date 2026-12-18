@@ -15,6 +15,12 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 
 ### Hosted MCP
 
+Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection instructions.
+
+**Connect with an admin-issued token.** In **Admin setup**, sign in with an approved WorkOS account and enter your TOPdesk SaaS URL (for example, `https://example.topdesk.net`) plus the client ID and secret from [TOPdesk Connected applications](https://docs.topdesk.com/en/creating-a-new-application-integration.html). Copy the generated MCP configuration into your client's secret store. It uses the `X-Topdesk-Connection-Token` header instead of the TOPdesk credential headers below. Saving does not test the credentials; TOPdesk checks them on the first live request. Each admin can store one environment. The token is shown once, allows read-only access with the integration's TOPdesk permissions, and stays valid until you save again, disconnect, or lose admin access. Signing out only ends the browser session.
+
+**Connect with your own headers.** This option does not require WorkOS.
+
 Use a Streamable HTTP client that supports custom headers. For `https://example.topdesk.net`, the environment name is `example`. Supply the credentials from your client's secret store.
 
 ```json
@@ -171,3 +177,21 @@ The bundled snapshot covers the latest versions selected in the [API Explorer](h
 Run `npm run test:stdio` to test the local server. For the full suite, use Node.js 22.19 or later and run `npm ci` followed by `npm test`. This builds the Worker and exercises the catalog, stdio and Streamable HTTP against synthetic responses. Use `npm run dev` for local HTTP development.
 
 Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
+
+### Configure hosted admin sign-in
+
+1. In the [WorkOS dashboard](https://dashboard.workos.com/), set up **AuthKit**. Register the Worker URL ending in `/auth/callback` as a redirect URI (for example, `https://staging.topdesk.mcp.mia.cx/auth/callback`). If WorkOS asks for a sign-in endpoint, use the same origin ending in `/auth/login`. Set up your approved users and copy their WorkOS user IDs from **Users**.
+2. Configure the following bindings separately for the staging and production Workers. Set the API key and the two passwords as Cloudflare Worker secrets. Generate each password separately with `openssl rand -hex 32`.
+
+   | Binding | Value |
+   | --- | --- |
+   | `WORKOS_CLIENT_ID` | AuthKit client ID for this WorkOS environment |
+   | `WORKOS_API_KEY` | WorkOS API key for the same environment |
+   | `WORKOS_REDIRECT_URI` | Exact registered callback URL for this Worker |
+   | `WORKOS_ADMIN_USER_IDS` | Comma-separated WorkOS user IDs allowed to manage connections; sign-up alone does not grant access |
+   | `WORKOS_COOKIE_PASSWORD` | Random secret of at least 32 characters to protect admin sessions |
+   | `TOPDESK_STORAGE_PASSWORD` | Separate random secret of at least 32 characters for TOPdesk credential encryption |
+
+3. For local development, copy `.dev.vars.example` to `.dev.vars.staging`, fill in the values from a WorkOS test environment, and register `http://localhost:8787/auth/callback` with WorkOS. Open `http://localhost:8787/` after starting `npm run dev`.
+
+The Worker stores each admin's OAuth secret using AES-GCM in a SQLite-backed Durable Object, and only stores a hash of the generated MCP token. The Durable Object migration is part of the Worker configuration. Changing the cookie password signs admins out. Changing or losing the storage password makes existing connections unreadable; each admin must save their credentials again. Without admin bindings, the home page and direct-header MCP connections remain available.
