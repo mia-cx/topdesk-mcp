@@ -20,7 +20,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    concurrency: deploy-${{ inputs.environment }}
+    # Late CI completions must not evict a newer push waiting to deploy.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      queue: max
     environment:
       name: ${{ inputs.environment }}
       url: ${{ env.MCP_URL }}
