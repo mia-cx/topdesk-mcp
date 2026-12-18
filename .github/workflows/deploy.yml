@@ -1,0 +1,45 @@
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency: deploy-${{ inputs.environment }}
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ env.MCP_URL }}
+    env:
+      MCP_URL: ${{ inputs.environment == 'production' && 'https://topdesk.mcp.mia.cx/mcp' || 'https://staging.topdesk.mcp.mia.cx/mcp' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TARGET: ${{ inputs.environment }}
+        run: npm exec -- wrangler deploy --env "$TARGET"
+      - name: Verify the three tools without a TOPdesk account
+        run: |
+          curl --fail-with-body --silent --show-error --retry 8 --retry-all-errors --retry-delay 10 --max-time 20 \
+            -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
+            -H 'X-Topdesk-Environment: smoke' \
+            --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' "$MCP_URL" \
+            --output "$RUNNER_TEMP/tools.json"
+          jq -e '(.result.tools | map(.name) | sort) == ["call","execute","search"] and all(.result.tools[]; .inputSchema.properties.dryRun.type == "boolean")' "$RUNNER_TEMP/tools.json"

@@ -156,6 +156,14 @@ To refresh, call `POST /oauth/token` with `{"grant_type":"refresh_token"}`. The 
 
 ## Coverage and maintenance
 
+### Releases
+
+Grant `mia-cx/topdesk-mcp` access to the organization Actions secret `CLOUDFLARE_API_TOKEN` for Worker deployments and custom domains. Enable Dynamic Workers on the Cloudflare account and allow GitHub Actions to create pull requests in repository settings.
+
+Run `npx changeset` with each user-facing change. CI checks pull requests and pushes to main. In `mia-cx`, main deploys to `https://staging.topdesk.mcp.mia.cx/mcp` and opens or updates the Changesets release PR. A manual run on main also starts staging and Changesets. Merging the version bump consumes the changesets, deploys to `https://topdesk.mcp.mia.cx/mcp` after staging passes, then publishes the GitHub release. Each deploy verifies tool discovery without tenant credentials.
+
+### Catalog
+
 The bundled snapshot covers the latest versions selected in the [API Explorer](https://developers.topdesk.com/), the SaaS variants and both Knowledge Base layouts. Their 631 definitions share 25 routes. The [OData dictionary](https://developers.topdesk.com/odata_ui/) adds 2,592 fields. The feed root, metadata and resource template bring the searchable total to 997. Historical versions and tenant permissions vary.
 
 Run `npm test` to build the Worker and exercise the catalog, stdio and Streamable HTTP against synthetic responses. Use `npm run dev` for local HTTP development. Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
