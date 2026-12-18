@@ -13,7 +13,34 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 
 ## Connect
 
-1. Install Node.js 22.15 or later. In the extracted project directory run `npm ci`.
+### Hosted MCP
+
+Use a Streamable HTTP client that supports custom headers. For `https://example.topdesk.net`, the environment name is `example`. Supply the credentials from your client's secret store.
+
+```json
+{
+  "mcpServers": {
+    "topdesk": {
+      "url": "https://topdesk.mcp.mia.cx/mcp",
+      "headers": {
+        "X-Topdesk-Environment": "example",
+        "X-Topdesk-Username": "<API account or operator login name>",
+        "X-Topdesk-Api-Key": "<application token>"
+      }
+    }
+  }
+}
+```
+
+For OAuth, replace the username and API key with `X-Topdesk-Bearer-Token` or the pair `X-Topdesk-Client-Id` and `X-Topdesk-Client-Secret`. Each HTTP request gets its own TOPdesk client. Credentials and session changes last for that request, including all calls in one script. Use stdio for other tenant domains or a session that spans multiple tool invocations.
+
+Search and local previews work with just the environment name. TOPdesk checks credentials on live requests. To opt into writes, set `X-Topdesk-Allow-Writes` to `true` in your client.
+
+Each HTTP request runs independently. A separate MCP cancellation notification cannot stop a running script. If you cancel a write-enabled script, check the affected records before retrying.
+
+### Local stdio
+
+1. Install Node.js 22.15 or later for stdio. In the extracted project directory run `npm ci --omit=dev`. For Worker development and the full test suite, use Node.js 22.19 or later and run `npm ci`.
 2. Add this entry to your MCP client's stdio configuration. Replace the path and supply credentials through the client's environment or secret store. Use the tenant origin, leaving off `/tas/api`. Choose an API account, operator or OAuth client under [Authentication options](#authentication-options).
 
 ```json
@@ -82,9 +109,11 @@ for (const pageStart of [0, 10]) {
 return incidents;
 ```
 
-Each script gets a fresh QuickJS WebAssembly interpreter in a worker. The host supplies `search` and `call` through JSON messages and keeps credentials in the parent process. Await all requests. Each successful write takes effect immediately, including when a later call fails.
+Each script runs in a fresh sandbox. The host supplies `search` and `call` through JSON messages and keeps credentials outside the sandbox. Await all requests. Each successful live write takes effect immediately, including when a later call fails.
 
-Scripts have 20 combined calls, a 48 MiB interpreter heap, 1.5 seconds per uninterrupted execution turn and 30 seconds overall. Up to four scripts run concurrently. A tenant request has 20 seconds and an 8 MiB response limit. Tool output defaults to 64 KiB. Adjust `TOPDESK_OUTPUT_BYTES` between 1 KiB and 16 MiB for larger results. Check the HTTP status before retrying a write whose response exceeded the output budget.
+Scripts have 20 combined calls and 30 seconds overall. The hosted server runs each script in a Cloudflare Dynamic Worker with direct network access disabled and a 1.5 second CPU budget. The local server runs up to four QuickJS WebAssembly interpreters concurrently, with a 48 MiB heap and 1.5 seconds per uninterrupted turn each.
+
+A tenant request has 20 seconds and an 8 MiB response limit. Tool output defaults to 64 KiB. Locally, adjust `TOPDESK_OUTPUT_BYTES` between 1 KiB and 16 MiB for larger results. Check the HTTP status before retrying a write whose response exceeded the output budget.
 
 ### Request formats
 
@@ -96,7 +125,7 @@ Scripts have 20 combined calls, a 48 MiB interpreter heap, 1.5 seconds per unint
 
 ## Authentication options
 
-Each server process serves one tenant and identity. Choose one configuration.
+Each local server process serves one tenant and identity. Choose one configuration.
 
 ### API key for a service account or operator
 
@@ -129,6 +158,16 @@ To refresh, call `POST /oauth/token` with `{"grant_type":"refresh_token"}`. The 
 
 ## Coverage and maintenance
 
+### Releases
+
+Grant `mia-cx/topdesk-mcp` access to the organization Actions secret `CLOUDFLARE_API_TOKEN` for Worker deployments and custom domains. Enable Dynamic Workers on the Cloudflare account and allow GitHub Actions to create pull requests in repository settings.
+
+Run `npx changeset` with each user-facing change. CI checks pull requests and pushes to main. In `mia-cx`, main deploys to `https://staging.topdesk.mcp.mia.cx/mcp` and opens or updates the Changesets release PR. A manual run on main also starts staging and Changesets. Merging the version bump consumes the changesets, deploys to `https://topdesk.mcp.mia.cx/mcp` after staging passes, then publishes the GitHub release. Each deploy verifies tool discovery without tenant credentials.
+
+### Catalog
+
 The bundled snapshot covers the latest versions selected in the [API Explorer](https://developers.topdesk.com/), the SaaS variants and both Knowledge Base layouts. Their 631 definitions share 25 routes. The [OData dictionary](https://developers.topdesk.com/odata_ui/) adds 2,592 fields. The feed root, metadata and resource template bring the searchable total to 997. Historical versions and tenant permissions vary.
 
-Run `npm test` for offline checks. They exercise request construction across the catalog against a mock transport and run the MCP client over stdio with synthetic responses. Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
+Run `npm run test:stdio` to test the local server. For the full suite, use Node.js 22.19 or later and run `npm ci` followed by `npm test`. This builds the Worker and exercises the catalog, stdio and Streamable HTTP against synthetic responses. Use `npm run dev` for local HTTP development.
+
+Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
