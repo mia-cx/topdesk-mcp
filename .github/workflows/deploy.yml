@@ -38,9 +38,16 @@ jobs:
       - name: Check a release earlier in the push
         if: inputs.revision != github.sha
         run: npm test
-      - name: Refuse retries superseded by a newer release
+      - name: Refuse superseded deployments
+        env:
+          TARGET: ${{ inputs.environment }}
         run: |
           git fetch --no-tags --depth=1 origin refs/heads/main
+          # Compare the push tip, since a release can precede the tip in the same push.
+          if [[ "$TARGET" == staging && "$GITHUB_SHA" != "$(git rev-parse FETCH_HEAD)" ]]; then
+            echo "::error::Main advanced past this push. Refusing to roll staging back."
+            exit 1
+          fi
           current="$(git show FETCH_HEAD:package.json | jq -r .version)"
           candidate="$(jq -r .version package.json)"
           if [[ "$candidate" != "$current" ]]; then
