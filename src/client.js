@@ -96,6 +96,19 @@ export function createClient(env, send = fetch) {
   let authorization = initialAuth;
   let refreshToken = env.TOPDESK_REFRESH_TOKEN;
   let changingSession = false;
+  const application = env.TOPDESK_CLIENT_ID && env.TOPDESK_CLIENT_SECRET &&
+    !initialAuth && !env.TOPDESK_USERNAME && !env.TOPDESK_API_KEY && !env.TOPDESK_APPLICATION_PASSWORD &&
+    !env.TOPDESK_AUTHORIZATION_CODE && !env.TOPDESK_REFRESH_TOKEN;
+  let renewAt = application ? 0 : Infinity;
+  let pendingGrant;
+
+  async function obtainApplicationToken() {
+    const operation = "POST /oauth/token";
+    const body = { grant_type: "client_credentials" };
+    // The exchange has its own timeout. Cancelling one reader must not cancel other readers.
+    const result = await request({ operation, body }, lookup(operation), new AbortController().signal);
+    if (!result.ok) throw new Error("TOPdesk OAuth token request failed (HTTP " + result.status + ")");
+  }
 
   async function request(input, detail, signal) {
     const { operation, contentType } = input;
@@ -120,6 +133,12 @@ export function createClient(env, send = fetch) {
         body.code = env.TOPDESK_AUTHORIZATION_CODE;
       }
     } else if (!consent && operation !== "GET /.well-known/oauth-authorization-server") {
+      if (!sessions.has(operation) && Date.now() >= renewAt) {
+        signal.throwIfAborted();
+        pendingGrant ??= obtainApplicationToken().finally(() => { pendingGrant = undefined; });
+        await pendingGrant;
+        signal.throwIfAborted();
+      }
       const auth = login ? initialAuth : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME with TOPDESK_API_KEY or TOPDESK_APPLICATION_PASSWORD, or configure OAuth");
       headers.set("authorization", auth);
@@ -141,10 +160,16 @@ export function createClient(env, send = fetch) {
       result.headers = {};
       if (response.ok && (token || login)) {
         const data = await decode(response);
-        if (token && typeof data?.access_token === "string") {
+        if (token && typeof data?.access_token === "string" && data.access_token) {
+          const lifetime = data.expires_in ?? 900;
+          if (!Number.isSafeInteger(lifetime) || lifetime <= 0) throw new Error("Invalid OAuth token lifetime");
+          // Leave time for the next request to reach TOPdesk before expiry.
+          const margin = Math.min(30, lifetime / 10);
+          renewAt = body.grant_type === "client_credentials" ? Date.now() + (lifetime - margin) * 1000 : Infinity;
           authorization = "Bearer " + data.access_token;
           refreshToken = data.refresh_token;
         } else if (login && typeof data === "string") {
+          renewAt = Infinity;
           authorization = 'TOKEN id="' + data + '"';
         } else {
           throw new Error("Unexpected TOPdesk authentication response");
@@ -152,7 +177,10 @@ export function createClient(env, send = fetch) {
         result.data = { authenticated: true, expiresIn: data.expires_in };
       } else {
         await response.body?.cancel();
-        if (response.ok && operation === "GET /tas/api/logout") authorization = initialAuth;
+        if (response.ok && operation === "GET /tas/api/logout") {
+          authorization = initialAuth;
+          renewAt = application ? 0 : Infinity;
+        }
         if (consent && response.status === 302) {
           result.ok = isConsentRedirect(url, response.headers.get("location"));
         }
@@ -170,7 +198,7 @@ export function createClient(env, send = fetch) {
     const session = sessions.has(input.operation);
     const read = input.operation.startsWith("GET ") && !session || detail.family === "knowledgebase-graphql";
     if (!read && env.TOPDESK_ALLOW_WRITES !== "true") throw new Error("Read-only mode. Set TOPDESK_ALLOW_WRITES=true to enable this operation.");
-    if (changingSession) throw new Error("Wait for the authentication request to finish");
+    if (changingSession || (session && pendingGrant)) throw new Error("Wait for the authentication request to finish");
     if (session) changingSession = true;
     try {
       return await request(input, detail, signal);

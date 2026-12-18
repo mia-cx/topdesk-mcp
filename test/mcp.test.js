@@ -176,6 +176,47 @@ test("OAuth redirects distinguish browser consent from a rejected request", asyn
   }
 });
 
+const application = {
+  TOPDESK_URL: env.TOPDESK_URL, TOPDESK_CLIENT_ID: "example", TOPDESK_CLIENT_SECRET: "example-secret"
+};
+
+test("read-only OAuth shares the application token across calls and renews at expiry", async t => {
+  const now = t.mock.method(Date, "now", () => 100000);
+  let issued = 0;
+  const call = createClient(application, async (url, init) => {
+    if (url.pathname === "/oauth/token") {
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers.has("authorization"), false);
+      assert.equal(init.body.get("grant_type"), "client_credentials");
+      assert.equal(init.body.get("client_secret"), "example-secret");
+      return Response.json({ access_token: "token-" + ++issued, expires_in: 60 });
+    }
+    assert.equal(init.headers.get("authorization"), "Bearer token-" + issued);
+    return Response.json({ version: "sample" });
+  });
+  const read = { operation: "GET /tas/api/version" };
+  await assert.rejects(call({ operation: "POST /tas/api/incidents", body: {} }), /Read-only/);
+  assert.equal(issued, 0);
+  await Promise.all([call(read), call(read)]);
+  assert.deepEqual(await execute('return (await call({operation:"GET /tas/api/version"})).data', call), { version: "sample" });
+  assert.equal(issued, 1);
+  now.mock.mockImplementation(() => 161000);
+  await call(read);
+  assert.equal(issued, 2);
+});
+
+test("failed client credentials stop the request and a later call can recover", async () => {
+  let attempts = 0;
+  const call = createClient(application, async url => {
+    if (url.pathname !== "/oauth/token") return Response.json({ version: "sample" });
+    if (++attempts === 1) return Response.json({ error: "private" }, { status: 401 });
+    return Response.json({ access_token: "issued", expires_in: 60 });
+  });
+  const read = { operation: "GET /tas/api/version" };
+  await assert.rejects(call(read), { message: "TOPdesk OAuth token request failed (HTTP 401)" });
+  assert.deepEqual((await call(read)).data, { version: "sample" });
+});
+
 test("OAuth credentials stay on the server across calls", async () => {
   const call = createClient(writable, async (url, init) => {
     if (url.pathname === "/oauth/token") {

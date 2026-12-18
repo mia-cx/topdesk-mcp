@@ -94,11 +94,23 @@ Assign the account **REST API → Read**, **Use application tokens → Write** a
 
 ### OAuth 2.0
 
-`TOPDESK_BEARER_TOKEN` takes precedence over username and application token.
+**Unattended application** — Create an application integration in **Connected applications** and grant the permissions it needs. Replace the username and API key in the example with the following environment entries. [TOPdesk OAuth setup](https://docs.topdesk.com/en/creating-a-new-application-integration.html)
 
-For OAuth token exchange set `TOPDESK_CLIENT_ID` and `TOPDESK_CLIENT_SECRET` in the server environment and enable writes. Call `POST /oauth/token` with `{"grant_type":"client_credentials"}` as the body. Successful token exchanges and legacy logins update process memory and return authentication status. Restarting resets the session.
+```json
+{
+  "TOPDESK_URL": "https://your-tenant.topdesk.net",
+  "TOPDESK_CLIENT_ID": "<integration client ID>",
+  "TOPDESK_CLIENT_SECRET": "<integration client secret>"
+}
+```
 
-For interactive grants, complete consent in a browser using the registered callback. The authorization operation returns the browser URL. Supply `TOPDESK_AUTHORIZATION_CODE` or `TOPDESK_REFRESH_TOKEN` in the environment for the corresponding grant. Request refresh explicitly with `{"grant_type":"refresh_token"}`. The process retains newly issued refresh tokens in memory.
+The first authenticated request obtains a token with `client_credentials`. Concurrent calls share it. The server renews it on demand near expiry. This works with read-only access. Automatic exchange requires the client ID and secret as the only credentials.
+
+**Existing access token** — Set `TOPDESK_BEARER_TOKEN` to the raw OAuth access token. It takes precedence over the username and application token. Your token provider handles renewal.
+
+**User-delegated OAuth** — Set the client ID and secret, and enable `TOPDESK_ALLOW_WRITES=true` for explicit session operations. Call `GET /services/oauth/authorize` with `response_type=code`, the client ID, registered redirect URI and a fresh `state`. Open the returned browser URL and verify the callback state. Supply the returned code as `TOPDESK_AUTHORIZATION_CODE` in the server environment, restart and call `POST /oauth/token` with `{"grant_type":"authorization_code","redirect_uri":"<registered URI>"}` as the body.
+
+To refresh, call `POST /oauth/token` with `{"grant_type":"refresh_token"}`. The server uses the latest refresh token in memory or an initial `TOPDESK_REFRESH_TOKEN` supplied at startup. Token exchanges return authentication status. Restarting clears the in-memory tokens.
 
 ## Coverage and maintenance
 
