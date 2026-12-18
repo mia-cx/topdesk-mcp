@@ -56,6 +56,31 @@ function schema(family, ref) {
   return definitions[match[2]];
 }
 
+// Body fields make searches like "close incident" find the relevant update routes.
+function requestFields(detail) {
+  const bodies = [
+    ...Object.values(detail.request?.content ?? {}),
+    ...(detail.parameters ?? []).filter(param => param.in === "body")
+  ];
+  return bodies.flatMap(({ schema: body }) => {
+    const resolved = body?.$ref ? schema(detail.family, body.$ref) : body;
+    return Object.keys(resolved?.properties ?? {});
+  });
+}
+
+const index = [];
+for (const [operation, variants] of routes) {
+  for (const family of variants.keys()) {
+    const detail = lookup(operation, family);
+    const { summary, operationId, tags, fields } = detail;
+    const title = (operation + " " + summary).toLowerCase();
+    const keywords = [title, family, operationId, tags, ...requestFields(detail), ...Object.keys(fields ?? {})];
+    const result = { operation, family, summary };
+    if (variants.size > 1) result.variants = [...variants.keys()];
+    index.push({ result, title, keywords: keywords.join(" ").toLowerCase(), primary: family === [...variants.keys()].at(-1) });
+  }
+}
+
 export function search(input) {
   const { operation, family, ref, query, offset, limit } = searchInput.parse(input);
   if (operation) {
@@ -70,15 +95,12 @@ export function search(input) {
 
   const terms = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const matches = [];
-  for (const [operation, variants] of routes) {
-    if (family && !variants.has(family)) continue;
-    const { family: name, summary, operationId, tags, fields } = lookup(operation, family);
-    const title = (operation + " " + summary).toLowerCase();
-    const index = [title, name, operationId, tags, ...Object.keys(fields ?? {})].join(" ").toLowerCase();
-    if (!terms.every(term => index.includes(term))) continue;
-    const score = terms.filter(term => title.includes(term)).length;
-    const result = { operation, family: name, summary };
-    if (variants.size > 1) result.variants = [...variants.keys()];
+  for (const { result, title, keywords, primary } of index) {
+    if (family ? family !== result.family : !primary) continue;
+    if (!terms.every(term => keywords.includes(term))) continue;
+    const route = result.operation.toLowerCase();
+    const score = terms.filter(term => title.includes(term)).length +
+      terms.filter(term => route.includes(term)).length;
     matches.push({ score, result });
   }
   matches.sort((a, b) => b.score - a.score || a.result.operation.length - b.result.operation.length);
