@@ -51,6 +51,7 @@ test("every published operation and reporting table is searchable and dispatchab
   assert.ok(routes.size >= 606);
   assert.ok(definitions >= 631);
   assert.ok(tables.size >= 388);
+  assert.ok(tables.has("GET /services/reporting/v2/odata/ActionSequences"));
 });
 
 test("search resolves the schema for a write and preserves both Knowledge Base layouts", () => {

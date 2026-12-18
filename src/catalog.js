@@ -26,7 +26,9 @@ register(feed + "/{resource}", "odata", {
   parameters: [{ name: "resource", in: "path", required: true }]
 });
 for (const [table, fields] of Object.entries(tables)) {
-  register(feed + "/" + table, "odata", { summary: "Report on " + table, fields });
+  // The reporting dictionary displays "Action Sequences" but links to ActionSequences.id.
+  const entity = table === "Action Sequences" ? "ActionSequences" : table;
+  register(feed + "/" + entity, "odata", { summary: "Report on " + table, fields });
 }
 
 export function lookup(operation, family) {
