@@ -71,19 +71,20 @@ Each HTTP request runs independently. A separate MCP cancellation notification c
 
 3. Restart your client and ask it to **find the incident list operation and show the numbers of five incidents**. Discovery also works offline with an empty environment.
 
-The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. Both calling modes use the same permissions. TOPdesk enforces the configured account's access rights.
+The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. All tools use the same permissions. TOPdesk enforces the configured account's access rights.
 
 ## Choose a tool
 
 | Tool | Example input | Result |
 | --- | --- | --- |
-| `search` | `{"query":"get incidents","limit":3}` | Ranked operation templates. Use `{}` for families, then `family`, `offset` and `limit` to browse. |
+| `list_incidents` | `{"pageSize":5,"fields":"number,briefDescription"}` | Five incident summaries. Typed workflow tools also cover changes, assets, people and Knowledge Base items. |
+| `search` | `{"query":"get incidents","limit":3}` | Ranked operation templates with TOPdesk examples and field notes. Use `{}` for families, FIQL syntax and the workflow tool list. |
 | `call` | `{"operation":"GET /tas/api/incidents","query":{"pageSize":5}}` | One HTTP response with `ok`, `status`, selected `headers` and `data`. |
 | `execute` | `{"code":"return (await search({family:'incident'})).total"}` | The JSON value returned by an async JavaScript body. |
 
 ### Preview a workflow
 
-All three tools accept an optional boolean `dryRun` (default `false`). Search always returns local results. Read-only operations return real TOPdesk data using the configured credentials. With `dryRun: true`, other operations including login, logout and explicit token exchanges stop before sending a request, even when writes are enabled.
+All tools accept an optional boolean `dryRun` (default `false`). Search always returns local results. Read-only operations return real TOPdesk data using the configured credentials. With `dryRun: true`, other operations including login, logout and explicit token exchanges stop before sending a request, even when writes are enabled.
 
 For example, pass this to `execute` to inspect an incident and preview an update.
 

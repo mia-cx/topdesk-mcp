@@ -62,11 +62,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TARGET: ${{ inputs.environment }}
         run: npm exec -- wrangler deploy --env "$TARGET"
-      - name: Verify the three tools without a TOPdesk account
+      - name: Verify MCP tool discovery without a TOPdesk account
         run: |
           curl --fail-with-body --silent --show-error --retry 8 --retry-all-errors --retry-delay 10 --max-time 20 \
             -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
             -H 'X-Topdesk-Environment: smoke' -H 'X-Topdesk-Bearer-Token: discovery-smoke-test' \
             --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' "$MCP_URL" \
             --output "$RUNNER_TEMP/tools.json"
-          jq -e '(.result.tools | map(.name) | sort) == ["call","execute","search"] and all(.result.tools[]; .inputSchema.properties.dryRun.type == "boolean")' "$RUNNER_TEMP/tools.json"
+          jq -e '(.result.tools | map(.name) | sort) == [
+            "call","create_change","create_incident","execute","get_asset","get_change","get_incident","get_knowledge_item",
+            "get_person","list_assets","list_changes","list_incidents","list_knowledge_items","list_people","search","update_incident"
+          ] and all(.result.tools[]; .inputSchema.properties.dryRun.type == "boolean")' "$RUNNER_TEMP/tools.json"

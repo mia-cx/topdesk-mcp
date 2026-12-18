@@ -1,6 +1,8 @@
 import snapshot from "#snapshot";
 import { gunzipSync } from "node:zlib";
 import { z } from "zod";
+import { familyHints, fiql } from "./hints.js";
+import { workflows } from "./workflows.js";
 
 const { modules, tables, files } = JSON.parse(gunzipSync(new Uint8Array(snapshot)));
 const routes = new Map();
@@ -88,11 +90,12 @@ export function search(input) {
   if (operation) {
     const detail = lookup(operation, family);
     if (ref) return schema(detail.family, ref);
-    return { operation, ...detail, source: files[detail.family] ?? "odata_ui" };
+    const hints = familyHints(detail.family, operation);
+    return { operation, ...detail, source: files[detail.family] ?? "odata_ui", ...(hints && { hints }) };
   }
   if (ref) throw new Error("Supply the operation that returned this $ref");
   if (!query && !family) {
-    return { families: [...Object.keys(modules), "odata"], operations: routes.size };
+    return { families: [...Object.keys(modules), "odata"], operations: routes.size, fiql, workflowTools: workflows.map(tool => tool.name) };
   }
 
   const terms = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
@@ -106,5 +109,8 @@ export function search(input) {
     matches.push({ score, result });
   }
   matches.sort((a, b) => b.score - a.score || a.result.operation.length - b.result.operation.length);
-  return { total: matches.length, results: matches.slice(offset, offset + limit).map(m => m.result) };
+  const results = matches.slice(offset, offset + limit).map(m => m.result);
+  const families = family ? [family] : [...new Set(results.map(result => result.family))];
+  const hints = families.map(family => familyHints(family)).filter(Boolean);
+  return { total: matches.length, results, ...(hints.length && { hints }) };
 }

@@ -65,6 +65,33 @@ test("search resolves the schema for a write and preserves both Knowledge Base l
   assert.ok(search({ query: "close incident" }).results.some(hit => hit.operation === "PATCH /tas/api/incidents/id/{id}"));
 });
 
+test("search adds curated examples, FIQL syntax and endpoint field differences without changing schema lookups", () => {
+  const { families, fiql, workflowTools } = search({});
+  assert.ok(families.includes("incident"));
+  assert.deepEqual(Object.keys(fiql.operators), ["==", "!=", "=gt=", "=ge=", "=lt=", "=le=", "=in=", "=out="]);
+  assert.match(fiql.logic, /; for AND, , for OR/);
+  assert.match(fiql.quoting, /"De Vries"/);
+  assert.match(fiql.dates, /ISO 8601/);
+  assert.ok(workflowTools.includes("list_incidents"));
+  for (const family of ["incident", "change", "assets", "supporting-files", "knowledge-base-after-migration", "knowledge-base-before-migration", "odata"]) {
+    const { hints, results } = search({ family, limit: 1 });
+    assert.equal(results[0].family, family);
+    assert.equal(hints[0].family, family);
+    assert.ok(hints[0].quirks.length);
+    for (const { operation, family: selected } of hints[0].examples) assert.equal(search({ operation, family: selected ?? family }).family, family);
+  }
+  assert.deepEqual(search({ query: "zz-no-matching-route" }), { total: 0, results: [] });
+  assert.equal(search({ query: "get incidents", limit: 1 }).hints[0].family, "incident");
+  const operation = "PATCH /tas/api/incidents/number/{number}";
+  const { hints, request } = search({ operation });
+  assert.equal(hints.examples[0].operation, operation);
+  assert.equal(hints.examples[0].body.completed, true);
+  const ref = request.content["*/*"].schema.$ref;
+  assert.equal(search({ operation, ref }).hints, undefined);
+  assert.match(search({ family: "knowledge-base-after-migration" }).hints[0].quirks.join(), /parent\.name/);
+  assert.match(search({ family: "knowledge-base-before-migration" }).hints[0].quirks.join(), /parent\.number/);
+});
+
 test("OData query parameters, conditional headers and opaque download bytes round-trip", async () => {
   const call = createClient(env, async (url, init) => {
     assert.equal(url.pathname, "/services/reporting/v2/odata/Incidents");
@@ -288,26 +315,50 @@ test("code mode isolates globals, limits work and stops runaway code", async () 
   await assert.rejects(execute("return await new Promise(()=>{})"), /unresolved/);
 });
 
-test("a stdio client sees three tools and can combine calls into one small result", async t => {
+test("a stdio client discovers typed tools and can combine calls into one small result", async t => {
   const fixture = "globalThis.fetch = async url => Response.json([{id:url.searchParams.get('pageStart'),text:'x'.repeat(5000)}])";
   const client = new Client({ name: "fixture", version: "1" });
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: ["--import", "data:text/javascript," + encodeURIComponent(fixture), "src/server.js"],
-    env: { ...env, TOPDESK_OUTPUT_BYTES: "2048" }
+    env: { ...env, TOPDESK_OUTPUT_BYTES: "1024" }
   }));
   t.after(() => client.close());
   const list = await client.listTools();
-  assert.deepEqual(list.tools.map(t => t.name), ["search", "call", "execute"]);
+  assert.deepEqual(list.tools.map(t => t.name), [
+    "search", "call", "execute", "list_incidents", "get_incident", "create_incident", "update_incident",
+    "list_changes", "get_change", "create_change", "list_assets", "get_asset", "list_people", "get_person",
+    "list_knowledge_items", "get_knowledge_item"
+  ]);
   for (const tool of list.tools) assert.equal(tool.inputSchema.properties.dryRun.type, "boolean");
-  assert.ok(JSON.stringify(list).length < 3200);
+  assert.ok(JSON.stringify({ ...list, tools: list.tools.slice(0, 3) }).length < 3200);
+  for (const tool of list.tools) {
+    assert.equal(tool.annotations.readOnlyHint, /^(list_|get_|search$)/.test(tool.name), tool.name);
+    assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+  }
   const run = (name, args) => client.callTool({ name, arguments: args });
+  const discovery = await run("search", {});
+  assert.equal(discovery.isError, false, discovery.content[0].text);
+  assert.ok(JSON.parse(discovery.content[0].text).workflowTools.includes("list_people"));
+  const family = await run("search", { family: "incident", limit: 3 });
+  assert.equal(family.isError, false, family.content[0].text);
+  assert.equal(JSON.parse(family.content[0].text).results.length, 3);
   const hits = await run("search", { query: "get incidents", limit: 1, dryRun: true });
   const { operation } = JSON.parse(hits.content[0].text).results[0];
   assert.equal(operation, "GET /tas/api/incidents");
   const large = await run("call", { operation });
   assert.equal(large.isError, true);
   assert.match(large.content[0].text, /output budget/);
+  const largeList = await run("list_incidents", {});
+  assert.equal(largeList.isError, true);
+  assert.match(largeList.content[0].text, /HTTP 200.*output budget/);
+  const body = { briefDescription: "Preview only" };
+  const rejected = await run("create_incident", { body });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.content[0].text, /Read-only mode/);
+  const typedPreview = await run("update_incident", { number: "I 001", body, dryRun: true });
+  assert.equal(typedPreview.isError, false, typedPreview.content[0].text);
+  assert.equal(JSON.parse(typedPreview.content[0].text).preview.path, "/tas/api/incidents/number/I%20001");
   const result = await run("execute", { code: [
     "const {results} = await search({query:'get incidents',limit:1});",
     "return Promise.all([0,1].map(async pageStart => {",
@@ -328,4 +379,54 @@ test("a stdio client sees three tools and can combine calls into one small resul
   const report = JSON.parse(script.content[0].text);
   assert.equal(report.result, "5");
   assert.equal(report.previews[0].operation, "POST /tas/api/incidents");
+});
+
+test("typed tools send documented paths, queries and JSON bodies through the shared TOPdesk client", async t => {
+  const fixture = `globalThis.fetch = async (url, init) => Response.json({
+    url: url.pathname + url.search, method: init.method, body: init.body ? JSON.parse(init.body) : null
+  }, {status: url.pathname.endsWith("/missing") ? 404 : 200})`;
+  const client = new Client({ name: "fixture", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "data:text/javascript," + encodeURIComponent(fixture), "src/server.js"],
+    env: writable
+  }));
+  t.after(() => client.close());
+  const run = (name, args) => client.callTool({ name, arguments: args });
+  const incident = { briefDescription: "Printer offline", callerLookup: { email: "caller@example.com" } };
+  const update = { completed: true, processingStatus: { name: "Resolved" } };
+  const change = { briefDescription: "Replace printer", requester: { identifier: "caller@example.com" }, changeType: "simple" };
+  const kb = "/services/knowledge-base-v1/knowledgeItems";
+  for (const [name, args, url, method = "GET", body = null] of [
+    ["list_incidents", {}, "/tas/api/incidents"],
+    ["list_incidents", { pageStart: 3, query: "closed==false", dryRun: true }, "/tas/api/incidents?pageStart=3&query=closed%3D%3Dfalse"],
+    ["get_incident", { id: "123" }, "/tas/api/incidents/id/123"],
+    ["get_incident", { number: "I 001" }, "/tas/api/incidents/number/I%20001"],
+    ["create_incident", { body: incident }, "/tas/api/incidents", "POST", incident],
+    ["update_incident", { id: "123", body: update }, "/tas/api/incidents/id/123", "PATCH", update],
+    ["update_incident", { number: "I 001", body: update }, "/tas/api/incidents/number/I%20001", "PATCH", update],
+    ["list_changes", { pageSize: 2 }, "/tas/api/operatorChanges?pageSize=2"],
+    ["get_change", { identifier: "C 001" }, "/tas/api/operatorChanges/C%20001"],
+    ["create_change", { body: change }, "/tas/api/operatorChanges", "POST", change],
+    ["list_assets", { pageSize: 0, "$filter": "name gt 'CAR0042'" }, "/tas/api/assetmgmt/assets?pageSize=0&%24filter=name+gt+%27CAR0042%27"],
+    ["get_asset", { assetId: "123", includeFunctionalities: true }, "/tas/api/assetmgmt/assets/123?includeFunctionalities=true"],
+    ["list_people", { pageStart: 1, pageSize: 2 }, "/tas/api/persons?pageStart=1&pageSize=2"],
+    ["list_people", { kind: "operator", start: 1, page_size: 2 }, "/tas/api/operators?start=1&page_size=2"],
+    ["get_person", { id: "123" }, "/tas/api/persons/123"],
+    ["get_person", { kind: "operator", id: "123", fields: "surName" }, "/tas/api/operators/id/123?fields=surName"],
+    ["list_knowledge_items", { family: "knowledge-base-before-migration", language: "en", start: 1, page_size: 2 }, kb + "?language=en&start=1&page_size=2"],
+    ["get_knowledge_item", { identifier: "KI 001" }, kb + "/KI%20001"]
+  ]) {
+    const response = await run(name, args);
+    assert.equal(response.isError, false, name + ": " + response.content[0].text);
+    assert.deepEqual(JSON.parse(response.content[0].text).data, { url, method, body }, name);
+  }
+  for (const args of [{}, { id: "123", number: "I 001" }, { id: ".." }]) {
+    assert.equal((await run("get_incident", args)).isError, true);
+  }
+  assert.equal((await run("list_people", { kind: "operator", pageSize: 2 })).isError, true);
+  assert.equal((await run("create_change", { body: { requester: { id: "123" } } })).isError, true);
+  const missing = await run("get_asset", { assetId: "missing" });
+  assert.equal(missing.isError, true);
+  assert.equal(JSON.parse(missing.content[0].text).status, 404);
 });

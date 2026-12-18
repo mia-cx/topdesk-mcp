@@ -62,7 +62,17 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
   t.after(() => client.close());
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), ["search", "call", "execute"]);
+  assert.deepEqual(tools.map(tool => tool.name), [
+    "search", "call", "execute", "list_incidents", "get_incident", "create_incident", "update_incident",
+    "list_changes", "get_change", "create_change", "list_assets", "get_asset", "list_people", "get_person",
+    "list_knowledge_items", "get_knowledge_item"
+  ]);
+  const preview = await client.callTool({ name: "create_incident", arguments: {
+    dryRun: true, body: { briefDescription: "Do not send" }
+  } });
+  assert.equal(preview.isError, false, preview.content[0].text);
+  assert.equal(JSON.parse(preview.content[0].text).preview.operation, "POST /tas/api/incidents");
+  assert.deepEqual(sent, []);
   const response = await client.callTool({ name: "execute", arguments: {
     dryRun: true,
     code: `
@@ -89,6 +99,11 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
   assert.equal(blocked.isError, true);
   assert.deepEqual(sent, [["GET", "https://fixture.topdesk.net/tas/api/incidents",
     "Basic " + Buffer.from("user:example").toString("base64")]]);
+  const incident = await client.callTool({ name: "get_incident", arguments: { number: "I-42" } });
+  assert.equal(incident.isError, false, incident.content[0].text);
+  assert.deepEqual(JSON.parse(incident.content[0].text).data, [{ number: "I-42" }]);
+  assert.deepEqual(sent.at(-1), ["GET", "https://fixture.topdesk.net/tas/api/incidents/number/I-42",
+    "Basic " + Buffer.from("user:example").toString("base64")]);
   try {
     const unfinished = await client.callTool({ name: "execute", arguments: {
       code: "call({operation:'POST /tas/api/incidents', body:{}}); return 'done';"
