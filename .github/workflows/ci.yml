@@ -16,10 +16,11 @@ jobs:
     timeout-minutes: 10
     outputs:
       release: ${{ steps.version.outputs.release }}
+      revision: ${{ steps.version.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -30,12 +31,21 @@ jobs:
       - name: Detect a Changesets release
         id: version
         if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          version="$(node -p "require('./package.json').version")"
-          previous="$(git show HEAD^:package.json | jq -r .version)"
-          if [[ "$version" != "$previous" ]] && git diff --diff-filter=D --name-only HEAD^ HEAD -- '.changeset/*.md' | grep -q .; then
-            echo "release=$version" >> "$GITHUB_OUTPUT"
-          fi
+          # A batched push may contain unreleased commits after the version bump.
+          if [[ "$BEFORE" =~ ^0+$ ]]; then exit 0; fi
+          git log --first-parent --diff-filter=D --format=%H "$BEFORE..HEAD" -- '.changeset/*.md' > "$RUNNER_TEMP/bumps"
+          while read -r revision; do
+            version="$(git show "$revision:package.json" | jq -r .version)"
+            previous="$(git show "$revision^:package.json" | jq -r .version)"
+            if [[ "$version" != "$previous" ]]; then
+              echo "release=$version" >> "$GITHUB_OUTPUT"
+              echo "revision=$revision" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done < "$RUNNER_TEMP/bumps"
 
   staging:
     needs: check
@@ -80,6 +90,7 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
+      revision: ${{ needs.check.outputs.revision }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
@@ -91,10 +102,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.revision }}
       - name: Publish release notes
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.release }}
         run: |
           awk -v heading="## $VERSION" '$0 == heading { found = 1; next } /^## / { found = 0 } found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          gh release view "v$VERSION" || gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view "v$VERSION" || gh release create "v$VERSION" --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
