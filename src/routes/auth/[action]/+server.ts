@@ -46,7 +46,7 @@ export const GET: RequestHandler = async ({
   return response(
     status,
     status === 403
-      ? "Admin access denied. Use an approved WorkOS account."
+      ? "Access denied. Use an approved WorkOS account or accept an environment invite."
       : "Couldn't sign in. Return to /admin to try again.",
     undefined,
     cookies,

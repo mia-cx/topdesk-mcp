@@ -10,9 +10,10 @@ export class TopdeskConnection extends DurableObject {
     super(ctx, env);
     this.store = new TopdeskConnectionStore(ctx, env);
   }
-  list() { return this.store.list(); }
-  save(user, config, key) { return this.store.save(user, config, key); }
-  remove(key) { return this.store.remove(key); }
+  getOrg() { return this.store.getOrg(); }
+  saveOrg(orgId, ownerUserId, config, editing) { return this.store.saveOrg(orgId, ownerUserId, config, editing); }
+  removeOrg() { return this.store.removeOrg(); }
+  resolveOrg(orgId, token) { return this.store.resolveOrg(orgId, token); }
   resolve(user, token, key) { return this.store.resolve(user, token, key); }
 }
 

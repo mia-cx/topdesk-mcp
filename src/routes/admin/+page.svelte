@@ -50,7 +50,7 @@
         <ConfigBlock config={clientConfig(data.origin, form.token)} />
         <Button href="/admin" data-sveltekit-reload class="mt-5">Done</Button>
       </div>
-    {:else if data.view === "add" || (data.view === "edit" && selected)}
+    {:else if (data.view === "add" && data.canCreate) || (data.view === "edit" && selected)}
       <div class="mt-9 max-w-xl">
         <h2 class="display text-2xl">
           {selected ? "Edit environment" : "Add environment"}
@@ -128,8 +128,86 @@
           </Button>
         </form>
       </div>
+    {:else if data.view === "members" && selected}
+      <div class="mt-9 max-w-2xl">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="display text-2xl break-all">Members · {selected.url}</h2>
+          <Button href="/admin" variant="outline">Back</Button>
+        </div>
+        {#if form?.message}<p role="alert" class="mt-4 text-destructive">
+            {form.message}
+          </p>{/if}
+        {#if form?.invited}<p role="status" class="mt-4">
+            Invite sent to {form.invited}.
+          </p>{/if}
+        <ul class="mt-5 divide-y divide-border border-y border-border">
+          {#each data.members as member (member.id)}
+            <li class="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div>
+                <p class="font-semibold break-all">
+                  {member.email ?? member.userId}
+                </p>
+                <p class="text-sm text-muted-foreground">
+                  {member.isOwner ? "Owner" : "Member"}
+                </p>
+              </div>
+              {#if selected.isOwner && !member.isOwner}
+                <form method="POST">
+                  <input type="hidden" name="intent" value="remove-member" />
+                  <input type="hidden" name="key" value={selected.key} />
+                  <input type="hidden" name="membershipId" value={member.id} />
+                  <Button type="submit" variant="outline">Remove</Button>
+                </form>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if data.invitations.length}
+          <h3 class="display mt-7 text-xl">Pending invites</h3>
+          <ul class="mt-3 divide-y divide-border border-y border-border">
+            {#each data.invitations as invitation (invitation.id)}
+              <li
+                class="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <p class="break-all">{invitation.email}</p>
+                {#if selected.isOwner}
+                  <form method="POST">
+                    <input type="hidden" name="intent" value="revoke-invite" />
+                    <input type="hidden" name="key" value={selected.key} />
+                    <input
+                      type="hidden"
+                      name="inviteId"
+                      value={invitation.id}
+                    />
+                    <Button type="submit" variant="outline">Revoke</Button>
+                  </form>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if selected.isOwner}
+          <form method="POST" class="mt-7 grid max-w-sm gap-3">
+            <input type="hidden" name="intent" value="invite" />
+            <input type="hidden" name="key" value={selected.key} />
+            <label class="grid gap-2 text-sm font-semibold">
+              Invite user
+              <Input
+                name="email"
+                type="email"
+                autocomplete="email"
+                maxlength={254}
+                required
+              />
+            </label>
+            <Button type="submit" class="justify-self-start">
+              Send invite
+            </Button>
+          </form>
+        {/if}
+      </div>
     {:else}
-      {#if data.view}<p role="status" class="mt-5">
+      {#if data.view && data.view !== "add"}<p role="status" class="mt-5">
           This environment no longer exists.
         </p>{/if}
       {#if data.environments.length === 0}
@@ -140,19 +218,27 @@
             aria-hidden="true"
           />
           <h2 class="display mt-4 text-2xl">No environments yet</h2>
-          <p class="my-3 text-muted-foreground">
-            Add a TOPdesk environment to issue its first MCP token.
-          </p>
-          <Button href="/admin?add">
-            <Plus size={17} aria-hidden="true" /> Add environment
-          </Button>
+          {#if data.canCreate}
+            <p class="my-3 text-muted-foreground">
+              Add a TOPdesk environment to issue its first MCP token.
+            </p>
+            <Button href="/admin?add">
+              <Plus size={17} aria-hidden="true" /> Add environment
+            </Button>
+          {:else}
+            <p class="my-3 text-muted-foreground">
+              An environment owner can invite you to manage their environment.
+            </p>
+          {/if}
         </div>
       {:else}
-        <div class="mt-7">
-          <Button href="/admin?add">
-            <Plus size={17} aria-hidden="true" /> Add environment
-          </Button>
-        </div>
+        {#if data.canCreate}
+          <div class="mt-7">
+            <Button href="/admin?add">
+              <Plus size={17} aria-hidden="true" /> Add environment
+            </Button>
+          </div>
+        {/if}
         <ul class="mt-7 divide-y divide-border border-y border-border">
           {#each data.environments as environment (environment.key)}
             <li class="flex flex-wrap items-center justify-between gap-3 py-4">
@@ -162,6 +248,9 @@
                   class="mt-1 font-mono text-xs text-muted-foreground break-all"
                 >
                   {environment.id}
+                </p>
+                <p class="mt-1 text-sm text-muted-foreground">
+                  {environment.isOwner ? "Owner" : "Member"}
                 </p>
               </div>
               <div class="flex gap-1">
@@ -173,12 +262,21 @@
                   Edit
                 </Button>
                 <Button
-                  href={"/admin?delete=" + environment.key}
+                  href={"/admin?members=" + environment.key}
                   variant="ghost"
-                  aria-label={"Delete " + environment.url}
+                  aria-label={"Members of " + environment.url}
                 >
-                  Delete
+                  Members
                 </Button>
+                {#if environment.isOwner}
+                  <Button
+                    href={"/admin?delete=" + environment.key}
+                    variant="ghost"
+                    aria-label={"Delete " + environment.url}
+                  >
+                    Delete
+                  </Button>
+                {/if}
               </div>
             </li>
           {/each}

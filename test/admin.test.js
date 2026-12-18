@@ -5,6 +5,34 @@ import test from "node:test";
 import { Miniflare, Response } from "miniflare";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { base64url, digest, randomToken, seal } from "../src/sealed.js";
+import { storedConnection, TopdeskConnectionStore } from "../src/worker-connections.js";
+
+test("existing personal MCP tokens still resolve", async () => {
+  const user = "user_ADMIN";
+  const key = "a".repeat(32);
+  const storage = new Map();
+  const config = { url: "https://fixture.topdesk.net", id: "client", secret: "secret" };
+  const env = {
+    WORKOS_ADMIN_USER_IDS: user,
+    TOPDESK_STORAGE_PASSWORD: "fixture-password-for-stored-credentials",
+    TOPDESK_CONNECTIONS: { getByName: name => {
+      assert.equal(name, user);
+      return new TopdeskConnectionStore({ storage }, env);
+    } }
+  };
+  for (const [storageKey, purpose] of [["connection", user], ["connection:" + key, user + "." + key]]) {
+    const token = randomToken();
+    storage.set(storageKey, {
+      secret: await seal(env.TOPDESK_STORAGE_PASSWORD, purpose, config),
+      tokenHash: base64url(await digest(token))
+    });
+    assert.deepEqual(await storedConnection(env, purpose + "." + token), {
+      TOPDESK_URL: config.url, TOPDESK_CLIENT_ID: config.id, TOPDESK_CLIENT_SECRET: config.secret
+    });
+    assert.equal(await storedConnection(env, purpose + "." + randomToken()), null);
+  }
+});
 
 test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", async t => {
   const config = JSON.parse(readFileSync("wrangler.jsonc"));
@@ -22,6 +50,90 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   };
   const values = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, { type: "text", value }]));
   const sent = [];
+  const users = {
+    approved: { id: "user_ADMIN", email: "admin@example.com" },
+    "other-admin": { id: "user_OTHERADMIN", email: "other@example.com" },
+    invited: { id: "user_MEMBER", email: "member@example.com" },
+    denied: { id: "user_STRANGER", email: "stranger@example.com" }
+  };
+  const organizations = new Map();
+  const memberships = new Map();
+  const invitations = new Map();
+  let nextId = 0;
+  const membership = (organization_id, user_id, status = "active") => {
+    const record = { id: "om_" + ++nextId, organization_id, user_id, status };
+    memberships.set(record.id, record);
+    return record;
+  };
+  async function workosRequest(request, url) {
+    const { pathname, searchParams } = url;
+    const { method } = request;
+    if (pathname === "/user_management/authenticate") {
+      const data = await request.json();
+      sent.push(data);
+      return Response.json({ user: users[data.code] });
+    }
+    assert.equal(request.headers.get("authorization"), "Bearer " + env.WORKOS_API_KEY);
+    const [area, resource, id, action] = pathname.slice(1).split("/");
+    if (area === "organizations") {
+      if (method === "POST") {
+        const { name } = await request.json();
+        const org = { id: "org_" + ++nextId, name };
+        organizations.set(org.id, org);
+        return Response.json(org);
+      }
+      if (method === "DELETE") {
+        if (!organizations.delete(resource)) return new Response(null, { status: 404 });
+        for (const member of memberships.values()) {
+          if (member.organization_id === resource) memberships.delete(member.id);
+        }
+        return new Response(null, { status: 204 });
+      }
+    }
+    if (resource === "organization_memberships") {
+      if (method === "POST") {
+        const { organization_id, user_id } = await request.json();
+        assert.ok(organizations.has(organization_id));
+        if (organizations.get(organization_id).name === "unavailable.topdesk.net")
+          return new Response(null, { status: 502 });
+        return Response.json(membership(organization_id, user_id));
+      }
+      if (method === "DELETE") {
+        assert.ok(memberships.delete(id));
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(method, "GET");
+      assert.equal(searchParams.get("statuses"), "active");
+      const data = [...memberships.values()].filter(member =>
+        ["user_id", "organization_id"].every(key => !searchParams.has(key) || searchParams.get(key) === member[key]));
+      return Response.json({ data });
+    }
+    if (resource === "users" && method === "GET") {
+      return Response.json(Object.values(users).find(user => user.id === id));
+    }
+    if (resource === "invitations") {
+      if (method === "POST" && action === "revoke") {
+        const invitation = invitations.get(id);
+        assert.equal(invitation.state, "pending");
+        invitation.state = "revoked";
+        return Response.json(invitation);
+      }
+      if (method === "POST") {
+        const body = await request.json();
+        assert.ok(organizations.has(body.organization_id));
+        const invitation = {
+          ...body, id: "invitation_" + ++nextId, state: "pending",
+          accept_invitation_url: "https://authkit.example/invite"
+        };
+        invitations.set(invitation.id, invitation);
+        return Response.json(invitation);
+      }
+      assert.equal(method, "GET");
+      return Response.json({ data: [...invitations.values()]
+        .filter(invite => invite.organization_id === searchParams.get("organization_id")) });
+    }
+    assert.fail("Unexpected WorkOS request: " + method + " " + url.href);
+  }
   const runtime = new Miniflare({
     workers: [{
       config: {
@@ -39,12 +151,8 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
         outboundService: {
           type: "fetcher",
           async handler(request) {
-            if (request.url === "https://api.workos.com/user_management/authenticate") {
-              const data = await request.json();
-              sent.push(data);
-              const suffix = data.code === "approved" ? "ADMIN" : data.code === "other-admin" ? "OTHERADMIN" : "MEMBER";
-              return Response.json({ user: { id: "user_" + suffix } });
-            }
+            const url = new URL(request.url);
+            if (url.origin === "https://api.workos.com") return workosRequest(request, url);
             sent.push([request.method, request.url, request.headers.get("authorization"), await request.text()]);
             if (request.url === "https://fixture.topdesk.net/oauth/token") {
               return Response.json({ access_token: "topdesk-access-token", expires_in: 1800 });
@@ -71,7 +179,7 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.equal((await post("/admin", null, form)).status, 401);
   assert.equal((await request("/mcp", { method: "POST" })).status, 400);
 
-  async function login(code) {
+  async function login(code, expected = code === "denied" ? 403 : 303) {
     const loginResponse = await request("/auth/login");
     assert.equal(loginResponse.status, 303);
     const authorize = new URL(loginResponse.headers.get("location"));
@@ -87,7 +195,7 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
     assert.equal((await request(callback + "bad", { headers })).status, 400);
     assert.equal(sent.length, before);
     const result = await request(callback + state, { headers });
-    assert.equal(result.status, code === "denied" ? 403 : 303);
+    assert.equal(result.status, expected);
     const exchange = sent.pop();
     assert.deepEqual(exchange, {
       grant_type: "authorization_code", client_id: env.WORKOS_CLIENT_ID, client_secret: env.WORKOS_API_KEY,
@@ -110,20 +218,27 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   for (const url of ["https://other.invalid", "https://fixture.topdesk.net.evil.invalid", "https://fixture.topdesk.net/path"]) {
     assert.equal((await post("/admin", session, new URLSearchParams({ ...Object.fromEntries(form), url }))).status, 400);
   }
-  async function save(path = "/admin?add", fields = form) {
-    const response = await post(path, session, fields);
+  async function save(path = "/admin?add", fields = form, actingSession = session) {
+    const response = await post(path, actingSession, fields);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     const html = await response.text();
     assert.doesNotMatch(html, /fixture-secret/);
-    const match = html.match(/user_ADMIN\.[a-f0-9]{32}\.[\w-]{43}/);
+    const match = html.match(/org_[a-z0-9]{1,64}\.[\w-]{43}/i);
     assert.ok(match);
     return match[0];
   }
   const token = await save();
-  const key = token.split(".")[1];
+  const key = token.split(".")[0];
+  assert.equal(organizations.get(key).name, "fixture.topdesk.net");
+  const owner = [...memberships.values()].find(member => member.organization_id === key);
+  assert.equal(owner.user_id, users.approved.id);
   const second = await save("/admin?add", new URLSearchParams({ url: "https://another.topdesk.net", id: "another-client", secret: "another-secret" }));
+  const secondKey = second.split(".")[0];
   assert.equal((await post("/admin?add", session, form)).status, 409);
+  const unavailable = new URLSearchParams({ ...Object.fromEntries(form), url: "https://unavailable.topdesk.net" });
+  assert.equal((await post("/admin?add", session, unavailable)).status, 502);
+  assert.deepEqual([...organizations.keys()], [key, secondKey]);
   const dashboard = await (await request("/admin", { headers: { Cookie: session } })).text();
   const environments = Array.from(dashboard.matchAll(/aria-label="Edit ([^"]+)"/g), ([, url]) => url);
   assert.deepEqual(environments, ["https://another.topdesk.net", form.get("url")]);
@@ -132,11 +247,25 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.match(edit, /<form method="POST" autocomplete="off"/);
   assert.match(edit, /<input name="secret" type="password" autocomplete="new-password" data-1p-ignore(?:="[^"]*")? data-lpignore="true"/);
   assert.doesNotMatch(edit, /fixture-secret/);
-  assert.doesNotMatch(dashboard, /fixture-secret|user_ADMIN\./);
+  assert.doesNotMatch(dashboard, /fixture-secret|org_[a-z0-9]{1,64}\.[\w-]{43}/);
   const other = cookie(await login("other-admin"), "admin");
   assert.doesNotMatch(await (await request("/admin", { headers: { Cookie: other } })).text(), /fixture-client/);
   const removal = new URLSearchParams({ intent: "delete", key });
+  const editForm = new URLSearchParams({ ...Object.fromEntries(form), key });
+  const membersPath = "/admin?members=" + key;
+  const managerPage = async actingSession => (await request(membersPath, { headers: { Cookie: actingSession } })).text();
+  const manage = (actingSession, intent, data = {}) => post(membersPath, actingSession,
+    new URLSearchParams({ key, intent, ...data }));
   assert.equal((await post("/admin", other, removal)).status, 404);
+  assert.equal((await post("/admin?edit=" + key, other, editForm)).status, 404);
+  assert.equal((await manage(other, "invite", { email: "other@example.com" })).status, 404);
+  assert.doesNotMatch(await managerPage(other), /admin@example.com/);
+  const ownerPage = await managerPage(session);
+  assert.match(ownerPage, /admin@example.com/);
+  assert.match(ownerPage, /Send invite/);
+  assert.doesNotMatch(ownerPage, /Pending invites/);
+  assert.equal((await manage(session, "invite", { email: "invalid" })).status, 400);
+  assert.equal((await manage(session, "remove-member", { membershipId: owner.id })).status, 403);
 
   const mcpURL = new URL("/mcp", await runtime.ready);
   const client = new Client({ name: "admin-connection-test", version: "1" });
@@ -157,13 +286,52 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   const attempt = token => request("/mcp", {
     method: "POST", headers: { "X-Topdesk-Connection-Token": token, "X-Topdesk-Environment": "other" }
   });
-  assert.equal((await attempt(token.replace("user_ADMIN", "user_OTHERADMIN"))).status, 401);
-  const rotated = await save("/admin?edit=" + key, new URLSearchParams({ ...Object.fromEntries(form), key }));
+  assert.equal((await attempt(token.replace(key, secondKey))).status, 401);
+
+  const invited = await manage(session, "invite", { email: "Member@Example.com" });
+  assert.equal(invited.status, 200);
+  assert.match(await invited.text(), /Invite sent to member@example.com/);
+  const invitation = [...invitations.values()].find(invite => invite.email === users.invited.email);
+  assert.equal(invitation.organization_id, key);
+  assert.equal(invitation.inviter_user_id, users.approved.id);
+  assert.match(await managerPage(session), /Pending invites/);
+  const member = membership(key, users.invited.id, "pending");
+  assert.equal(cookie(await login("invited", 403), "admin"), undefined);
+  invitation.state = "accepted";
+  member.status = "active";
+  const memberSession = cookie(await login("invited"), "admin");
+  const memberPage = await (await request("/admin", { headers: { Cookie: memberSession } })).text();
+  assert.match(memberPage, /fixture-client/);
+  assert.match(memberPage, />Member</);
+  assert.doesNotMatch(memberPage, /Add environment|aria-label="Delete|another-client/);
+  assert.doesNotMatch(await managerPage(memberSession), /Send invite|Pending invites|>Remove</);
+  assert.equal((await post("/admin", memberSession, removal)).status, 403);
+  assert.equal((await manage(memberSession, "invite", { email: "stranger@example.com" })).status, 403);
+  assert.equal((await manage(memberSession, "remove-member", { membershipId: owner.id })).status, 403);
+  assert.equal((await post("/admin?add", memberSession, unavailable)).status, 403);
+
+  const rotated = await save("/admin?edit=" + key, editForm, memberSession);
   assert.notEqual(rotated, token);
   assert.equal((await attempt(token)).status, 401);
+  assert.notEqual((await attempt(rotated)).status, 401);
+  assert.match(await managerPage(session), /member@example.com/);
+
+  assert.equal((await manage(session, "invite", { email: "stranger@example.com" })).status, 200);
+  const pending = [...invitations.values()].find(invite => invite.state === "pending");
+  assert.equal((await manage(session, "revoke-invite", { key: secondKey, inviteId: pending.id })).status, 404);
+  assert.equal((await manage(session, "revoke-invite", { inviteId: pending.id })).status, 303);
+  assert.equal(pending.state, "revoked");
+  assert.doesNotMatch(await managerPage(session), /stranger@example.com/);
+  assert.equal((await manage(session, "remove-member", { key: secondKey, membershipId: member.id })).status, 404);
+  assert.equal((await manage(session, "remove-member", { membershipId: member.id })).status, 303);
+  assert.doesNotMatch(await managerPage(session), /member@example.com/);
+  assert.doesNotMatch(await (await request("/admin", { headers: { Cookie: memberSession } })).text(), /fixture-client/);
+  assert.equal((await post("/admin?edit=" + key, memberSession, editForm)).status, 404);
+  assert.equal(cookie(await login("invited", 403), "admin"), undefined);
   const confirmation = await (await request("/admin?delete=" + key, { headers: { Cookie: session } })).text();
   assert.match(confirmation, /Delete https:\/\/fixture\.topdesk\.net\?/);
   assert.equal((await post("/admin?delete=" + key, session, removal)).status, 303);
+  assert.equal(organizations.has(key), false);
   assert.equal((await attempt(rotated)).status, 401);
   assert.notEqual((await attempt(second)).status, 401);
   assert.match((await post("/auth/logout", session)).headers.get("Set-Cookie"), /Max-Age=0/);

@@ -2,8 +2,87 @@ import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 
 const flowCookie = "__Host-topdesk-flow";
 const sessionCookie = "__Host-topdesk-admin";
-const workos = "https://api.workos.com/user_management/";
+const api = "https://api.workos.com/";
+const workos = api + "user_management/";
 const userId = /^user_[a-z0-9]{1,64}$/i;
+export const orgId = /^org_[a-z0-9]{1,64}$/i;
+const memberships = "user_management/organization_memberships";
+const invitations = "user_management/invitations";
+
+async function workosRequest(env, path, { method = "GET", body, allowMissing = false } = {}) {
+  const response = await fetch(api + path, {
+    method, redirect: "manual", signal: AbortSignal.timeout(10000),
+    headers: {
+      Authorization: "Bearer " + env.WORKOS_API_KEY,
+      ...(body && { "Content-Type": "application/json" })
+    },
+    body: body && JSON.stringify(body)
+  });
+  if ((allowMissing && response.status === 404) || response.status === 204) return null;
+  if (!response.ok) throw new Error("WorkOS request failed: " + response.status);
+  if (method === "DELETE") return null;
+  return response.json();
+}
+
+async function list(env, path, filters) {
+  const params = new URLSearchParams(filters);
+  const data = [];
+  do {
+    const page = await workosRequest(env, path + "?" + params);
+    data.push(...page.data);
+    if (!page.list_metadata?.after) return data;
+    params.set("after", page.list_metadata.after);
+  } while (true);
+}
+
+export function createOrganization(env, name) {
+  return workosRequest(env, "organizations", { method: "POST", body: { name } });
+}
+
+export function deleteOrganization(env, id) {
+  return workosRequest(env, "organizations/" + encodeURIComponent(id), { method: "DELETE", allowMissing: true });
+}
+
+export function createMembership(env, organizationId, userId) {
+  return workosRequest(env, memberships, { method: "POST", body: { organization_id: organizationId, user_id: userId } });
+}
+
+export async function listUserMemberships(env, userId) {
+  const data = await list(env, memberships, { user_id: userId, statuses: "active" });
+  return data.filter(member => member.status === "active" && member.user_id === userId);
+}
+
+export async function listOrgMemberships(env, organizationId) {
+  const data = await list(env, memberships, { organization_id: organizationId, statuses: "active" });
+  return data.filter(member => member.status === "active" && member.organization_id === organizationId);
+}
+
+export function deleteMembership(env, membershipId) {
+  return workosRequest(env, memberships + "/" + encodeURIComponent(membershipId), { method: "DELETE" });
+}
+
+export async function getUser(env, userId) {
+  try {
+    return await workosRequest(env, "user_management/users/" + encodeURIComponent(userId));
+  } catch {
+    return null;
+  }
+}
+
+export function sendInvitation(env, organizationId, email, inviterUserId) {
+  return workosRequest(env, invitations, {
+    method: "POST", body: { email, organization_id: organizationId, inviter_user_id: inviterUserId }
+  });
+}
+
+export async function listInvitations(env, organizationId) {
+  const data = await list(env, invitations, { organization_id: organizationId });
+  return data.filter(invitation => invitation.state === "pending" && invitation.organization_id === organizationId);
+}
+
+export function revokeInvitation(env, invitationId) {
+  return workosRequest(env, invitations + "/" + encodeURIComponent(invitationId) + "/revoke", { method: "POST" });
+}
 
 export function isAdmin(env, id) {
   return typeof id === "string" && userId.test(id) &&
@@ -68,17 +147,22 @@ export async function finishSignIn(request, env, params) {
     });
     if (!response.ok) return { status: 502, cookies };
     ({ user } = await response.json());
+    if (typeof user?.id !== "string" || !userId.test(user.id) ||
+      (!isAdmin(env, user.id) && !(await listUserMemberships(env, user.id)).length)) {
+      return { status: 403, cookies };
+    }
   } catch {
     return { status: 502, cookies };
   }
-  if (!isAdmin(env, user?.id)) return { status: 403, cookies };
-  cookies.push(await issue(env, sessionCookie, { user: user.id }, 3600));
+  cookies.push(await issue(env, sessionCookie, {
+    user: user.id, email: typeof user.email === "string" ? user.email.toLowerCase() : null
+  }, 3600));
   return { status: 303, cookies };
 }
 
 export async function adminSession(request, env) {
   const session = await read(request, env, sessionCookie);
-  return isAdmin(env, session?.user) ? session : null;
+  return typeof session?.user === "string" && userId.test(session.user) ? session : null;
 }
 
 export function signOut() {
