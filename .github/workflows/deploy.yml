@@ -38,6 +38,15 @@ jobs:
       - name: Check a release earlier in the push
         if: inputs.revision != github.sha
         run: npm test
+      - name: Refuse retries superseded by a newer release
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/main
+          current="$(git show FETCH_HEAD:package.json | jq -r .version)"
+          candidate="$(jq -r .version package.json)"
+          if [[ "$candidate" != "$current" ]]; then
+            echo "::error::Main is at $current. Skipping obsolete deployment of $candidate."
+            exit 1
+          fi
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
