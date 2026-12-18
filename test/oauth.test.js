@@ -489,7 +489,7 @@ test("WorkOS MCP OAuth (CIMD + DCR) and dashboard TOPdesk sign-in work end to en
   const refreshedTokens = await refreshedMcp.json();
   assert.match(refreshedTokens.access_token, /^tdm_/);
 
-  // Reconnect TOPdesk with a 1-second token to exercise automatic server-side refresh
+  // Reconnect TOPdesk with a 1-second token: old MCP tokens bound to the previous session are invalidated
   nextTopdeskTokenExpiresIn = 1;
   const reconnectStart = await req("/admin", {
     method: "POST",
@@ -503,14 +503,61 @@ test("WorkOS MCP OAuth (CIMD + DCR) and dashboard TOPdesk sign-in work end to en
   });
   assert.equal(reconnectCb.status, 303);
 
+  const staleAfterReconnect = await req("/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + refreshedTokens.access_token,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })
+  });
+  assert.equal(staleAfterReconnect.status, 401);
+
+  // Re-authorize with confidential DCR client using lowercase "basic " header; near-expiry TOPdesk token refreshes
+  const basicPkce = pkcePair();
+  const basicAuthPage = await req("/oauth/authorize?" + new URLSearchParams({
+    response_type: "code",
+    client_id: defaultDcr.client_id,
+    redirect_uri: "http://127.0.0.1:43210/callback",
+    code_challenge: basicPkce.challenge,
+    code_challenge_method: "S256",
+    state: "basic-state"
+  }), { headers: { Cookie: freshMemberSession } });
+  const basicCookie = getCookie(basicAuthPage, "__Host-topdesk-oauth");
+  const basicNonce = (await basicAuthPage.text()).match(/name="nonce" value="([^"]+)"/)?.[1];
+  const basicApprove = await req("/oauth/authorize", {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: [freshMemberSession, basicCookie].join("; ") },
+    body: new URLSearchParams({ nonce: basicNonce, orgId: orgKey })
+  });
+  const basicCode = new URL(basicApprove.headers.get("location")).searchParams.get("code");
+  const basicAuthHeader = "basic " + Buffer.from(
+    encodeURIComponent(defaultDcr.client_id) + ":" + encodeURIComponent(defaultDcr.client_secret)
+  ).toString("base64");
+  const basicTokenRes = await req("/oauth/token", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: basicAuthHeader
+    },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: basicCode,
+      redirect_uri: "http://127.0.0.1:43210/callback",
+      code_verifier: basicPkce.verifier
+    })
+  });
+  assert.equal(basicTokenRes.status, 200);
+  const freshTokens = await basicTokenRes.json();
+  assert.equal(refreshCount, 1);
+
   const refreshedMcpClient = new Client({ name: "oauth-refresh-test", version: "1" });
   t.after(() => refreshedMcpClient.close());
   await refreshedMcpClient.connect(new StreamableHTTPClientTransport(mcpUrl, {
-    requestInit: { headers: { Authorization: "Bearer " + refreshedTokens.access_token } }
+    requestInit: { headers: { Authorization: "Bearer " + freshTokens.access_token } }
   }));
   const refreshedRead = await refreshedMcpClient.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
   assert.equal(refreshedRead.isError, false, refreshedRead.content[0].text);
-  assert.equal(refreshCount, 1);
 
   // 9. Removing member immediately revokes MCP access and refresh tokens
   const removeRes = await req("/admin?members=" + orgKey, {
@@ -523,7 +570,7 @@ test("WorkOS MCP OAuth (CIMD + DCR) and dashboard TOPdesk sign-in work end to en
   const revokedMcp = await req("/mcp", {
     method: "POST",
     headers: {
-      Authorization: "Bearer " + refreshedTokens.access_token,
+      Authorization: "Bearer " + freshTokens.access_token,
       "Content-Type": "application/json"
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })
@@ -532,11 +579,13 @@ test("WorkOS MCP OAuth (CIMD + DCR) and dashboard TOPdesk sign-in work end to en
 
   const revokedRefresh = await req("/oauth/token", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: basicAuthHeader
+    },
     body: new URLSearchParams({
       grant_type: "refresh_token",
-      refresh_token: refreshedTokens.refresh_token,
-      client_id: cimdClientId
+      refresh_token: freshTokens.refresh_token
     })
   });
   assert.equal(revokedRefresh.status, 400);
