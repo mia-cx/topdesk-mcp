@@ -130,6 +130,17 @@ test("dry runs validate writes and preview session changes without sending crede
   }
 });
 
+test("dry runs distinguish asset grid rows without echoing private query values", async () => {
+  const call = createClient({}, () => assert.fail("Unexpected HTTP request"));
+  for (const assetId of ["one", "two"]) {
+    const result = await call({
+      operation: "POST /tas/api/assetmgmt/assets/deleteGridFieldAsset",
+      dryRun: true, query: { assetId, hostAssetId: "host", token: "private" }, body: {}
+    });
+    assert.deepEqual(result.preview.query, { assetId, hostAssetId: "host" });
+  }
+});
+
 test("a dry run permits real reads and a subsequent live write still requires opt-in", async () => {
   const sent = [];
   const send = async (url, init) => {

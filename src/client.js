@@ -130,9 +130,15 @@ export function createClient(env, send = fetch) {
       checkRequired(detail, url, headers, body);
       encode(body, media, headers);
       const fields = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      const query = {};
+      if (!sessions.has(operation)) {
+        for (const { name, in: location } of detail.parameters ?? []) {
+          if (location === "query" && Object.hasOwn(input.query ?? {}, name)) query[name] = input.query[name];
+        }
+      }
       return {
         dryRun: true, ok: true, status: null, headers: {}, data: null,
-        preview: { operation, family: detail.family, path: url.pathname, fields, responses: detail.responses }
+        preview: { operation, family: detail.family, path: url.pathname, query, fields, responses: detail.responses }
       };
     }
     if (token) {

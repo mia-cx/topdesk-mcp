@@ -57,7 +57,7 @@ For example, pass this to `execute` to inspect an incident and preview an update
 }
 ```
 
-The report contains the script's `result` and a `previews` list. The host enforces dry run even if a nested call sets `dryRun: false`. A direct write preview returns `dryRun: true`, `status: null`, `data: null` and a `preview` with the target path, top-level body field names and documented success responses. Use `search` to inspect any schema references. Here `ok: true` confirms local request preparation only. Permissions, server validation and generated values require a live request.
+The report contains the script's `result` and a `previews` list. The host enforces dry run even if a nested call sets `dryRun: false`. A direct write preview returns `dryRun: true`, `status: null`, `data: null` and a `preview` with the target path, documented query parameters for non-session operations, top-level body field names and documented success responses. Use `search` to inspect any schema references. Here `ok: true` confirms local request preparation only. Permissions, server validation and generated values require a live request.
 
 ### Inspect an operation
 
