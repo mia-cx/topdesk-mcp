@@ -1,2 +1,93 @@
-# topdesk-mcp
-TOPdesk MCP server with searchable API coverage and sandboxed JavaScript code mode.
+# TOPdesk MCP
+
+<a href="https://0rwx.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://0rwx.com/static/AI-W-dark.svg">
+    <img alt="AI:W" src="https://0rwx.com/static/AI-W-light.svg" height="48">
+  </picture>
+</a>
+
+Search TOPdesk, work with tickets and assets, and query reports from an MCP client. This server is developed with the [TOPdesk API](https://developers.topdesk.com/).
+
+Three tools cover 606 distinct method and path combinations in the API Explorer and 388 reporting tables. The client loads operation schemas only when it asks for them.
+
+## Connect
+
+1. Install Node.js 22.15 or later. In the extracted project directory run `npm ci`.
+2. Add this entry to your MCP client's stdio configuration. Replace the path and supply credentials through the client's environment or secret store. Use the tenant origin, leaving off `/tas/api`. [Create an application password](https://developers.topdesk.com/tutorial.html)
+
+```json
+{
+  "mcpServers": {
+    "topdesk": {
+      "command": "node",
+      "args": ["/absolute/path/to/topdesk-mcp/src/server.js"],
+      "env": {
+        "TOPDESK_URL": "https://your-tenant.topdesk.net",
+        "TOPDESK_USERNAME": "<operator>",
+        "TOPDESK_APPLICATION_PASSWORD": "<application password>"
+      }
+    }
+  }
+}
+```
+
+3. Restart your client and ask it to **find the incident list operation and show the numbers of five incidents**. Discovery also works offline with an empty environment.
+
+The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. Both calling modes use the same permissions. TOPdesk enforces the configured account's access rights.
+
+## Choose a tool
+
+| Tool | Example input | Result |
+| --- | --- | --- |
+| `search` | `{"query":"get incidents","limit":3}` | Ranked operation templates. Use `{}` for families, then `family`, `offset` and `limit` to browse. |
+| `call` | `{"operation":"GET /tas/api/incidents","query":{"pageSize":5}}` | One HTTP response with `ok`, `status`, selected `headers` and `data`. |
+| `execute` | `{"code":"return (await search({family:'incident'})).total"}` | The JSON value returned by an async JavaScript body. |
+
+### Inspect an operation
+
+Pass `{"operation":"POST /tas/api/incidents"}` to `search` for parameters, media types, request and success schemas. Follow a schema reference by adding `"ref":"#/components/schemas/IncidentCreateBody"` to the same input. For a shared Knowledge Base route, select a listed `family` in both tools. The default uses the post-migration layout.
+
+### Compose calls in code mode
+
+Pass this body as the `code` string to `execute`. Only the selected fields return to the MCP client.
+
+```js
+const incidents = [];
+for (const pageStart of [0, 10]) {
+  const page = await call({
+    operation: "GET /tas/api/incidents",
+    query: { pageStart, pageSize: 10 }
+  });
+  if (!page.ok) throw new Error("TOPdesk returned " + page.status);
+  incidents.push(...page.data.map(({ number, briefDescription }) => ({ number, briefDescription })));
+  if (page.data.length < 10) break;
+}
+return incidents;
+```
+
+Each script gets a fresh QuickJS WebAssembly interpreter in a worker. The host supplies `search` and `call` through JSON messages and keeps credentials in the parent process. Await all requests. Each successful write takes effect immediately, including when a later call fails.
+
+Scripts have 20 combined calls, a 48 MiB interpreter heap, 1.5 seconds per uninterrupted execution turn and 30 seconds overall. Up to four scripts run concurrently. A tenant request has 20 seconds and an 8 MiB response limit. Tool output defaults to 64 KiB. Adjust `TOPDESK_OUTPUT_BYTES` between 1 KiB and 16 MiB for larger results. Check the HTTP status before retrying a write whose response exceeded the output budget.
+
+### Request formats
+
+- **Paths and queries** use raw values. Keep placeholders in the operation and pass `"path":{"id":"..."}` separately. Use arrays for repeated query values. Named headers support Accept, Accept-Language, If-Match and If-None-Match. The server returns redirects to the caller without following them.
+- **Bodies** use the first advertised media type, with JSON for wildcards. Supply `contentType` to select another. Pass JSON Patch as an array and XML or plain text as a string.
+- **Files** use multipart fields such as `"body":{"file":{"filename":"note.txt","type":"text/plain","base64":"SGk="}}`. Arrays repeat a part. Binary responses provide `data.base64`. Set `binary:true` to preserve exact bytes for any download.
+- **GraphQL** uses `{"operation":"POST /tas/api/knowledgeBase/public","body":"{ languages { id name } }"}` with a Self-Service Portal account.
+- **Reporting** uses `{"operation":"GET /services/reporting/v2/odata/Incidents","query":{"$top":5,"$select":"id,number"}}`. Inspect `GET /services/reporting/v2/odata` and its `/$metadata` route for the tenant's tables. Use `GET /services/reporting/v2/odata/{resource}` for tenant-specific or nested paths. [OData access](https://docs.topdesk.com/en/connecting-a-bi-tool-to-the-topdesk-odata-feed.html)
+
+## Authentication options
+
+`TOPDESK_BEARER_TOKEN` takes precedence over username and application password. Each server process serves one tenant and identity.
+
+For OAuth token exchange set `TOPDESK_CLIENT_ID` and `TOPDESK_CLIENT_SECRET` in the server environment and enable writes. Call `POST /oauth/token` with `{"grant_type":"client_credentials"}` as the body. Successful token exchanges and legacy logins update process memory and return authentication status. Restarting resets the session.
+
+For interactive grants, complete consent in a browser using the registered callback. The authorization operation returns the browser URL. Supply `TOPDESK_AUTHORIZATION_CODE` or `TOPDESK_REFRESH_TOKEN` in the environment for the corresponding grant. Request refresh explicitly with `{"grant_type":"refresh_token"}`. The process retains newly issued refresh tokens in memory.
+
+## Coverage and maintenance
+
+The bundled snapshot covers the latest versions selected in the [API Explorer](https://developers.topdesk.com/), the SaaS variants and both Knowledge Base layouts. Their 631 definitions share 25 routes. The [OData dictionary](https://developers.topdesk.com/odata_ui/) adds 2,592 fields. The feed root, metadata and resource template bring the searchable total to 997. Historical versions and tenant permissions vary.
+
+Run `npm test` for offline checks. They exercise request construction across the catalog against a mock transport and run the MCP client over stdio with synthetic responses. Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
