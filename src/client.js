@@ -10,6 +10,7 @@ export const callInput = z.strictObject({
   query: z.record(z.string(), z.union([scalar, z.array(scalar)])).optional(),
   headers: z.record(z.string(), z.string()).optional().describe("Accept, Accept-Language, If-Match, If-None-Match"),
   contentType: z.string().optional(),
+  binary: z.boolean().optional().describe("Force base64 for file downloads"),
   body: z.unknown().optional().describe("JSON, text, or form fields. File values use {filename,base64,type?}.")
 });
 
@@ -80,6 +81,7 @@ function checkRequired(detail, url, headers, body) {
 export function createClient(env, send = fetch) {
   const initialAuth = credentials(env);
   let authorization = initialAuth;
+  let refreshToken = env.TOPDESK_REFRESH_TOKEN;
   let changingSession = false;
 
   async function request(input, detail, signal) {
@@ -99,6 +101,10 @@ export function createClient(env, send = fetch) {
         throw new Error("Set TOPDESK_CLIENT_ID and TOPDESK_CLIENT_SECRET for token exchange");
       }
       body = { ...body, client_id: env.TOPDESK_CLIENT_ID, client_secret: env.TOPDESK_CLIENT_SECRET };
+      if (body.grant_type === "refresh_token" && refreshToken) body.refresh_token = refreshToken;
+      if (body.grant_type === "authorization_code" && env.TOPDESK_AUTHORIZATION_CODE) {
+        body.code = env.TOPDESK_AUTHORIZATION_CODE;
+      }
     } else if (operation !== "GET /.well-known/oauth-authorization-server") {
       const auth = login ? initialAuth : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME and TOPDESK_APPLICATION_PASSWORD or TOPDESK_BEARER_TOKEN");
@@ -120,9 +126,14 @@ export function createClient(env, send = fetch) {
       result.headers = {};
       if (response.ok && (token || login)) {
         const data = await decode(response);
-        if (token && typeof data?.access_token === "string") authorization = "Bearer " + data.access_token;
-        else if (login && typeof data === "string") authorization = 'TOKEN id="' + data + '"';
-        else throw new Error("Unexpected TOPdesk authentication response");
+        if (token && typeof data?.access_token === "string") {
+          authorization = "Bearer " + data.access_token;
+          refreshToken = data.refresh_token;
+        } else if (login && typeof data === "string") {
+          authorization = 'TOKEN id="' + data + '"';
+        } else {
+          throw new Error("Unexpected TOPdesk authentication response");
+        }
         result.data = { authenticated: true, expiresIn: data.expires_in };
       } else {
         await response.body?.cancel();
@@ -130,7 +141,7 @@ export function createClient(env, send = fetch) {
         result.data = operation === "GET /services/oauth/authorize" ? { browserUrl: url.href } : null;
       }
     } else {
-      result.data = await decode(response);
+      result.data = await decode(response, input.binary);
     }
     return result;
   }

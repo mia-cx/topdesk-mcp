@@ -39,7 +39,7 @@ export function encode(body, media, headers) {
   return bytes(body?.base64);
 }
 
-export async function decode(response) {
+export async function decode(response, binary = false) {
   if (!response.body) return null;
   const chunks = [];
   let size = 0;
@@ -51,7 +51,14 @@ export async function decode(response) {
   if (!size) return null;
   const data = Buffer.concat(chunks);
   const type = response.headers.get("content-type")?.split(";")[0].toLowerCase() ?? "";
-  if (type.endsWith("json")) return JSON.parse(data.toString());
+  if (binary) return { base64: data.toString("base64") };
+  if (type.endsWith("json")) {
+    try {
+      return JSON.parse(data.toString());
+    } catch {
+      throw new Error("Invalid JSON from TOPdesk (HTTP " + response.status + ")");
+    }
+  }
   if (type.startsWith("text/") || type.endsWith("xml")) return data.toString();
   return { base64: data.toString("base64") };
 }
