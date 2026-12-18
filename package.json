@@ -23,6 +23,7 @@
     "build": "wrangler deploy --dry-run --env staging --outdir .scratch/dist",
     "pretest": "npm run build",
     "test": "node --test",
+    "test:stdio": "node --test test/mcp.test.js",
     "refresh": "node scripts/refresh.js"
   },
   "dependencies": {

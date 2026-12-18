@@ -40,7 +40,7 @@ Each HTTP request runs independently. A separate MCP cancellation notification c
 
 ### Local stdio
 
-1. Install Node.js 22.15 or later. In the extracted project directory run `npm ci`.
+1. Install Node.js 22.15 or later for stdio. In the extracted project directory run `npm ci --omit=dev`. For Worker development and the full test suite, use Node.js 22.19 or later and run `npm ci`.
 2. Add this entry to your MCP client's stdio configuration. Replace the path and supply credentials through the client's environment or secret store. Use the tenant origin, leaving off `/tas/api`. Choose an API account, operator or OAuth client under [Authentication options](#authentication-options).
 
 ```json
@@ -168,4 +168,6 @@ Run `npx changeset` with each user-facing change. CI checks pull requests and pu
 
 The bundled snapshot covers the latest versions selected in the [API Explorer](https://developers.topdesk.com/), the SaaS variants and both Knowledge Base layouts. Their 631 definitions share 25 routes. The [OData dictionary](https://developers.topdesk.com/odata_ui/) adds 2,592 fields. The feed root, metadata and resource template bring the searchable total to 997. Historical versions and tenant permissions vary.
 
-Run `npm test` to build the Worker and exercise the catalog, stdio and Streamable HTTP against synthetic responses. Use `npm run dev` for local HTTP development. Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
+Run `npm run test:stdio` to test the local server. For the full suite, use Node.js 22.19 or later and run `npm ci` followed by `npm test`. This builds the Worker and exercises the catalog, stdio and Streamable HTTP against synthetic responses. Use `npm run dev` for local HTTP development.
+
+Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
