@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "topdesk-mcp",
+  "main": "src/worker.js",
+  "account_id": "492214885e7a580ccc1d141dfdb4dc5f",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "rules": [{ "type": "Data", "globs": ["**/*.json.gz"], "fallthrough": true }],
+  "env": {
+    "staging": {
+      "name": "topdesk-mcp-staging",
+      "routes": [{ "pattern": "staging.topdesk.mcp.mia.cx", "custom_domain": true }],
+      "worker_loaders": [{ "binding": "LOADER" }]
+    },
+    "production": {
+      "name": "topdesk-mcp",
+      "routes": [{ "pattern": "topdesk.mcp.mia.cx", "custom_domain": true }],
+      "worker_loaders": [{ "binding": "LOADER" }]
+    }
+  }
+}

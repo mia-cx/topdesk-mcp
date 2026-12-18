@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import test from "node:test";
+import { Miniflare, Response } from "miniflare";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+test("the hosted MCP scopes credentials to one request and previews writes inside isolated scripts", async t => {
+  const sent = [];
+  const config = JSON.parse(readFileSync("wrangler.jsonc"));
+  const modules = { "worker.js": { type: "esm", contents: readFileSync(".scratch/dist/worker.js", "utf8") } };
+  for (const file of readdirSync(".scratch/dist")) {
+    if (file.endsWith(".gz")) modules[file] = { type: "data", contents: readFileSync(".scratch/dist/" + file) };
+  }
+  const runtime = new Miniflare({
+    workers: [{
+      config: {
+        name: config.name,
+        compatibilityDate: config.compatibility_date,
+        compatibilityFlags: config.compatibility_flags,
+        manifest: { mainModule: "worker.js", modules },
+        env: { LOADER: { type: "worker-loader" } }
+      },
+      dev: {
+        outboundService: {
+          type: "fetcher",
+          handler(request) {
+            sent.push([request.method, request.url, request.headers.get("authorization")]);
+            return Response.json([{ number: "I-42" }]);
+          }
+        }
+      }
+    }]
+  });
+  t.after(() => runtime.dispose());
+  const url = new URL("/mcp", await runtime.ready);
+  const headers = {
+    "X-Topdesk-Environment": "fixture",
+    "X-Topdesk-Username": "user",
+    "X-Topdesk-Api-Key": "example",
+    "X-Topdesk-Allow-Writes": "true"
+  };
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name), ["search", "call", "execute"]);
+  const response = await client.callTool({ name: "execute", arguments: {
+    dryRun: true,
+    code: `
+      const operation = "GET /tas/api/incidents";
+      await search({operation});
+      const page = await call({operation});
+      await call({operation: "POST /tas/api/incidents", body: {}, dryRun: false});
+      return page.data[0].number;
+    `
+  } });
+  assert.equal(response.isError, false, response.content[0].text);
+  const report = JSON.parse(response.content[0].text);
+  assert.equal(report.result, "I-42");
+  assert.equal(report.previews[0].operation, "POST /tas/api/incidents");
+  const other = new Client({ name: "other", version: "1" });
+  await other.connect(new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: { "X-Topdesk-Environment": "other" } }
+  }));
+  t.after(() => other.close());
+  const missing = await other.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
+  assert.equal(missing.isError, true);
+  const blocked = await client.callTool({ name: "execute", arguments: { code: "await fetch('https://example.invalid');" } });
+  assert.equal(blocked.isError, true);
+  assert.deepEqual(sent, [["GET", "https://fixture.topdesk.net/tas/api/incidents",
+    "Basic " + Buffer.from("user:example").toString("base64")]]);
+});

@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
+import snapshot from "#snapshot";
 import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 
-const snapshot = readFileSync(new URL("../catalog.json.gz", import.meta.url));
-const { modules, tables, files } = JSON.parse(gunzipSync(snapshot));
+const { modules, tables, files } = JSON.parse(gunzipSync(new Uint8Array(snapshot)));
 const routes = new Map();
 
 function register(operation, family, detail) {

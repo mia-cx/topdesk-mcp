@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#snapshot": {
+      "workerd": "./src/worker-snapshot.js",
+      "default": "./src/snapshot.js"
+    }
+  },
   "description": "Search and call TOPdesk APIs from MCP, directly or in sandboxed JavaScript.",
   "bin": {
     "topdesk-mcp": "src/server.js"
@@ -12,6 +18,9 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "dev": "wrangler dev --env staging",
+    "build": "wrangler deploy --dry-run --env staging --outdir .scratch/dist",
+    "pretest": "npm run build",
     "test": "node --test",
     "refresh": "node scripts/refresh.js"
   },
@@ -21,6 +30,9 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@changesets/cli": "3.0.3",
+    "miniflare": "5.20261102.0-beta",
+    "wrangler": "4.156.2",
     "yaml": "2.9.1"
   }
 }
