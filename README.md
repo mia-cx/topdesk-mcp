@@ -36,6 +36,8 @@ For OAuth, replace the username and API key with `X-Topdesk-Bearer-Token` or the
 
 Search and local previews work with just the environment name. TOPdesk checks credentials on live requests. To opt into writes, set `X-Topdesk-Allow-Writes` to `true` in your client.
 
+Each HTTP request runs independently. A separate MCP cancellation notification cannot stop a running script. If you cancel a write-enabled script, check the affected records before retrying.
+
 ### Local stdio
 
 1. Install Node.js 22.15 or later. In the extracted project directory run `npm ci`.
