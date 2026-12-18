@@ -101,6 +101,8 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.equal(approved.headers.get("Location"), "/admin");
   const session = cookie(approved, "admin");
   assert.ok(session);
+  const adminPage = await request("/admin", { headers: { Cookie: session } });
+  assert.equal(adminPage.headers.get("Referrer-Policy"), "same-origin");
   assert.equal((await post("/admin", session, form, "https://other.invalid")).status, 403);
   for (const url of ["https://other.invalid", "https://fixture.topdesk.net.evil.invalid", "https://fixture.topdesk.net/path"]) {
     assert.equal((await post("/admin", session, new URLSearchParams({ ...Object.fromEntries(form), url }))).status, 400);
