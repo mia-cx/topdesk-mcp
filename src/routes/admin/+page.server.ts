@@ -137,7 +137,7 @@ export const load: PageServerLoad = async (event) => {
   return {
     ready: Boolean(env),
     signedIn: Boolean(session),
-    canCreate: Boolean(env && session && isAdmin(env, session.user)),
+    canCreate: Boolean(env && session),
     environments,
     origin: event.url.origin,
     view,
@@ -249,10 +249,6 @@ export const actions = {
       if (selected && !selected.canManage)
         return fail<FormError>(403, {
           message: "Only environment admins can configure OAuth.",
-        });
-      if (!selected && !isAdmin(env, user))
-        return fail<FormError>(403, {
-          message: "You don't have permission to add environments.",
         });
       return await save(env, user, form, environments, selected);
     } catch (cause) {

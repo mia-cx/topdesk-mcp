@@ -92,7 +92,6 @@ export function isAdmin(env, id) {
 export function authReady(env, origin) {
   const redirect = URL.parse(env.WORKOS_REDIRECT_URI);
   return Boolean(env.WORKOS_API_KEY && env.WORKOS_CLIENT_ID && env.WORKOS_COOKIE_PASSWORD?.length >= 32 &&
-    env.WORKOS_ADMIN_USER_IDS?.split(",").some(id => userId.test(id.trim())) &&
     redirect && redirect.href === origin + "/auth/callback" &&
     (redirect.protocol === "https:" || ["localhost", "127.0.0.1"].includes(redirect.hostname)));
 }
@@ -148,8 +147,7 @@ export async function finishSignIn(request, env, params) {
     });
     if (!response.ok) return { status: 502, cookies };
     ({ user } = await response.json());
-    if (typeof user?.id !== "string" || !userId.test(user.id) ||
-      (!isAdmin(env, user.id) && !(await listUserMemberships(env, user.id)).length)) {
+    if (typeof user?.id !== "string" || !userId.test(user.id)) {
       return { status: 403, cookies };
     }
   } catch {

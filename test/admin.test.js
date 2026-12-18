@@ -181,7 +181,7 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.equal(unauth.status, 401);
   assert.match(unauth.headers.get("www-authenticate"), /Bearer resource_metadata="https:\/\/fixture\.invalid\/\.well-known\/oauth-protected-resource"/);
 
-  async function login(code, expected = code === "denied" ? 403 : 303) {
+  async function login(code, expected = 303) {
     const loginResponse = await request("/auth/login");
     assert.equal(loginResponse.status, 303);
     const authorize = new URL(loginResponse.headers.get("location"));
@@ -208,8 +208,21 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
     return result;
   }
 
-  const denied = await login("denied");
-  assert.equal(cookie(denied, "admin"), undefined);
+  // Any signed-in WorkOS user can sign in and create multiple environments
+  const strangerLogin = await login("denied");
+  const strangerSession = cookie(strangerLogin, "admin");
+  assert.ok(strangerSession);
+  const strangerFirst = await save("/admin?add", new URLSearchParams({
+    url: "https://stranger-a.topdesk.net", id: "stranger-a", secret: "stranger-secret-a"
+  }), strangerSession);
+  const strangerSecond = await save("/admin?add", new URLSearchParams({
+    url: "https://stranger-b.topdesk.net", id: "stranger-b", secret: "stranger-secret-b"
+  }), strangerSession);
+  assert.notEqual(strangerFirst, strangerSecond);
+  const strangerDash = await (await request("/admin", { headers: { Cookie: strangerSession } })).text();
+  const strangerEnvs = Array.from(strangerDash.matchAll(/aria-label="Edit ([^"]+)"/g), ([, url]) => url);
+  assert.deepEqual(strangerEnvs, ["https://stranger-a.topdesk.net", "https://stranger-b.topdesk.net"]);
+
   const approved = await login("approved");
   assert.equal(approved.headers.get("Location"), "/admin");
   const session = cookie(approved, "admin");
@@ -240,7 +253,7 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.equal((await post("/admin?add", session, form)).status, 409);
   const unavailable = new URLSearchParams({ ...Object.fromEntries(form), url: "https://unavailable.topdesk.net" });
   assert.equal((await post("/admin?add", session, unavailable)).status, 502);
-  assert.deepEqual([...organizations.keys()], [key, secondKey]);
+  assert.deepEqual([...organizations.keys()], [strangerFirst.split(".")[0], strangerSecond.split(".")[0], key, secondKey]);
   const dashboard = await (await request("/admin", { headers: { Cookie: session } })).text();
   const environments = Array.from(dashboard.matchAll(/aria-label="Edit ([^"]+)"/g), ([, url]) => url);
   assert.deepEqual(environments, ["https://another.topdesk.net", form.get("url")]);
@@ -308,7 +321,8 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.equal(invitation.inviter_user_id, users.approved.id);
   assert.match(await managerPage(session), /Pending invites/);
   const member = membership(key, users.invited.id, "pending");
-  assert.equal(cookie(await login("invited", 403), "admin"), undefined);
+  const pendingMemberSession = cookie(await login("invited"), "admin");
+  assert.doesNotMatch(await (await request("/admin", { headers: { Cookie: pendingMemberSession } })).text(), /fixture-client/);
   invitation.state = "accepted";
   member.status = "active";
   const memberSession = cookie(await login("invited"), "admin");
@@ -316,12 +330,12 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.match(memberPage, /fixture-client/);
   assert.match(memberPage, />Member · TOPdesk not connected</);
   assert.match(memberPage, /Connect TOPdesk/);
-  assert.doesNotMatch(memberPage, /Add environment|aria-label="Edit|aria-label="Delete|another-client/);
+  assert.match(memberPage, /Add environment/);
+  assert.doesNotMatch(memberPage, /aria-label="Edit|aria-label="Delete|another-client/);
   assert.doesNotMatch(await managerPage(memberSession), /Send invite|Pending invites|>Remove</);
   assert.equal((await post("/admin", memberSession, removal)).status, 403);
   assert.equal((await manage(memberSession, "invite", { email: "stranger@example.com" })).status, 403);
   assert.equal((await manage(memberSession, "remove-member", { membershipId: owner.id })).status, 403);
-  assert.equal((await post("/admin?add", memberSession, unavailable)).status, 403);
   assert.equal((await post("/admin?edit=" + key, memberSession, editForm)).status, 403);
 
   const rotated = await save("/admin?edit=" + key, editForm, session);
@@ -341,7 +355,6 @@ test("WorkOS admins can save a private, read-only TOPdesk connection for MCP", a
   assert.doesNotMatch(await managerPage(session), /member@example.com/);
   assert.doesNotMatch(await (await request("/admin", { headers: { Cookie: memberSession } })).text(), /fixture-client/);
   assert.equal((await post("/admin?edit=" + key, memberSession, editForm)).status, 404);
-  assert.equal(cookie(await login("invited", 403), "admin"), undefined);
   const confirmation = await (await request("/admin?delete=" + key, { headers: { Cookie: session } })).text();
   assert.match(confirmation, /Delete https:\/\/fixture\.topdesk\.net\?/);
   assert.equal((await post("/admin?delete=" + key, session, removal)).status, 303);

@@ -300,7 +300,7 @@ test("WorkOS MCP OAuth (CIMD + DCR) and dashboard TOPdesk sign-in work end to en
   assert.equal(authPage.status, 200);
   const authHtml = await authPage.text();
   assert.match(authHtml, /Connect Claude Desktop/);
-  assert.ok(authHtml.includes("https://acme.topdesk.net"));
+  assert.equal(authHtml.match(/<span class="font-medium break-all">([^<]+)<\/span>/)?.[1], "https://acme.topdesk.net");
   const nonce = authHtml.match(/name="nonce" value="([^"]+)"/)?.[1];
   assert.ok(nonce);
 
