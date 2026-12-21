@@ -51,7 +51,8 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
     client_id: cimdClientId,
     client_name: "Claude Desktop",
     redirect_uris: [cimdRedirect],
-    grant_types: ["authorization_code", "refresh_token"],
+    // Claude's real metadata also lists jwt-bearer, which this server ignores rather than rejecting the client.
+    grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
     response_types: ["code"],
     token_endpoint_auth_method: "none"
   };
