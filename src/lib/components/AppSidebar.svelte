@@ -8,6 +8,7 @@
     Settings,
     Users,
   } from "@lucide/svelte";
+  import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -24,6 +25,9 @@
     organisations.find(({ id }) => id === page.params.org),
   );
   let creating = $state(false);
+  // The phone drawer is a modal: close it once a link has taken the user somewhere.
+  const sidebar = Sidebar.useSidebar();
+  afterNavigate(() => sidebar.setOpenMobile(false));
   let nav = $derived(
     current
       ? [

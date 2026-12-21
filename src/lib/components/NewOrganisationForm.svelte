@@ -5,18 +5,13 @@
 
   let { name = "", message = "" }: { name?: string; message?: string } =
     $props();
+  const inputId = $props.id();
 </script>
 
 <form method="POST" action="/orgs" class="grid gap-3">
   <div class="grid gap-2">
-    <Label for="organisation-name">Name</Label>
-    <Input
-      id="organisation-name"
-      name="name"
-      value={name}
-      maxlength={100}
-      required
-    />
+    <Label for={inputId}>Name</Label>
+    <Input id={inputId} name="name" value={name} maxlength={100} required />
   </div>
   {#if message}<p role="alert" class="text-sm text-destructive">
       {message}

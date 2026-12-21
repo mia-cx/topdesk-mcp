@@ -7,7 +7,7 @@
 </script>
 
 {#if data.email}
-  <Sidebar.Provider>
+  <Sidebar.Provider open={data.sidebarOpen}>
     <AppSidebar email={data.email} organisations={data.organisations} />
     <Sidebar.Inset class="min-w-0">
       {@render children()}
