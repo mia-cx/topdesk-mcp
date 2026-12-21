@@ -37,7 +37,7 @@ export const GET: RequestHandler = async ({
     const next =
       url.searchParams.get("next") === "/oauth/authorize"
         ? "/oauth/authorize"
-        : "/admin";
+        : "/orgs";
     const { location, cookie } = await startSignIn(env, next);
     return response(303, null, location, [cookie]);
   }
@@ -47,12 +47,12 @@ export const GET: RequestHandler = async ({
     url.searchParams,
   );
   if (status === 303)
-    return response(status, null, returnTo ?? "/admin", cookies);
+    return response(status, null, returnTo ?? "/orgs", cookies);
   return response(
     status,
     status === 403
-      ? "Access denied. Use an approved WorkOS account or accept an environment invite."
-      : "Couldn't sign in. Return to /admin to try again.",
+      ? "Access denied. Try again or use another account."
+      : "Couldn't sign in. Return to /orgs to try again.",
     undefined,
     cookies,
   );

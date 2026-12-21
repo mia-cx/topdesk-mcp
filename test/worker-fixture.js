@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { Miniflare, Response } from "miniflare";
+
+export const origin = "https://fixture.invalid";
+export const env = {
+  WORKOS_API_KEY: "sk_test_fixture",
+  WORKOS_CLIENT_ID: "client_fixture",
+  WORKOS_REDIRECT_URI: origin + "/auth/callback",
+  WORKOS_COOKIE_PASSWORD: "0123456789abcdef0123456789abcdef",
+  TOPDESK_STORAGE_PASSWORD: "fedcba9876543210fedcba9876543210"
+};
+
+/**
+ * In-memory WorkOS: users sign in with their key as the authorization code.
+ * `memberships` and `invitations` are exposed so tests can accept invites.
+ */
+export function fakeWorkos(users) {
+  const organizations = new Map();
+  const memberships = new Map();
+  const invitations = new Map();
+  let nextId = 0;
+  const id = prefix => prefix + "_" + String(++nextId).padStart(4, "0");
+  const membership = (organization_id, user_id, role = "member") => {
+    const record = { id: id("om"), organization_id, user_id, status: "active", role: { slug: role } };
+    memberships.set(record.id, record);
+    return record;
+  };
+
+  async function handle(request, url) {
+    const { method } = request;
+    if (url.pathname === "/user_management/authenticate") {
+      const { code } = await request.json();
+      return users[code] ? Response.json({ user: users[code] }) : new Response(null, { status: 400 });
+    }
+    assert.equal(request.headers.get("authorization"), "Bearer " + env.WORKOS_API_KEY);
+    const [area, resource, recordId, action] = url.pathname.slice(1).split("/");
+    const body = method === "POST" || method === "PUT" ? await request.json().catch(() => ({})) : null;
+    if (area === "organizations") {
+      if (method === "POST") {
+        const org = { id: id("org"), name: body.name };
+        organizations.set(org.id, org);
+        return Response.json(org);
+      }
+      const org = organizations.get(resource);
+      if (!org) return new Response(null, { status: 404 });
+      if (method === "PUT") return Response.json(Object.assign(org, { name: body.name }));
+      if (method === "DELETE") {
+        organizations.delete(resource);
+        for (const member of memberships.values()) {
+          if (member.organization_id === resource) memberships.delete(member.id);
+        }
+        return new Response(null, { status: 204 });
+      }
+    }
+    if (resource === "organization_memberships") {
+      if (method === "POST") {
+        assert.ok(organizations.has(body.organization_id));
+        return Response.json(membership(body.organization_id, body.user_id, body.role_slug));
+      }
+      if (method === "PUT") {
+        const member = memberships.get(recordId);
+        member.role = { slug: body.role_slug };
+        return Response.json(member);
+      }
+      if (method === "DELETE") {
+        assert.ok(memberships.delete(recordId));
+        return new Response(null, { status: 204 });
+      }
+      const data = [...memberships.values()].map(member => ({
+        ...member, organization_name: organizations.get(member.organization_id)?.name
+      })).filter(member => ["user_id", "organization_id"]
+        .every(key => !url.searchParams.has(key) || url.searchParams.get(key) === member[key]));
+      return Response.json({ data, list_metadata: {} });
+    }
+    if (resource === "users") return Response.json(Object.values(users).find(user => user.id === recordId));
+    if (resource === "invitations") {
+      if (action === "revoke") {
+        invitations.get(recordId).state = "revoked";
+        return Response.json(invitations.get(recordId));
+      }
+      if (method === "POST") {
+        const invitation = { ...body, id: id("invitation"), state: "pending" };
+        invitations.set(invitation.id, invitation);
+        return Response.json(invitation);
+      }
+      return Response.json({ data: [...invitations.values()]
+        .filter(invite => invite.organization_id === url.searchParams.get("organization_id")) });
+    }
+    assert.fail("Unexpected WorkOS request: " + method + " " + url.href);
+  }
+
+  return {
+    organizations, memberships, invitations, handle,
+    /** Accepts a pending invite the way AuthKit would. */
+    accept(email) {
+      const invitation = [...invitations.values()].find(invite => invite.email === email && invite.state === "pending");
+      const user = Object.values(users).find(candidate => candidate.email === email);
+      invitation.state = "accepted";
+      return membership(invitation.organization_id, user.id, invitation.role_slug);
+    }
+  };
+}
+
+/** Runs the built Worker with WorkOS faked and every other outbound request sent to `topdesk`. */
+export function startWorker(t, workos, topdesk) {
+  const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
+  const modules = { "worker.js": { type: "esm", contents: readFileSync(".scratch/dist/worker.js", "utf8") } };
+  for (const file of readdirSync(".scratch/dist")) {
+    if (file.endsWith(".gz")) modules[file] = { type: "data", contents: readFileSync(".scratch/dist/" + file) };
+  }
+  const values = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, { type: "text", value }]));
+  const runtime = new Miniflare({
+    workers: [{
+      config: {
+        name: config.name,
+        compatibilityDate: config.compatibility_date,
+        compatibilityFlags: config.compatibility_flags,
+        manifest: { mainModule: "worker.js", modules },
+        exports: { TopdeskConnection: { type: "durable-object", storage: "sqlite" } },
+        env: {
+          ...values,
+          TOPDESK_CONNECTIONS: { type: "durable-object", worker: config.name, exportName: "TopdeskConnection" }
+        }
+      },
+      dev: {
+        outboundService: {
+          type: "fetcher",
+          handler(request) {
+            const url = new URL(request.url);
+            return url.origin === "https://api.workos.com" ? workos.handle(request, url) : topdesk(request, url);
+          }
+        }
+      }
+    }]
+  });
+  t.after(() => runtime.dispose());
+
+  const request = (path, options = {}) => runtime.dispatchFetch(origin + path, { redirect: "manual", ...options });
+  const cookie = (response, name) => response.headers.getSetCookie()
+    .find(value => value.startsWith(name + "="))?.split(";")[0];
+
+  return {
+    runtime,
+    request,
+    cookie,
+    /** Signs in through AuthKit and returns the session cookie and where the callback redirects. */
+    async signIn(code, next) {
+      const start = await request("/auth/login" + (next ? "?next=" + next : ""));
+      const state = new URL(start.headers.get("location")).searchParams.get("state");
+      const callback = await request("/auth/callback?code=" + code + "&state=" + state, {
+        headers: { Cookie: cookie(start, "__Host-topdesk-flow") }
+      });
+      assert.equal(callback.status, 303);
+      return { session: cookie(callback, "__Host-topdesk-session"), location: callback.headers.get("location") };
+    },
+    /** Submits a dashboard form as the signed-in user. */
+    post(path, session, fields, from = origin) {
+      return request(path, {
+        method: "POST",
+        headers: { Accept: "text/html", Origin: from, Cookie: session ?? "" },
+        body: new URLSearchParams(fields)
+      });
+    },
+    async page(path, session) {
+      const response = await request(path, { headers: { Cookie: session } });
+      return { status: response.status, html: await response.text() };
+    }
+  };
+}

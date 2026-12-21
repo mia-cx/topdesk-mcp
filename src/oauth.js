@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { orgStore, storageReady } from "./worker-connections.js";
-import { adminSession, listUserMemberships, orgId as orgIdPattern } from "./workos.js";
+import { clientConfig, environmentId, orgStore, storageReady } from "./worker-connections.js";
+import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
 
 const flowCookie = "__Host-topdesk-oauth";
 const topdeskConnectCookie = "__Host-topdesk-connect";
@@ -366,7 +366,13 @@ export async function validateAuthorizeRequest(env, url) {
   };
 }
 
-export async function issueAuthorizationCode(env, flow, userId, orgId) {
+
+/**
+ * Issues a one-time code for the chosen environment, bound to the credential version the user
+ * approved and, when delegated, to the TOPdesk session connected at approval. `grant.checkedAt`
+ * is when membership was read, so a removal after that check still revokes the grant.
+ */
+export async function issueAuthorizationCode(env, flow, userId, grant) {
   const code = randomToken();
   const codeHash = base64url(await digest(code));
   const expiresAt = Date.now() + authCodeMaxAge * 1000;
@@ -377,26 +383,33 @@ export async function issueAuthorizationCode(env, flow, userId, orgId) {
     resource: flow.resource,
     scope: flow.scope || defaultScope,
     userId,
-    orgId
+    orgId: grant.orgId,
+    envId: grant.envId,
+    version: grant.version,
+    sessionId: grant.sessionId,
+    issuedAt: grant.checkedAt
   });
   await codeStore(env, codeHash).saveOAuthCode(sealedRecord, expiresAt);
   return code;
 }
 
-export async function startTopdeskConnect(env, userId, orgId, origin) {
-  const creds = await orgStore(env, orgId).getOrgCredentials(orgId);
-  if (!creds) return null;
+/** Starts a member's TOPdesk sign-in for a delegated environment. */
+export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
+  const credentials = await orgStore(env, orgId).credentials(envId);
+  if (credentials?.mode !== "delegated") return null;
   const state = randomToken();
   const cookieValue = await seal(env.TOPDESK_STORAGE_PASSWORD, topdeskConnectCookie, {
     userId,
     orgId,
+    envId,
+    version: credentials.version,
     state,
     expires: Date.now() + flowMaxAge * 1000
   });
-  const authorizeUrl = new URL("/services/oauth/authorize", creds.TOPDESK_URL);
+  const authorizeUrl = new URL("/services/oauth/authorize", credentials.url);
   authorizeUrl.search = new URLSearchParams({
     response_type: "code",
-    client_id: creds.TOPDESK_CLIENT_ID,
+    client_id: credentials.id,
     redirect_uri: origin + "/oauth/callback",
     state
   }).toString();
@@ -409,79 +422,68 @@ function clampLifetime(expiresIn) {
     : accessTokenMaxAge;
 }
 
-export async function handleOAuthCallback(request, env, url) {
-  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  const clearCookie = formatCookie(topdeskConnectCookie, "", 0);
-  const redirectAdmin = (query = "") => new Response(null, {
-    status: 303,
-    headers: {
-      Location: "/admin" + query,
-      "Set-Cookie": clearCookie,
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "same-origin"
-    }
-  });
-  if (!storageReady(env)) return redirectAdmin("?topdesk=error");
-  const session = await adminSession(request, env);
-  const flow = await open(env.TOPDESK_STORAGE_PASSWORD, topdeskConnectCookie, readCookie(request, topdeskConnectCookie));
-  const state = url.searchParams.get("state");
-  if (!session || !flow || flow.expires <= Date.now() || flow.userId !== session.user || !state || state !== flow.state) {
-    return redirectAdmin("?topdesk=error");
-  }
-  const upstreamError = url.searchParams.get("error");
-  const upstreamCode = url.searchParams.get("code");
-  if (upstreamError || !upstreamCode) {
-    return redirectAdmin(upstreamError === "access_denied" ? "?topdesk=denied" : "?topdesk=error");
-  }
-  if (!orgIdPattern.test(flow.orgId)) return redirectAdmin("?topdesk=error");
+async function exchangeTopdeskToken(credentials, params) {
   try {
-    const memberships = await listUserMemberships(env, session.user);
-    if (!memberships.some(member => member.organization_id === flow.orgId)) {
-      return redirectAdmin("?topdesk=error");
-    }
-  } catch {
-    return redirectAdmin("?topdesk=error");
-  }
-  const creds = await orgStore(env, flow.orgId).getOrgCredentials(flow.orgId);
-  if (!creds) return redirectAdmin("?topdesk=error");
-
-  let tokenResponse;
-  try {
-    tokenResponse = await fetch(new URL("/oauth/token", creds.TOPDESK_URL), {
+    const response = await fetch(new URL("/oauth/token", credentials.url), {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(10000),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code: upstreamCode,
-        redirect_uri: url.origin + "/oauth/callback",
-        client_id: creds.TOPDESK_CLIENT_ID,
-        client_secret: creds.TOPDESK_CLIENT_SECRET
-      })
+      body: new URLSearchParams({ ...params, client_id: credentials.id, client_secret: credentials.secret })
     });
+    const data = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, data };
   } catch {
-    return redirectAdmin("?topdesk=error");
+    return { ok: false, status: 0, data: null };
   }
-  if (!tokenResponse.ok) return redirectAdmin("?topdesk=error");
-  let tokenData;
-  try {
-    tokenData = await tokenResponse.json();
-  } catch {
-    return redirectAdmin("?topdesk=error");
-  }
-  if (typeof tokenData?.access_token !== "string" || !tokenData.access_token) {
-    return redirectAdmin("?topdesk=error");
-  }
-  const expiresAt = Date.now() + clampLifetime(Number(tokenData.expires_in)) * 1000;
-  const saved = await orgStore(env, flow.orgId).saveUserToken(flow.orgId, session.user, {
-    sessionId: randomToken(),
-    accessToken: tokenData.access_token,
-    refreshToken: typeof tokenData.refresh_token === "string" && tokenData.refresh_token ? tokenData.refresh_token : null,
-    expiresAt,
-    tenantUrl: creds.TOPDESK_URL
+}
+
+export async function handleOAuthCallback(request, env, url) {
+  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+  const flow = storageReady(env)
+    ? await open(env.TOPDESK_STORAGE_PASSWORD, topdeskConnectCookie, readCookie(request, topdeskConnectCookie))
+    : null;
+  const validFlow = flow?.expires > Date.now() && orgIdPattern.test(flow.orgId) && environmentId.test(flow.envId);
+  const back = (query) => new Response(null, {
+    status: 303,
+    headers: {
+      Location: (validFlow ? "/orgs/" + flow.orgId : "/orgs") + query,
+      "Set-Cookie": formatCookie(topdeskConnectCookie, "", 0),
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "same-origin"
+    }
   });
-  return redirectAdmin(saved ? "?connected=" + encodeURIComponent(flow.orgId) : "?topdesk=error");
+  const session = validFlow && await userSession(request, env);
+  const state = url.searchParams.get("state");
+  if (!session || flow.userId !== session.user || !state || state !== flow.state) return back("?topdesk=error");
+  const upstreamError = url.searchParams.get("error");
+  const upstreamCode = url.searchParams.get("code");
+  if (upstreamError || !upstreamCode) {
+    return back(upstreamError === "access_denied" ? "?topdesk=denied" : "?topdesk=error");
+  }
+  try {
+    if (!await getMembership(env, session.user, flow.orgId)) return back("?topdesk=error");
+  } catch {
+    return back("?topdesk=error");
+  }
+  const store = orgStore(env, flow.orgId);
+  const credentials = await store.credentials(flow.envId);
+  if (credentials?.mode !== "delegated") return back("?topdesk=error");
+  const { ok, data } = await exchangeTopdeskToken(credentials, {
+    grant_type: "authorization_code",
+    code: upstreamCode,
+    redirect_uri: url.origin + "/oauth/callback"
+  });
+  if (!ok || typeof data?.access_token !== "string" || !data.access_token) return back("?topdesk=error");
+  // Saving checks the version again, so credentials changed mid-exchange discard this session.
+  const saved = await store.saveUserToken(flow.envId, session.user, flow.version, {
+    sessionId: randomToken(),
+    accessToken: data.access_token,
+    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,
+    expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
+    tenantUrl: credentials.url
+  });
+  return back(saved ? "?connected=" + flow.envId : "?topdesk=error");
 }
 
 function parseBasicAuth(header) {
@@ -518,35 +520,57 @@ async function authenticateClient(request, params, env, origin) {
   return client;
 }
 
-async function issueMcpTokens(env, { clientId, userId, orgId, sessionId, scope, resource, includeRefresh }) {
+async function issueMcpTokens(env, { clientId, scope, resource, includeRefresh, ...grant }) {
   const now = Date.now();
-  const accessToken = accessTokenPrefix + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", {
-    clientId,
-    userId,
-    orgId,
-    sessionId,
-    scope: scope || defaultScope,
-    resource: resource || "",
-    exp: now + accessTokenMaxAge * 1000
-  });
+  const claims = { clientId, ...grant, scope: scope || defaultScope, resource: resource || "" };
   const payload = {
-    access_token: accessToken,
+    access_token: accessTokenPrefix + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", {
+      ...claims, exp: now + accessTokenMaxAge * 1000
+    }),
     token_type: "Bearer",
     expires_in: accessTokenMaxAge,
-    scope: scope || defaultScope
+    scope: claims.scope
   };
   if (includeRefresh) {
     payload.refresh_token = refreshTokenPrefix + await seal(env.TOPDESK_STORAGE_PASSWORD, "mcp-refresh", {
-      clientId,
-      userId,
-      orgId,
-      sessionId,
-      scope: scope || defaultScope,
-      resource: resource || "",
-      exp: now + refreshTokenMaxAge * 1000
+      ...claims, exp: now + refreshTokenMaxAge * 1000
     });
   }
   return json(payload);
+}
+
+/**
+ * Checks that a grant still holds: the environment exists with the same credential version and,
+ * when delegated, the member's TOPdesk session is live (refreshing it if needed).
+ * Returns the TOPdesk client config and the session the grant is bound to, or null.
+ */
+async function liveGrant(env, { orgId, envId, userId, version, issuedAt, sessionId = null }) {
+  if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
+  const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt);
+  if (!credentials || credentials.version !== version) return null;
+  if (credentials.mode === "standalone") return { config: clientConfig(credentials), sessionId: null };
+  const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
+  if (!userToken) return null;
+  return {
+    config: { TOPDESK_URL: userToken.tenantUrl, TOPDESK_BEARER_TOKEN: userToken.accessToken },
+    sessionId: userToken.sessionId
+  };
+}
+
+/**
+ * Before issuing tokens, confirms with WorkOS that the user is still a member, then checks the
+ * grant itself. Returns `{ grant }` or `{ error }` with the OAuth error response.
+ */
+async function memberGrant(env, record) {
+  try {
+    if (!await getMembership(env, record.userId, record.orgId)) {
+      return { error: oauthError("invalid_grant", "User is no longer a member of this organisation") };
+    }
+  } catch {
+    return { error: oauthError("server_error", "Failed to verify membership", 502) };
+  }
+  const grant = await liveGrant(env, record);
+  return grant ? { grant } : { error: oauthError("invalid_grant", "TOPdesk connection is no longer active") };
 }
 
 export async function handleToken(request, env, url) {
@@ -595,15 +619,16 @@ export async function handleToken(request, env, url) {
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       return oauthError("invalid_grant", "PKCE verification failed");
     }
-    const userToken = await resolveLiveUserTopdeskToken(env, record.orgId, record.userId);
-    if (!userToken) {
-      return oauthError("invalid_grant", "TOPdesk connection is no longer active");
-    }
+    const { grant, error } = await memberGrant(env, record);
+    if (error) return error;
     return issueMcpTokens(env, {
       clientId: client.clientId,
       userId: record.userId,
       orgId: record.orgId,
-      sessionId: userToken.sessionId,
+      envId: record.envId,
+      version: record.version,
+      issuedAt: record.issuedAt,
+      sessionId: grant.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
       includeRefresh: client.grantTypes.includes("refresh_token")
@@ -626,26 +651,19 @@ export async function handleToken(request, env, url) {
     if (resource && record.resource && resource !== record.resource) {
       return oauthError("invalid_target", "Resource mismatch");
     }
-    if (!orgIdPattern.test(record.orgId)) {
-      return oauthError("invalid_grant", "Environment is no longer active");
+    if (resource && !isValidResource(resource, url.origin)) {
+      return oauthError("invalid_target", "Invalid resource");
     }
-    try {
-      const memberships = await listUserMemberships(env, record.userId);
-      if (!memberships.some(member => member.organization_id === record.orgId)) {
-        return oauthError("invalid_grant", "User is no longer a member of this environment");
-      }
-    } catch {
-      return oauthError("server_error", "Failed to verify membership", 502);
-    }
-    const userToken = await resolveLiveUserTopdeskToken(env, record.orgId, record.userId, record.sessionId);
-    if (!userToken) {
-      return oauthError("invalid_grant", "TOPdesk connection is no longer active");
-    }
+    const { grant, error } = await memberGrant(env, record);
+    if (error) return error;
     return issueMcpTokens(env, {
       clientId: client.clientId,
       userId: record.userId,
       orgId: record.orgId,
-      sessionId: userToken.sessionId,
+      envId: record.envId,
+      version: record.version,
+      issuedAt: record.issuedAt,
+      sessionId: grant.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
       includeRefresh: true
@@ -655,44 +673,20 @@ export async function handleToken(request, env, url) {
   return oauthError("unsupported_grant_type", "Supported grant_types: authorization_code, refresh_token");
 }
 
-async function refreshUserTopdeskToken(env, orgId, userId, current) {
+async function refreshUserTopdeskToken(store, credentials, userId, current) {
   if (!current.refreshToken) {
-    if (current.expiresAt <= Date.now()) await orgStore(env, orgId).deleteUserToken(userId, current.sessionId);
+    if (current.expiresAt <= Date.now()) await store.deleteUserToken(credentials.envId, userId, current.sessionId);
     return null;
   }
-  const creds = await orgStore(env, orgId).getOrgCredentials(orgId);
-  if (!creds || creds.TOPDESK_URL !== current.tenantUrl) return null;
-  let response;
-  try {
-    response = await fetch(new URL("/oauth/token", creds.TOPDESK_URL), {
-      method: "POST",
-      redirect: "manual",
-      signal: AbortSignal.timeout(10000),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: current.refreshToken,
-        client_id: creds.TOPDESK_CLIENT_ID,
-        client_secret: creds.TOPDESK_CLIENT_SECRET
-      })
-    });
-  } catch {
-    return null;
-  }
-  if (!response.ok) {
-    if (response.status === 400 || response.status === 401) {
-      let err;
-      try { err = await response.json(); } catch {}
-      if (err?.error === "invalid_grant") {
-        await orgStore(env, orgId).deleteUserToken(userId, current.sessionId);
-      }
+  if (credentials.url !== current.tenantUrl) return null;
+  const { ok, status, data } = await exchangeTopdeskToken(credentials, {
+    grant_type: "refresh_token",
+    refresh_token: current.refreshToken
+  });
+  if (!ok) {
+    if ((status === 400 || status === 401) && data?.error === "invalid_grant") {
+      await store.deleteUserToken(credentials.envId, userId, current.sessionId);
     }
-    return null;
-  }
-  let data;
-  try {
-    data = await response.json();
-  } catch {
     return null;
   }
   if (typeof data?.access_token !== "string" || !data.access_token) return null;
@@ -701,26 +695,22 @@ async function refreshUserTopdeskToken(env, orgId, userId, current) {
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : current.refreshToken,
     expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
-    tenantUrl: creds.TOPDESK_URL
+    tenantUrl: credentials.url
   };
-  const saved = await orgStore(env, orgId).updateUserToken(orgId, userId, current.sessionId, updated);
+  const saved = await store.updateUserToken(credentials.envId, userId, current.sessionId, updated);
   return saved ? updated : null;
 }
 
-async function resolveLiveUserTopdeskToken(env, orgId, userId, expectedSessionId = null) {
-  let userToken = await orgStore(env, orgId).getUserToken(orgId, userId);
+async function liveUserTopdeskToken(env, orgId, credentials, userId, expectedSessionId) {
+  const store = orgStore(env, orgId);
+  const userToken = await store.getUserToken(credentials.envId, userId);
   if (!userToken || typeof userToken.accessToken !== "string" ||
     typeof userToken.tenantUrl !== "string" || typeof userToken.sessionId !== "string") {
     return null;
   }
-  if (expectedSessionId !== null && userToken.sessionId !== expectedSessionId) {
-    return null;
-  }
-  if (userToken.expiresAt <= Date.now() + topdeskRefreshLeewayMs) {
-    userToken = await refreshUserTopdeskToken(env, orgId, userId, userToken);
-    if (!userToken) return null;
-  }
-  return userToken;
+  if (expectedSessionId !== null && userToken.sessionId !== expectedSessionId) return null;
+  if (userToken.expiresAt > Date.now() + topdeskRefreshLeewayMs) return userToken;
+  return refreshUserTopdeskToken(store, credentials, userId, userToken);
 }
 
 export async function verifyAccessToken(env, authorizationHeader) {
@@ -730,14 +720,7 @@ export async function verifyAccessToken(env, authorizationHeader) {
   const token = match[1].trim();
   if (!token.startsWith(accessTokenPrefix)) return null;
   const data = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", token.slice(accessTokenPrefix.length));
-  if (!data || data.exp <= Date.now() || !orgIdPattern.test(data.orgId) ||
-    typeof data.userId !== "string" || typeof data.sessionId !== "string") {
-    return null;
-  }
-  const userToken = await resolveLiveUserTopdeskToken(env, data.orgId, data.userId, data.sessionId);
-  if (!userToken) return null;
-  return {
-    TOPDESK_URL: userToken.tenantUrl,
-    TOPDESK_BEARER_TOKEN: userToken.accessToken
-  };
+  if (!data || data.exp <= Date.now()) return null;
+  const grant = await liveGrant(env, data);
+  return grant && grant.sessionId === data.sessionId ? grant.config : null;
 }

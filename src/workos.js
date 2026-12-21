@@ -1,7 +1,7 @@
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 
 const flowCookie = "__Host-topdesk-flow";
-const sessionCookie = "__Host-topdesk-admin";
+const sessionCookie = "__Host-topdesk-session";
 const api = "https://api.workos.com/";
 const workos = api + "user_management/";
 const userId = /^user_[a-z0-9]{1,64}$/i;
@@ -35,26 +35,55 @@ async function list(env, path, filters) {
   } while (true);
 }
 
+/** Membership roles defined in the WorkOS environment. Admins manage an organisation; members use it. */
+export const roles = ["admin", "member"];
+
 export function createOrganization(env, name) {
   return workosRequest(env, "organizations", { method: "POST", body: { name } });
+}
+
+export function renameOrganization(env, id, name) {
+  return workosRequest(env, "organizations/" + encodeURIComponent(id), { method: "PUT", body: { name } });
 }
 
 export function deleteOrganization(env, id) {
   return workosRequest(env, "organizations/" + encodeURIComponent(id), { method: "DELETE", allowMissing: true });
 }
 
-export function createMembership(env, organizationId, userId) {
-  return workosRequest(env, memberships, { method: "POST", body: { organization_id: organizationId, user_id: userId } });
+export function createMembership(env, organizationId, userId, role) {
+  return workosRequest(env, memberships, {
+    method: "POST", body: { organization_id: organizationId, user_id: userId, role_slug: role }
+  });
 }
 
-export async function listUserMemberships(env, userId) {
-  const data = await list(env, memberships, { user_id: userId, statuses: "active" });
-  return data.filter(member => member.status === "active" && member.user_id === userId);
+export function updateMembershipRole(env, membershipId, role) {
+  return workosRequest(env, memberships + "/" + encodeURIComponent(membershipId), {
+    method: "PUT", body: { role_slug: role }
+  });
 }
 
-export async function listOrgMemberships(env, organizationId) {
-  const data = await list(env, memberships, { organization_id: organizationId, statuses: "active" });
-  return data.filter(member => member.status === "active" && member.organization_id === organizationId);
+/** Active memberships matching `filters`, each with a `role` of "admin" or "member". */
+async function activeMemberships(env, filters) {
+  const data = await list(env, memberships, { ...filters, statuses: "active" });
+  return data
+    .filter(member => member.status === "active" &&
+      Object.entries(filters).every(([key, value]) => member[key] === value))
+    .map(member => ({ ...member, role: member.role?.slug === "admin" ? "admin" : "member" }));
+}
+
+export function listUserMemberships(env, userId) {
+  return activeMemberships(env, { user_id: userId });
+}
+
+export function listOrgMemberships(env, organizationId) {
+  return activeMemberships(env, { organization_id: organizationId });
+}
+
+/** The user's active membership in one organisation, or null. */
+export async function getMembership(env, userId, organizationId) {
+  if (!orgId.test(organizationId ?? "")) return null;
+  const [member] = await activeMemberships(env, { user_id: userId, organization_id: organizationId });
+  return member ?? null;
 }
 
 export function deleteMembership(env, membershipId) {
@@ -69,9 +98,9 @@ export async function getUser(env, userId) {
   }
 }
 
-export function sendInvitation(env, organizationId, email, inviterUserId) {
+export function sendInvitation(env, organizationId, email, inviterUserId, role) {
   return workosRequest(env, invitations, {
-    method: "POST", body: { email, organization_id: organizationId, inviter_user_id: inviterUserId }
+    method: "POST", body: { email, organization_id: organizationId, inviter_user_id: inviterUserId, role_slug: role }
   });
 }
 
@@ -82,11 +111,6 @@ export async function listInvitations(env, organizationId) {
 
 export function revokeInvitation(env, invitationId) {
   return workosRequest(env, invitations + "/" + encodeURIComponent(invitationId) + "/revoke", { method: "POST" });
-}
-
-export function isAdmin(env, id) {
-  return typeof id === "string" && userId.test(id) &&
-    (env.WORKOS_ADMIN_USER_IDS ?? "").split(",").some(value => value.trim() === id);
 }
 
 export function authReady(env, origin) {
@@ -115,8 +139,8 @@ async function issue(env, name, data, maxAge) {
   return cookie(name, value, maxAge);
 }
 
-export async function startSignIn(env, returnTo = "/admin") {
-  const safeReturnTo = returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/admin";
+export async function startSignIn(env, returnTo = "/orgs") {
+  const safeReturnTo = returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/orgs";
   const state = randomToken();
   const verifier = randomToken();
   const url = new URL(workos + "authorize");
@@ -156,11 +180,11 @@ export async function finishSignIn(request, env, params) {
   cookies.push(await issue(env, sessionCookie, {
     user: user.id, email: typeof user.email === "string" ? user.email.toLowerCase() : null
   }, 3600));
-  const returnTo = flow.returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/admin";
+  const returnTo = flow.returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/orgs";
   return { status: 303, cookies, returnTo };
 }
 
-export async function adminSession(request, env) {
+export async function userSession(request, env) {
   const session = await read(request, env, sessionCookie);
   return typeof session?.user === "string" && userId.test(session.user) ? session : null;
 }

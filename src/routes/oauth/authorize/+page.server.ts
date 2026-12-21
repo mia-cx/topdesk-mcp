@@ -7,12 +7,12 @@ import {
   sealOAuthFlow,
   validateAuthorizeRequest,
 } from "../../../oauth.js";
+import type { Membership } from "$lib/server/dashboard";
 import { orgStore, storageReady } from "../../../worker-connections.js";
 import {
-  adminSession,
+  userSession,
   authReady,
   listUserMemberships,
-  orgId,
 } from "../../../workos.js";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -24,34 +24,43 @@ const flowCookieOptions = {
   maxAge: 600,
 };
 
+/**
+ * Every environment in the user's organisations. `ready` means MCP can act right away:
+ * standalone environments always, delegated ones once the user connected TOPdesk.
+ * `key` includes the credential version, so approving after an admin changed the
+ * environment fails instead of granting access to credentials the user never saw.
+ */
 async function environmentsForUser(env: Record<string, unknown>, user: string) {
-  const memberships = await listUserMemberships(env, user);
-  const keys = new Set(
-    memberships.map((membership) => membership.organization_id as string),
+  const memberships: Membership[] = await listUserMemberships(env, user);
+  const perOrg = await Promise.all(
+    memberships.map(async ({ organization_id: orgId, organization_name }) => {
+      const store = orgStore(env, orgId);
+      const [environments, connected]: [
+        { envId: string; url: string; mode: string; version: string }[],
+        string[],
+      ] = await Promise.all([
+        store.listEnvironments(),
+        store.connectedEnvironments(user),
+      ]);
+      return environments.map(({ envId, url, mode, version }) => ({
+        key: [orgId, envId, version].join("/"),
+        orgId,
+        envId,
+        mode,
+        version,
+        organisation: organization_name,
+        url,
+        ready: mode === "standalone" || connected.includes(envId),
+      }));
+    }),
   );
-  const environments = await Promise.all(
-    [...keys]
-      .filter((key) => orgId.test(key))
-      .map(async (key) => {
-        const store = orgStore(env, key);
-        const [org, connected] = await Promise.all([
-          store.getOrg(),
-          store.hasUserToken(user),
-        ]);
-        return org
-          ? {
-              key: org.orgId as string,
-              url: org.url as string,
-              connected: Boolean(connected),
-            }
-          : null;
-      }),
-  );
-  return environments
-    .filter((item): item is { key: string; url: string; connected: boolean } =>
-      Boolean(item),
-    )
-    .sort((a, b) => a.url.localeCompare(b.url));
+  return perOrg
+    .flat()
+    .sort(
+      (a, b) =>
+        a.organisation.localeCompare(b.organisation) ||
+        a.url.localeCompare(b.url),
+    );
 }
 
 export const load: PageServerLoad = async (event) => {
@@ -86,20 +95,19 @@ export const load: PageServerLoad = async (event) => {
     }
   }
 
-  const session = await adminSession(event.request, env);
+  const session = await userSession(event.request, env);
   if (!session) {
     redirect(303, "/auth/login?next=/oauth/authorize");
   }
 
   const environments = await environmentsForUser(env, session.user);
-  const firstConnected = environments.find((item) => item.connected);
 
   return {
     clientName: flow.clientName as string,
     nonce: flow.nonce as string,
     email: (session.email as string | null) ?? null,
     environments,
-    selectedOrgId: firstConnected?.key ?? "",
+    selected: environments.find((item) => item.ready)?.key ?? "",
   };
 };
 
@@ -109,7 +117,7 @@ export const actions = {
       error(403, "Submit the form from this site.");
     }
     const env = event.platform?.env ?? {};
-    const session = await adminSession(event.request, env);
+    const session = await userSession(event.request, env);
     if (!session) {
       redirect(303, "/auth/login?next=/oauth/authorize");
     }
@@ -137,32 +145,37 @@ export const actions = {
         }),
       );
     }
-    const selected = form.get("orgId");
-    const chosenOrgId = typeof selected === "string" ? selected : "";
-    if (!orgId.test(chosenOrgId)) {
-      return fail(400, {
-        message: "Choose a connected TOPdesk environment to authorize.",
-      });
-    }
+    const checkedAt = Date.now();
     const environments = await environmentsForUser(env, session.user);
-    const match = environments.find((item) => item.key === chosenOrgId);
+    const match = environments.find(
+      (item) => item.key === form.get("environment"),
+    );
     if (!match) {
-      return fail(404, {
-        message: "That TOPdesk environment is not available for your account.",
+      return fail(409, {
+        message:
+          "That TOPdesk environment changed or isn’t available. Choose again.",
       });
     }
-    if (!match.connected) {
+    const topdeskSession =
+      match.mode === "delegated"
+        ? await orgStore(env, match.orgId).getUserToken(
+            match.envId,
+            session.user,
+          )
+        : null;
+    if (match.mode === "delegated" && !topdeskSession) {
       return fail(400, {
         message:
           "Connect your TOPdesk account for this environment on the dashboard first.",
       });
     }
-    const code = await issueAuthorizationCode(
-      env,
-      flow,
-      session.user,
-      chosenOrgId,
-    );
+    const code = await issueAuthorizationCode(env, flow, session.user, {
+      orgId: match.orgId,
+      envId: match.envId,
+      version: match.version,
+      sessionId: topdeskSession?.sessionId ?? null,
+      checkedAt,
+    });
     event.cookies.delete(oauthFlowCookieName, {
       path: "/",
       secure: true,

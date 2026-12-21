@@ -1,0 +1,57 @@
+import { error, redirect, type RequestEvent } from "@sveltejs/kit";
+import { storageReady } from "../../worker-connections.js";
+import { authReady, getMembership, userSession } from "../../workos.js";
+
+type Env = Record<string, any>;
+export type Role = "admin" | "member";
+export type Membership = {
+  id: string;
+  role: Role;
+  user_id: string;
+  organization_id: string;
+  organization_name: string;
+};
+
+/** The platform env when WorkOS sign-in and storage are configured, else null. */
+export function dashboardEnv(event: RequestEvent): Env | null {
+  const env = event.platform?.env ?? {};
+  return authReady(env, event.url.origin) && storageReady(env) ? env : null;
+}
+
+/** The signed-in user, or a redirect to the organisations page that offers sign-in. */
+export async function signedIn(event: RequestEvent) {
+  const env = dashboardEnv(event);
+  const session = env && (await userSession(event.request, env));
+  if (!env || !session) redirect(303, "/orgs");
+  return { env, user: session.user as string };
+}
+
+/** Like `signedIn`, for form actions: rejects cross-site posts and expired sessions. */
+export async function actor(event: RequestEvent) {
+  if (event.request.headers.get("Origin") !== event.url.origin)
+    error(403, "Submit the form from this site.");
+  const env = dashboardEnv(event);
+  if (!env) error(503, "Dashboard setup unavailable");
+  const session = await userSession(event.request, env);
+  if (!session) error(401, "Sign in again to continue.");
+  return { env, user: session.user as string };
+}
+
+/** The user's membership in the route's organisation; 404 for everyone else. */
+export async function membership(
+  env: Env,
+  user: string,
+  orgId: string,
+): Promise<Membership> {
+  const member = await getMembership(env, user, orgId);
+  if (!member) error(404, "Organisation not found.");
+  return member;
+}
+
+/** Like `membership`, but only admins may continue. */
+export async function adminMembership(env: Env, user: string, orgId: string) {
+  const member = await membership(env, user, orgId);
+  if (member.role !== "admin")
+    error(403, "Only organisation admins can do that.");
+  return member;
+}

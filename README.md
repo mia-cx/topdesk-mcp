@@ -17,11 +17,16 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 
 Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection instructions.
 
-**Connect with OAuth (CIMD or DCR).** Everyone uses a WorkOS account to access the hosted MCP. Sign in on the [dashboard](https://topdesk.mcp.mia.cx/admin) with WorkOS, connect your TOPdesk account for your environment, then point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in with WorkOS when prompted and choose your connected TOPdesk environment.
+**Set up an organisation.** Sign in on the [dashboard](https://topdesk.mcp.mia.cx/orgs) and create an organisation; you become its admin. Anyone can create as many organisations as they need. Admins invite people by email as admins or members, change roles, and add any number of TOPdesk environments. Each environment acts in one of two modes:
 
-**Connect with an admin-issued token.** Ask your administrator for the configuration for your TOPdesk environment and put the token in your MCP client's secret store. Your client uses the `X-Topdesk-Connection-Token` header; you don't need a TOPdesk OAuth client ID or secret.
+- **Operator-delegated.** Each member connects their own TOPdesk account on the dashboard, and MCP acts as that operator with their permissions. Enter the client ID and secret of a TOPdesk Connected Application, and register `https://topdesk.mcp.mia.cx/oauth/callback` (or `https://staging.topdesk.mcp.mia.cx/oauth/callback` for staging) as its redirect URI.
+- **Standalone.** Every member works as one TOPdesk API account. A TOPdesk administrator creates the account and its application password; enter its login name and application password.
 
-**Set up an environment as an admin.** Sign in to the dashboard (`/admin`) with an approved WorkOS account. Add the TOPdesk SaaS URL (for example, `https://example.topdesk.net`) and its client ID and secret. Register `https://topdesk.mcp.mia.cx/oauth/callback` (or `https://staging.topdesk.mcp.mia.cx/oauth/callback` for staging) as a redirect URI on the TOPdesk Connected Application so environment members can connect their TOPdesk account on the dashboard. Each environment is backed by a WorkOS Organization; only environment admins can configure OAuth credentials, and owners can use **Members** to invite team members by email. Copy the generated configuration if you need header-token access for clients without OAuth. Editing or deleting an environment revokes its token (and deleting an environment disconnects all member TOPdesk sessions). Saving does not test credentials; TOPdesk checks them on the first live request.
+Saving or deleting an environment signs out every MCP client connected to it, and removing a member revokes their access at once. Saving does not test credentials; TOPdesk checks them on the first live request.
+
+**Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For an operator-delegated environment, connect your TOPdesk account on the dashboard first.
+
+**Connect with a header token.** Adding or saving a standalone environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
 
 **Connect with your own headers.** This option does not require WorkOS.
 
@@ -183,20 +188,17 @@ Run `npm run test:stdio` to test the local server. For the full suite, use Node.
 
 Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
 
-### Configure hosted admin sign-in
+### Configure hosted sign-in
 
-1. In the [WorkOS dashboard](https://dashboard.workos.com/), set up **AuthKit**. Register the Worker URL ending in `/auth/callback` as a redirect URI (for example, `https://staging.topdesk.mcp.mia.cx/auth/callback`). If WorkOS asks for a sign-in endpoint, use the same origin ending in `/auth/login`. Set up your approved users and copy their WorkOS user IDs from **Users**.
-2. Configure the following bindings separately for the staging and production Workers. Set the API key and the two passwords as Cloudflare Worker secrets. Generate each password separately with `openssl rand -hex 32`.
+1. In the [WorkOS dashboard](https://dashboard.workos.com/), set up **AuthKit**. Register the Worker URL ending in `/auth/callback` as a redirect URI (for example, `https://staging.topdesk.mcp.mia.cx/auth/callback`). If WorkOS asks for a sign-in endpoint, use the same origin ending in `/auth/login`. Under **Roles**, keep the default `member` role and add an `admin` role.
+2. `WORKOS_CLIENT_ID` and `WORKOS_REDIRECT_URI` are set per environment under `vars` in `wrangler.jsonc`. Set the rest as Cloudflare Worker secrets for both the staging and production Workers. Generate each password separately with `openssl rand -hex 32`.
 
-   | Binding | Value |
+   | Secret | Value |
    | --- | --- |
-   | `WORKOS_CLIENT_ID` | AuthKit client ID for this WorkOS environment |
-   | `WORKOS_API_KEY` | WorkOS API key for the same environment |
-   | `WORKOS_REDIRECT_URI` | Exact registered callback URL for this Worker |
-   | `WORKOS_ADMIN_USER_IDS` | Comma-separated WorkOS user IDs allowed to manage connections; sign-up alone does not grant access |
-   | `WORKOS_COOKIE_PASSWORD` | Random secret of at least 32 characters to protect admin sessions |
+   | `WORKOS_API_KEY` | WorkOS API key for the same WorkOS environment as the client ID |
+   | `WORKOS_COOKIE_PASSWORD` | Random secret of at least 32 characters to protect dashboard sessions |
    | `TOPDESK_STORAGE_PASSWORD` | Separate random secret of at least 32 characters for TOPdesk credential encryption |
 
 3. For local development, copy `.dev.vars.example` to `.dev.vars.staging`, fill in the values from a WorkOS test environment, and register `http://localhost:8787/auth/callback` with WorkOS. Open `http://localhost:8787/` after starting `npm run dev`.
 
-The Worker stores each admin's OAuth secret using AES-GCM in a SQLite-backed Durable Object, and only stores a hash of the generated MCP token. The Durable Object migration is part of the Worker configuration. Changing the cookie password signs admins out. Changing or losing the storage password makes existing connections unreadable; each admin must save their credentials again. Without admin bindings, the home page and direct-header MCP connections remain available.
+Each organisation's environments live in its own SQLite-backed Durable Object. Credentials are encrypted with AES-GCM, and only a hash of each header token is stored. Changing the cookie password signs everyone out. Changing or losing the storage password makes stored credentials unreadable, and admins must save their environments again. Without these settings, the home page and direct-header MCP connections remain available.

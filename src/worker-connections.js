@@ -1,6 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { isAdmin, orgId } from "./workos.js";
+import { orgId } from "./workos.js";
+
+/** TOPdesk acts as each member (`delegated`) or as one API account shared by all members (`standalone`). */
+export const modes = ["delegated", "standalone"];
+export const environmentId = /^env_[a-f0-9]{24}$/;
 
 export function tenantName(name) {
   return typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(name) ? name : null;
@@ -10,128 +14,190 @@ export function storageReady(env) {
   return Boolean(env.TOPDESK_CONNECTIONS && env.TOPDESK_STORAGE_PASSWORD?.length >= 32);
 }
 
+/** The Durable Object that holds one organisation's environments and member TOPdesk sessions. */
 export function orgStore(env, organizationId) {
   return env.TOPDESK_CONNECTIONS.getByName(organizationId);
 }
 
+/** Resolves a standalone environment's `<org>.<env>.<secret>` header token to its TOPdesk credentials. */
 export async function storedConnection(env, token) {
   if (!storageReady(env)) return null;
-  const [organizationId, orgToken, extra] = token.split(".");
-  if (extra === undefined && orgId.test(organizationId) && /^[\w-]{43}$/.test(orgToken ?? "")) {
-    return orgStore(env, organizationId).resolveOrg(organizationId, orgToken);
-  }
-  const match = /^(user_[a-z0-9]{1,64})(?:\.([a-f0-9]{32}))?\.([\w-]{43})$/i.exec(token);
-  if (!match || !isAdmin(env, match[1])) return null;
-  return env.TOPDESK_CONNECTIONS.getByName(match[1]).resolve(match[1], match[3], match[2]);
+  const [organizationId, envId, secret, extra] = token.split(".");
+  if (extra !== undefined || !orgId.test(organizationId) || !environmentId.test(envId ?? "") ||
+    !/^[\w-]{43}$/.test(secret ?? "")) return null;
+  return orgStore(env, organizationId).resolveToken(envId, secret);
 }
 
+/** Maps stored environment credentials to the TOPdesk client config for its mode. */
+export function clientConfig(credentials) {
+  return credentials.mode === "standalone"
+    ? { TOPDESK_URL: credentials.url, TOPDESK_USERNAME: credentials.id, TOPDESK_API_KEY: credentials.secret }
+    : { TOPDESK_URL: credentials.url, TOPDESK_CLIENT_ID: credentials.id, TOPDESK_CLIENT_SECRET: credentials.secret };
+}
+
+// Durable Object storage deletes at most 128 keys per call.
+const maxDeleteBatch = 128;
+const closedKey = "closed";
+const envKey = envId => "env:" + envId;
+const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
+
+/**
+ * Storage for one organisation. Each environment record keeps its sealed secret, a `version` that
+ * changes on every save (revoking MCP tokens issued against it) and, in standalone mode, the hash
+ * of its header token. Delegated environments also keep one TOPdesk session per member.
+ */
 export class TopdeskConnectionStore {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
   }
-  async getOrg() {
-    const record = await this.ctx.storage.get("org");
-    if (!record) return null;
-    const { orgId, url, id, ownerUserId } = record;
-    return { orgId, url, id, ownerUserId };
+
+  async listEnvironments() {
+    const records = await this.ctx.storage.list({ prefix: "env:" });
+    return [...records.values()].map(({ envId, url, mode, id, version }) => ({ envId, url, mode, id, version }));
   }
 
-  async saveOrg(orgId, ownerUserId, config, editing = false) {
-    const token = randomToken();
-    const secret = await seal(this.env.TOPDESK_STORAGE_PASSWORD, orgId, config);
-    const tokenHash = base64url(await digest(token));
+  async saveEnvironment(envId, config) {
+    const id = envId ?? "env_" + Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString("hex");
+    const token = config.mode === "standalone" ? randomToken() : null;
+    const secret = await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
+    const tokenHash = token && base64url(await digest(token));
     return this.ctx.storage.transaction(async storage => {
-      const previous = await storage.get("org");
-      if (editing && !previous) return { error: "missing" };
-      if (previous && (previous.url !== config.url || previous.id !== config.id)) {
-        const userKeys = await storage.list({ prefix: "userToken:" });
-        if (userKeys.size) await storage.delete([...userKeys.keys()]);
+      if (await storage.get(closedKey)) return { error: "missing" };
+      const previous = await storage.get(envKey(id));
+      if (envId && !previous) return { error: "missing" };
+      const others = await storage.list({ prefix: "env:" });
+      if ([...others.values()].some(record => record.envId !== id && record.url === config.url)) {
+        return { error: "duplicate" };
       }
-      await storage.put("org", {
-        orgId, url: config.url, id: config.id, ownerUserId: previous?.ownerUserId ?? ownerUserId, secret, tokenHash
+      if (previous && (previous.url !== config.url || previous.id !== config.id || previous.mode !== config.mode)) {
+        await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
+      }
+      await storage.put(envKey(id), {
+        envId: id, url: config.url, mode: config.mode, id: config.id, secret, tokenHash, version: randomToken()
       });
-      return { token: orgId + "." + token };
+      return { envId: id, token };
     });
   }
 
-  removeOrg() {
-    return this.ctx.storage.deleteAll();
+  removeEnvironment(envId) {
+    return this.ctx.storage.transaction(async storage => {
+      await storage.delete(envKey(envId));
+      await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(envId, "")));
+    });
   }
 
-  resolveOrg(orgId, token) {
-    return this.#resolve("org", orgId, token);
+  /**
+   * Organisation deletion runs close → delete in WorkOS → removeAll. While closed, no environment
+   * can be saved or used; `reopen` undoes `close` if the WorkOS deletion fails.
+   */
+  close() {
+    return this.ctx.storage.put(closedKey, true);
   }
 
-  resolve(user, token, key) {
-    return this.#resolve(key ? "connection:" + key : "connection", key ? user + "." + key : user, token);
+  reopen() {
+    return this.ctx.storage.delete(closedKey);
   }
 
-  async getOrgCredentials(orgId) {
-    const record = await this.ctx.storage.get("org");
-    if (!record) return null;
-    const config = await open(this.env.TOPDESK_STORAGE_PASSWORD, orgId, record.secret);
-    if (!config) return null;
-    return {
-      orgId,
-      TOPDESK_URL: config.url,
-      TOPDESK_CLIENT_ID: config.id,
-      TOPDESK_CLIENT_SECRET: config.secret
-    };
+  /** Erases everything but stays closed, so a late request can't recreate the organisation's data. */
+  async removeAll() {
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.put(closedKey, true);
   }
 
-  async saveUserToken(orgId, userId, tokenData) {
-    const org = await this.ctx.storage.get("org");
-    if (!org || org.url !== tokenData.tenantUrl || typeof tokenData.sessionId !== "string") return false;
-    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, tokenData);
-    await this.ctx.storage.put("userToken:" + userId, {
+  /** Full credentials for server-side use: `{ envId, url, mode, id, secret, version }`. */
+  async credentials(envId) {
+    const [record, closed] = await Promise.all([
+      this.ctx.storage.get(envKey(envId)),
+      this.ctx.storage.get(closedKey)
+    ]);
+    if (!record || closed) return null;
+    const secret = await open(this.env.TOPDESK_STORAGE_PASSWORD, envKey(envId), record.secret);
+    if (typeof secret !== "string") return null;
+    const { url, mode, id, version } = record;
+    return { envId, url, mode, id, secret, version };
+  }
+
+  async resolveToken(envId, token) {
+    const record = await this.ctx.storage.get(envKey(envId));
+    if (record?.mode !== "standalone" || !record.tokenHash) return null;
+    const expected = Buffer.from(record.tokenHash, "base64url");
+    const actual = await digest(token);
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+    const credentials = await this.credentials(envId);
+    return credentials && clientConfig(credentials);
+  }
+
+  /** Saves a member's TOPdesk session if the environment still has the credentials it was obtained with. */
+  async saveUserToken(envId, userId, expectedVersion, tokenData) {
+    const record = await this.ctx.storage.get(envKey(envId));
+    if (record?.mode !== "delegated" || record.version !== expectedVersion || record.url !== tokenData.tenantUrl ||
+      typeof tokenData.sessionId !== "string") return false;
+    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, userTokenKey(envId, userId), tokenData);
+    await this.ctx.storage.put(userTokenKey(envId, userId), {
       tenantUrl: tokenData.tenantUrl, sessionId: tokenData.sessionId, sealed
     });
     return true;
   }
 
-  async updateUserToken(orgId, userId, expectedSessionId, tokenData) {
+  async updateUserToken(envId, userId, expectedSessionId, tokenData) {
     if (typeof expectedSessionId !== "string" || tokenData.sessionId !== expectedSessionId) return false;
-    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, tokenData);
+    const key = userTokenKey(envId, userId);
+    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, key, tokenData);
     return this.ctx.storage.transaction(async storage => {
-      const [org, existing] = await Promise.all([
-        storage.get("org"),
-        storage.get("userToken:" + userId)
-      ]);
-      if (!org || !existing || org.url !== tokenData.tenantUrl || existing.sessionId !== expectedSessionId) {
+      const [record, existing] = await Promise.all([storage.get(envKey(envId)), storage.get(key)]);
+      if (!record || !existing || record.url !== tokenData.tenantUrl || existing.sessionId !== expectedSessionId) {
         return false;
       }
-      await storage.put("userToken:" + userId, {
-        tenantUrl: tokenData.tenantUrl, sessionId: tokenData.sessionId, sealed
-      });
+      await storage.put(key, { tenantUrl: tokenData.tenantUrl, sessionId: tokenData.sessionId, sealed });
       return true;
     });
   }
 
-  async getUserToken(orgId, userId) {
-    const [org, record] = await Promise.all([
-      this.ctx.storage.get("org"),
-      this.ctx.storage.get("userToken:" + userId)
-    ]);
-    if (!org || !record || record.tenantUrl !== org.url) return null;
-    const data = await open(this.env.TOPDESK_STORAGE_PASSWORD, orgId + ":user:" + userId, record.sealed);
-    return data && data.tenantUrl === org.url ? data : null;
+  async getUserToken(envId, userId) {
+    const key = userTokenKey(envId, userId);
+    const [record, stored] = await Promise.all([this.ctx.storage.get(envKey(envId)), this.ctx.storage.get(key)]);
+    if (!record || !stored || stored.tenantUrl !== record.url) return null;
+    const data = await open(this.env.TOPDESK_STORAGE_PASSWORD, key, stored.sealed);
+    return data && data.tenantUrl === record.url ? data : null;
   }
 
-  async hasUserToken(userId) {
-    const [org, record] = await Promise.all([
-      this.ctx.storage.get("org"),
-      this.ctx.storage.get("userToken:" + userId)
+  /** IDs of the delegated environments where this user has a TOPdesk session. */
+  async connectedEnvironments(userId) {
+    const [records, tokens] = await Promise.all([
+      this.ctx.storage.list({ prefix: "env:" }),
+      this.ctx.storage.list({ prefix: "userToken:" })
     ]);
-    return Boolean(org && record && record.tenantUrl === org.url);
+    return [...records.values()]
+      .filter(record => tokens.get(userTokenKey(record.envId, userId))?.tenantUrl === record.url)
+      .map(record => record.envId);
   }
 
-  deleteUserToken(userId, expectedSessionId = null) {
-    if (expectedSessionId === null) return this.ctx.storage.delete("userToken:" + userId);
+  deleteUserToken(envId, userId, expectedSessionId = null) {
+    const key = userTokenKey(envId, userId);
+    if (expectedSessionId === null) return this.ctx.storage.delete(key);
     return this.ctx.storage.transaction(async storage => {
-      const existing = await storage.get("userToken:" + userId);
+      const existing = await storage.get(key);
       if (!existing || existing.sessionId !== expectedSessionId) return false;
-      return storage.delete("userToken:" + userId);
+      return storage.delete(key);
+    });
+  }
+
+  /**
+   * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been
+   * removed from the organisation since then.
+   */
+  async grantCredentials(envId, userId, issuedAt) {
+    const revokedAt = await this.ctx.storage.get("revoked:" + userId);
+    if (!Number.isFinite(issuedAt) || (revokedAt && issuedAt <= revokedAt)) return null;
+    return this.credentials(envId);
+  }
+
+  /** Disconnects a removed member everywhere and revokes every MCP grant they hold. */
+  removeMember(userId) {
+    return this.ctx.storage.transaction(async storage => {
+      await storage.put("revoked:" + userId, Date.now());
+      await this.#deleteUserTokens(storage, key => key.endsWith(":" + userId));
     });
   }
 
@@ -156,13 +222,10 @@ export class TopdeskConnectionStore {
     });
   }
 
-  async #resolve(key, purpose, token) {
-    const record = await this.ctx.storage.get(key);
-    if (!record || !timingSafeEqual(await digest(token), Buffer.from(record.tokenHash, "base64url"))) return null;
-    const config = await open(this.env.TOPDESK_STORAGE_PASSWORD, purpose, record.secret);
-    if (!config) return null;
-    return {
-      TOPDESK_URL: config.url, TOPDESK_CLIENT_ID: config.id, TOPDESK_CLIENT_SECRET: config.secret
-    };
+  async #deleteUserTokens(storage, matches) {
+    const keys = [...(await storage.list({ prefix: "userToken:" })).keys()].filter(matches);
+    for (let start = 0; start < keys.length; start += maxDeleteBatch) {
+      await storage.delete(keys.slice(start, start + maxDeleteBatch));
+    }
   }
 }

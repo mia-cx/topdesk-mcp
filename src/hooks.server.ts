@@ -3,8 +3,8 @@ import type { Handle } from "@sveltejs/kit";
 export const handle: Handle = async ({ event, resolve }) => {
   const response = await resolve(event);
   if (
-    event.url.pathname === "/admin" ||
-    event.url.pathname.startsWith("/admin/") ||
+    event.url.pathname === "/orgs" ||
+    event.url.pathname.startsWith("/orgs/") ||
     event.url.pathname === "/oauth" ||
     event.url.pathname.startsWith("/oauth/")
   ) {

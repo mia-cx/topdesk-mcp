@@ -188,23 +188,22 @@
     <h2 class="display section-heading">Connect your client</h2>
     <ol class="connect-steps mt-6">
       <li>
-        Sign in with WorkOS on the <a
-          href="/admin"
-          class="underline underline-offset-4"
-        >
+        Sign in on the <a href="/orgs" class="underline underline-offset-4">
           dashboard
-        </a> and connect your TOPdesk account for your environment.
+        </a>. Create an organisation and add your TOPdesk environment, or accept
+        an invite. If the environment acts as each operator, connect your
+        TOPdesk account there.
       </li>
       <li>
         In an OAuth-capable MCP client (such as Claude), add <code
           class="font-mono text-sm"
         >
           {data.origin}/mcp
-        </code> with OAuth (CIMD or DCR) and sign in with WorkOS.
+        </code> and sign in.
       </li>
       <li>
-        Or, for header-based Streamable HTTP clients, ask your administrator for
-        a connection token and paste the JSON config.
+        Or, for clients without OAuth, ask your organisation admin for the
+        configuration of a standalone environment.
       </li>
     </ol>
   </div>
