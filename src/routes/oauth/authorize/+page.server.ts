@@ -145,6 +145,7 @@ export const actions = {
         }),
       );
     }
+    const checkedAt = Date.now();
     const environments = await environmentsForUser(env, session.user);
     const match = environments.find(
       (item) => item.key === form.get("environment"),
@@ -173,6 +174,7 @@ export const actions = {
       envId: match.envId,
       version: match.version,
       sessionId: topdeskSession?.sessionId ?? null,
+      checkedAt,
     });
     event.cookies.delete(oauthFlowCookieName, {
       path: "/",

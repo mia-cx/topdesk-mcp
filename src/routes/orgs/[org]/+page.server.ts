@@ -178,6 +178,7 @@ export const actions = {
     // Revoke locally first, so a failed WorkOS call never leaves access behind.
     await orgStore(env, orgId).removeMember(target.user_id);
     await deleteMembership(env, target.id);
+    if (target.user_id === user) redirect(303, "/orgs");
     back(orgId);
   },
   rename: async (event) => {

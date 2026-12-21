@@ -369,7 +369,8 @@ export async function validateAuthorizeRequest(env, url) {
 
 /**
  * Issues a one-time code for the chosen environment, bound to the credential version the user
- * approved and, when delegated, to the TOPdesk session connected at approval.
+ * approved and, when delegated, to the TOPdesk session connected at approval. `grant.checkedAt`
+ * is when membership was read, so a removal after that check still revokes the grant.
  */
 export async function issueAuthorizationCode(env, flow, userId, grant) {
   const code = randomToken();
@@ -386,7 +387,7 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
     envId: grant.envId,
     version: grant.version,
     sessionId: grant.sessionId,
-    issuedAt: Date.now()
+    issuedAt: grant.checkedAt
   });
   await codeStore(env, codeHash).saveOAuthCode(sealedRecord, expiresAt);
   return code;
