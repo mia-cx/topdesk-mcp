@@ -1,7 +1,14 @@
-<svelte:head><title>Privacy · TOPdesk MCP</title></svelte:head>
+<script lang="ts">
+  import PageMeta from "$lib/components/PageMeta.svelte";
+</script>
+
+<PageMeta
+  title="Privacy · TOPdesk MCP"
+  description="What TOPdesk MCP stores, what it doesn't, who processes it and how to delete it."
+/>
 
 <article
-  class="text-muted-foreground [&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_li]:mt-1 [&_p]:mt-3 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5"
+  class="max-w-2xl text-muted-foreground[&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_li]:mt-1 [&_p]:mt-3 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5"
 >
   <h1 class="text-3xl font-semibold tracking-tight text-foreground">Privacy</h1>
   <p>Last updated 2026-12-21.</p>

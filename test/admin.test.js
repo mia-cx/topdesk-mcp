@@ -27,6 +27,10 @@ test("anyone can run organisations with members, roles and shared environments",
   const status = async response => (await response).status;
 
   assert.match((await page("/orgs")).html, /Sign in/);
+  // Search engines index the public pages but not the dashboard.
+  assert.equal((await worker.request("/")).headers.get("X-Robots-Tag"), null);
+  assert.equal((await worker.request("/orgs")).headers.get("X-Robots-Tag"), "noindex");
+  assert.match(await (await worker.request("/sitemap.xml")).text(), /<loc>https:\/\/fixture\.invalid\/privacy<\/loc>/);
   const { session: ada, location } = await signIn("ada");
   assert.equal(location, "/orgs");
   const { session: bo } = await signIn("bo");
