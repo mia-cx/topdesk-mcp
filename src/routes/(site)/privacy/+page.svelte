@@ -46,9 +46,9 @@
   <p>
     Requests from your MCP client go to your TOPdesk environment and the answers
     go back to your client. Answers stay in memory for up to 30 seconds, so the
-    same TOPdesk account doesn't have to ask TOPdesk twice, and are never written
-    to storage. Credentials you send in request headers are used for that request
-    only.
+    same TOPdesk account doesn't have to ask TOPdesk twice, and are never
+    written to storage. Credentials you send in request headers are used for
+    that request only.
   </p>
 
   <h2>Cookies</h2>
