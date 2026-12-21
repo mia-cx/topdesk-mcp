@@ -11,7 +11,7 @@
   class="max-w-2xl text-muted-foreground[&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_li]:mt-1 [&_p]:mt-3 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5"
 >
   <h1 class="text-3xl font-semibold tracking-tight text-foreground">Privacy</h1>
-  <p>Last updated 2026-12-21.</p>
+  <p>Last updated 2026-12-22.</p>
   <p>
     TOPdesk MCP is run by Mia Riezebos (<a
       href="https://mia.cx"
@@ -44,9 +44,11 @@
 
   <h2>What isn't stored</h2>
   <p>
-    Requests from your MCP client go straight to your TOPdesk environment. The
-    answers go back to your client and aren't kept. Credentials you send in
-    request headers are used for that request only.
+    Requests from your MCP client go to your TOPdesk environment and the answers
+    go back to your client. Answers stay in memory for up to 30 seconds, so the
+    same TOPdesk account doesn't have to ask TOPdesk twice, and are never written
+    to storage. Credentials you send in request headers are used for that request
+    only.
   </p>
 
   <h2>Cookies</h2>

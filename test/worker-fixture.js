@@ -120,6 +120,7 @@ export function startWorker(t, workos, topdesk, extraEnv = {}) {
         exports: { TopdeskConnection: { type: "durable-object", storage: "sqlite" } },
         env: {
           ...values,
+          LOADER: { type: "worker-loader" },
           TOPDESK_CONNECTIONS: { type: "durable-object", worker: config.name, exportName: "TopdeskConnection" }
         }
       },

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lookup } from "./catalog.js";
 import { encode, decode } from "./body.js";
+import { incidentList, incidentLookup, incidentRead, unlinkedIncident, writtenIncident } from "./incidents.js";
 
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 export const callInput = z.strictObject({
@@ -17,6 +18,10 @@ export const callInput = z.strictObject({
 
 const sessions = new Set(["GET /tas/api/login/operator", "GET /tas/api/login/person", "GET /tas/api/logout",
   "GET /services/oauth/authorize", "POST /oauth/token"]);
+const isRead = ({ operation }, { family }) =>
+  operation.startsWith("GET ") && !sessions.has(operation) || family === "knowledgebase-graphql";
+// Longer lists are exports, where few of the incidents are looked up again.
+const maxListedIncidents = 100;
 const allowedHeaders = new Set(["accept", "accept-language", "if-match", "if-none-match"]);
 const responseHeaders = ["content-type", "content-disposition", "content-range", "etag", "last-modified",
   "link", "location", "retry-after", "x-next-page-url", "x-total-count"];
@@ -92,11 +97,31 @@ function isConsentRedirect(url, location) {
   return target.origin === url.origin && /\b(consent|login)\b/i.test(target.pathname);
 }
 
-export function createClient(env, send = fetch) {
+/**
+ * Identifies one identity's read. Hashing keeps credentials out of the cache's keys. Returns null for
+ * conditional requests, whose answer depends on the version the caller holds.
+ */
+async function readKey(env, { operation, path, query, headers, contentType, binary, body }, { family }) {
+  const sorted = values => Object.entries(values ?? {}).sort(([a], [b]) => a < b ? -1 : 1);
+  if (Object.keys(headers ?? {}).some(name => /^if-/i.test(name))) return null;
+  const identity = sorted(env).filter(([name]) => name.startsWith("TOPDESK_"));
+  const text = JSON.stringify([identity, operation, family, sorted(path), sorted(query), sorted(headers),
+    contentType ?? null, binary ?? false, body ?? null]);
+  return Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(text))).toString("base64url");
+}
+
+/**
+ * Returns `call(args, signal)`, which runs one TOPdesk operation with the credentials in `env`. With a
+ * `cache` (see `ReadCache`), reads reuse recent answers, marked with an `age` header in seconds, and
+ * `call.recall(args)` returns the recent answer alone, or null. A cache failure never fails a request.
+ */
+export function createClient(env, send = fetch, cache = null) {
   const initialAuth = credentials(env);
   let authorization = initialAuth;
   let refreshToken = env.TOPDESK_REFRESH_TOKEN;
   let changingSession = false;
+  // After a sign-in or sign-out, `env` may no longer say whose answers these are, so reads skip the cache.
+  let sameIdentity = true;
   const application = env.TOPDESK_CLIENT_ID && env.TOPDESK_CLIENT_SECRET &&
     !initialAuth && !env.TOPDESK_USERNAME && !env.TOPDESK_API_KEY && !env.TOPDESK_APPLICATION_PASSWORD &&
     !env.TOPDESK_AUTHORIZATION_CODE && !env.TOPDESK_REFRESH_TOKEN;
@@ -209,19 +234,93 @@ export function createClient(env, send = fetch) {
     return result;
   }
 
-  return async function call(args, signal = new AbortController().signal) {
+  async function cached(step) {
+    try {
+      return await step();
+    } catch (error) {
+      console.error("TOPdesk read cache failed: " + error.message);
+    }
+  }
+
+  /** Looks up a recent answer: `{ key, result }` when there is one, `{ key, version }` when not. */
+  function lookUpRead(input, detail) {
+    return cached(async () => {
+      const key = cache && sameIdentity && await readKey(env, input, detail);
+      if (!key) return;
+      const { json, age, version } = await cache.recall(key);
+      if (json === undefined) return { key, version };
+      const result = JSON.parse(json);
+      return { key, result: { ...result, headers: { ...result.headers, age: String(age) } } };
+    });
+  }
+
+  function rememberRead({ key, version }, input, result) {
+    return cached(async () => {
+      const json = JSON.stringify(result);
+      const single = incidentLookup(input);
+      const answers = [{ key, json, incident: single && unlinkedIncident(result.data) }];
+      // A list of whole incidents also answers later requests for each of them.
+      const { fields, dateFormat } = input.query ?? {};
+      if (input.operation === incidentList && !fields && !dateFormat && !input.binary && !input.headers &&
+          Array.isArray(result.data) && result.data.length <= maxListedIncidents) {
+        const headers = { "content-type": "application/json" };
+        for (const record of result.data) {
+          const json = JSON.stringify({ status: 200, ok: true, headers, data: record });
+          for (const kind of ["id", "number"]) {
+            if (typeof record?.[kind] !== "string") continue;
+            const read = incidentRead(kind, record[kind]);
+            answers.push({ key: await readKey(env, read, lookup(read.operation)), json, incident: unlinkedIncident(record) });
+          }
+        }
+      }
+      await cache.remember(version, answers);
+    });
+  }
+
+  async function read(input, detail, signal) {
+    const known = await lookUpRead(input, detail);
+    if (known?.result) return known.result;
+    const result = await request(input, detail, signal);
+    if (known && sameIdentity && result.ok) await rememberRead(known, input, result);
+    return result;
+  }
+
+  async function write(input, detail, signal) {
+    let result;
+    try {
+      result = await request(input, detail, signal);
+      return result;
+    } finally {
+      // Even a failed or timed-out write may have changed something, unless TOPdesk refused the credentials.
+      if (cache && result?.status !== 401 && result?.status !== 403) {
+        await cached(() => cache.forget(writtenIncident(input)));
+      }
+    }
+  }
+
+  async function call(args, signal = new AbortController().signal) {
     const input = callInput.parse(args);
     const detail = lookup(input.operation, input.family);
     const session = sessions.has(input.operation);
-    const read = input.operation.startsWith("GET ") && !session || detail.family === "knowledgebase-graphql";
-    if (input.dryRun && !read) return request(input, detail, signal, true);
-    if (!read && env.TOPDESK_ALLOW_WRITES !== "true") throw new Error("Read-only mode. Set TOPDESK_ALLOW_WRITES=true to enable this operation.");
+    const reads = isRead(input, detail);
+    if (input.dryRun && !reads) return request(input, detail, signal, true);
+    if (!reads && env.TOPDESK_ALLOW_WRITES !== "true") throw new Error("Read-only mode. Set TOPDESK_ALLOW_WRITES=true to enable this operation.");
     if (changingSession || (session && pendingGrant)) throw new Error("Wait for the authentication request to finish");
-    if (session) changingSession = true;
+    if (!session) return reads ? read(input, detail, signal) : write(input, detail, signal);
+    changingSession = true;
+    sameIdentity = false;
     try {
       return await request(input, detail, signal);
     } finally {
-      if (session) changingSession = false;
+      changingSession = false;
     }
-  };
+  }
+
+  return !cache ? call : Object.assign(call, {
+    async recall(args) {
+      const input = callInput.parse(args);
+      const detail = lookup(input.operation, input.family);
+      return isRead(input, detail) ? (await lookUpRead(input, detail))?.result ?? null : null;
+    }
+  });
 }

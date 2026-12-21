@@ -12,20 +12,30 @@ import {
   unauthorizedResponse,
   verifyAccessToken
 } from "./oauth.js";
+import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
 import { storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 
+/** One object per organisation holds its connections. One per TOPdesk tenant, from `tenantReads`, caches its reads. */
 export class TopdeskConnection extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.store = new TopdeskConnectionStore(ctx, env);
+    this.reads = new ReadCache();
   }
 }
 
-// Expose every store method over Durable Object RPC.
-for (const name of Object.getOwnPropertyNames(TopdeskConnectionStore.prototype)) {
-  if (name === "constructor") continue;
-  TopdeskConnection.prototype[name] = function (...args) { return this.store[name](...args); };
+// Expose every store and cache method over Durable Object RPC.
+for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache })) {
+  for (const name of Object.getOwnPropertyNames(prototype)) {
+    if (name === "constructor") continue;
+    TopdeskConnection.prototype[name] = function (...args) { return this[part][name](...args); };
+  }
+}
+
+/** The read cache every environment and user of a TOPdesk tenant shares, so a write by one refreshes all. */
+function tenantReads(env, config) {
+  return config && env.TOPDESK_CONNECTIONS?.getByName("reads:" + new URL(config.TOPDESK_URL).host);
 }
 
 // Only the caller's TOPdesk credentials are in scope for this request.
@@ -100,7 +110,7 @@ async function route(request, env, ctx) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
-  const server = createServer(config, executeWorker.bind(null, env.LOADER));
+  const server = createServer(config, executeWorker.bind(null, env.LOADER), tenantReads(env, config));
   await server.connect(transport);
   try {
     const response = await transport.handleRequest(request);
