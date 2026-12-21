@@ -120,12 +120,9 @@ export function parseCimdUrl(clientId, serverOrigin) {
 
 function parseGrantTypes(raw) {
   if (raw === undefined) return ["authorization_code", "refresh_token"];
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 4) return null;
-  const seen = new Set();
-  for (const grant of raw) {
-    if (typeof grant !== "string" || !allowedGrantTypes.has(grant)) return null;
-    seen.add(grant);
-  }
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 8) return null;
+  // Clients list every grant they can use, such as Claude's jwt-bearer; keep the ones this server issues.
+  const seen = new Set(raw.filter(grant => allowedGrantTypes.has(grant)));
   if (!seen.has("authorization_code")) return null;
   return [...seen];
 }
