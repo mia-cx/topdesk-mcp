@@ -27,8 +27,8 @@
         >
           Tools
         </a>
-        <Button href="/admin" variant="outline" data-sveltekit-reload>
-          Open admin setup <ArrowUpRight size={15} aria-hidden="true" />
+        <Button href="/orgs" variant="outline" data-sveltekit-reload>
+          Open dashboard <ArrowUpRight size={15} aria-hidden="true" />
         </Button>
       {:else}
         <Button href="/" variant="ghost">Back to home</Button>

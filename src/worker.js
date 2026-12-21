@@ -20,21 +20,12 @@ export class TopdeskConnection extends DurableObject {
     super(ctx, env);
     this.store = new TopdeskConnectionStore(ctx, env);
   }
-  getOrg() { return this.store.getOrg(); }
-  saveOrg(orgId, ownerUserId, config, editing) { return this.store.saveOrg(orgId, ownerUserId, config, editing); }
-  removeOrg() { return this.store.removeOrg(); }
-  resolveOrg(orgId, token) { return this.store.resolveOrg(orgId, token); }
-  resolve(user, token, key) { return this.store.resolve(user, token, key); }
-  getOrgCredentials(orgId) { return this.store.getOrgCredentials(orgId); }
-  saveUserToken(orgId, userId, tokenData) { return this.store.saveUserToken(orgId, userId, tokenData); }
-  updateUserToken(orgId, userId, expectedSessionId, tokenData) { return this.store.updateUserToken(orgId, userId, expectedSessionId, tokenData); }
-  getUserToken(orgId, userId) { return this.store.getUserToken(orgId, userId); }
-  hasUserToken(userId) { return this.store.hasUserToken(userId); }
-  deleteUserToken(userId, expectedSessionId) { return this.store.deleteUserToken(userId, expectedSessionId); }
-  saveOAuthClient(record) { return this.store.saveOAuthClient(record); }
-  getOAuthClient() { return this.store.getOAuthClient(); }
-  saveOAuthCode(sealedPayload, expiresAt) { return this.store.saveOAuthCode(sealedPayload, expiresAt); }
-  consumeOAuthCode() { return this.store.consumeOAuthCode(); }
+}
+
+// Expose every store method over Durable Object RPC.
+for (const name of Object.getOwnPropertyNames(TopdeskConnectionStore.prototype)) {
+  if (name === "constructor") continue;
+  TopdeskConnection.prototype[name] = function (...args) { return this.store[name](...args); };
 }
 
 // Only the caller's TOPdesk credentials are in scope for this request.
