@@ -28,13 +28,10 @@ async function existing(
 }
 
 export const load: PageServerLoad = async (event) => {
-  const { env, user } = await signedIn(event);
-  const member = await adminMembership(env, user, event.params.org);
-  return {
-    organisation: { id: event.params.org, name: member.organization_name },
-    environment: await existing(env, event),
-    confirmDelete: event.url.searchParams.has("delete"),
-  };
+  const { isAdmin } = await event.parent();
+  if (!isAdmin) error(403, "Only organisation admins can do that.");
+  const { env } = await signedIn(event);
+  return { environment: await existing(env, event) };
 };
 
 export const actions = {

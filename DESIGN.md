@@ -1,7 +1,7 @@
 # TOPdesk MCP design
 
-The landing page reads like a service routing diagram: the client enters on the left, passes through TOPdesk MCP, and branches to tickets, reports and assets. The SVG draws that path once and stays static with reduced motion. The tool selector pairs each real MCP tool with an example; the connection section ends with the exact JSON operators paste into their client.
+The web UI is stock shadcn-svelte (vega style, olive base colour). Components live in `src/lib/components/ui` and come from the shadcn-svelte CLI; theme tokens live in `src/app.css`. Dark mode follows the system.
 
-Warm paper and ink make the setup instructions feel like a field guide. Green identifies actions and the active route, while the dark diagram stays a separate technical surface in both system color modes. Georgia differentiates editorial headings from the system UI font; monospace marks tool names, code and configuration. Role tokens live in `src/app.css`. The same borders, buttons, inputs and type carry into the dashboard without the landing page illustration.
+The home page is plain text: what TOPdesk MCP is, who it's for, why, where it runs and when it's available, then a link to the dashboard. Privacy and Terms sit in the footer.
 
-At narrow widths, each two-column section stacks in reading order. The dashboard is addressable with ordinary links and forms: organisations, one organisation’s environments and members, add or edit an environment, delete confirmations, and one-time configuration. Secret values are never shown again. Both pages use the same copyable config component.
+The dashboard is a sidebar app. The sidebar switches organisations and opens Environments, Members and Settings. Each page has one top bar with its title and its actions (Add environment, Invite), and the content below is a table or a form card. Row actions sit in a menu; destructive actions confirm in a dialog. Every action is an ordinary form post, so the server checks permissions on each one.

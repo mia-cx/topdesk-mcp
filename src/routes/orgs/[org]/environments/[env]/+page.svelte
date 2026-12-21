@@ -1,9 +1,15 @@
 <script lang="ts">
-  import Button from "$lib/components/ui/button.svelte";
-  import Input from "$lib/components/ui/input.svelte";
-  import ConfigBlock from "$lib/components/ConfigBlock.svelte";
-  import { clientConfig } from "$lib/config";
   import { page } from "$app/state";
+  import ConfigBlock from "$lib/components/ConfigBlock.svelte";
+  import PageHeader from "$lib/components/PageHeader.svelte";
+  import * as Alert from "$lib/components/ui/alert/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
+  import * as Card from "$lib/components/ui/card/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
+  import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
+  import { clientConfig } from "$lib/config";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -33,132 +39,165 @@
   ];
 </script>
 
-<svelte:head>
-  <title>
-    {data.environment ? "Edit environment" : "Add environment"} · TOPdesk MCP
-  </title>
-</svelte:head>
-<section class="site-width py-14 sm:py-20">
-  <a href={base} class="text-sm font-semibold break-all hover:underline">
-    {data.organisation.name}
-  </a>
+<PageHeader
+  title={data.environment ? data.environment.url : "Add environment"}
+/>
 
+<div class="grid max-w-2xl gap-4 p-4 sm:p-6">
   {#if form?.token}
-    <div class="mt-5 max-w-2xl">
-      <h1 class="display text-3xl break-all">MCP token for {form.url}</h1>
-      <p class="my-3 text-muted-foreground">
-        Members can sign in from an OAuth-capable MCP client. For clients
-        without OAuth, copy this configuration now. It won’t be shown again.
-      </p>
-      <ConfigBlock config={clientConfig(page.url.origin, form.token)} />
-      <Button href={base} class="mt-5">Done</Button>
-    </div>
-  {:else if data.confirmDelete && data.environment}
-    <div class="mt-5 max-w-xl">
-      <h1 class="display text-3xl break-all">
-        Delete {data.environment.url}?
-      </h1>
-      <p class="mt-3 text-muted-foreground">
-        This removes its credentials, disconnects every member’s TOPdesk
-        account, and revokes its MCP tokens.
-      </p>
-      <form method="POST" action="?/delete" class="mt-5 flex flex-wrap gap-2">
-        <Button href={base} variant="outline">Cancel</Button>
-        <Button type="submit" variant="destructive">Delete environment</Button>
-      </form>
-    </div>
+    <Card.Root>
+      <Card.Header>
+        <Card.Title>MCP token for {form.url}</Card.Title>
+        <Card.Description>
+          Members can sign in from an OAuth-capable MCP client. For clients
+          without OAuth, copy this configuration now. It won't be shown again.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content>
+        <ConfigBlock config={clientConfig(page.url.origin, form.token)} />
+      </Card.Content>
+      <Card.Footer>
+        <Button href={base}>Done</Button>
+      </Card.Footer>
+    </Card.Root>
   {:else}
-    <div class="mt-5 max-w-xl">
-      <h1 class="display text-3xl">
-        {data.environment ? "Edit environment" : "Add environment"}
-      </h1>
-      {#if form?.message}<p role="alert" class="mt-4 text-destructive">
-          {form.message}
-        </p>{/if}
-      <form
-        method="POST"
-        action="?/save"
-        autocomplete="off"
-        class="mt-5 grid gap-5"
-      >
-        <label class="grid gap-2 text-sm font-semibold">
-          TOPdesk environment URL
-          <Input
-            type="url"
-            name="url"
-            placeholder="https://example.topdesk.net"
-            value={fields?.url ?? data.environment?.url ?? ""}
-            maxlength={128}
-            required
-          />
-        </label>
-        <fieldset class="grid gap-2">
-          <legend class="mb-2 text-sm font-semibold">How TOPdesk acts</legend>
-          {#each modes as option (option.value)}
-            <label
-              class="flex cursor-pointer gap-3 rounded-md border border-border px-3.5 py-3 text-sm hover:bg-muted/40"
+    {#if form?.message}
+      <Alert.Root variant="destructive" role="alert">
+        <Alert.Title>{form.message}</Alert.Title>
+      </Alert.Root>
+    {/if}
+    <Card.Root>
+      <Card.Content>
+        <form
+          method="POST"
+          action="?/save"
+          autocomplete="off"
+          class="grid gap-6"
+        >
+          <div class="grid gap-2">
+            <Label for="env-url">TOPdesk URL</Label>
+            <Input
+              id="env-url"
+              type="url"
+              name="url"
+              placeholder="https://example.topdesk.net"
+              value={fields?.url ?? data.environment?.url ?? ""}
+              maxlength={128}
+              required
+            />
+          </div>
+          <div class="grid gap-3">
+            <Label id="env-mode">Mode</Label>
+            <RadioGroup.Root
+              name="mode"
+              bind:value={mode}
+              required
+              aria-labelledby="env-mode"
             >
-              <input
-                type="radio"
-                name="mode"
-                value={option.value}
-                bind:group={mode}
-                required
-              />
-              <span>
-                <span class="block font-semibold">{option.label}</span>
-                <span class="block text-muted-foreground">
-                  {option.description}
-                </span>
-              </span>
-            </label>
-          {/each}
-        </fieldset>
-        <label class="grid gap-2 text-sm font-semibold">
-          {standalone ? "API account login name" : "OAuth client ID"}
-          <Input
-            name="id"
-            value={fields?.id ?? data.environment?.id ?? ""}
-            maxlength={1024}
-            required
-          />
-        </label>
-        <label class="grid gap-2 text-sm font-semibold">
-          {standalone ? "Application password" : "OAuth client secret"}
-          <Input
-            name="secret"
-            type="password"
-            autocomplete="new-password"
-            data-1p-ignore
-            data-lpignore="true"
-            maxlength={1024}
-            required
-          />
-        </label>
-        {#if !standalone}
-          <p class="text-sm text-muted-foreground">
-            Register <code class="font-mono text-foreground">
-              {page.url.origin}/oauth/callback
-            </code> as a redirect URI on this TOPdesk Connected Application.
-          </p>
-        {/if}
-        {#if data.environment}
-          <p class="text-sm text-muted-foreground">
-            Saving signs out MCP clients connected to this environment.
-          </p>
-        {/if}
-        <div class="flex flex-wrap gap-2">
-          <Button type="submit">
-            {data.environment ? "Save changes" : "Add environment"}
-          </Button>
-          <Button href={base} variant="outline">Cancel</Button>
-        </div>
-      </form>
-      {#if data.environment}
-        <Button href="?delete" variant="ghost" class="mt-8">
-          Delete environment
-        </Button>
-      {/if}
-    </div>
+              {#each modes as option (option.value)}
+                <Label
+                  for={"mode-" + option.value}
+                  class="flex items-start gap-3 rounded-lg border p-3 font-normal has-data-[state=checked]:border-primary"
+                >
+                  <RadioGroup.Item
+                    id={"mode-" + option.value}
+                    value={option.value}
+                    class="mt-0.5"
+                  />
+                  <span class="grid gap-1">
+                    <span class="font-medium">{option.label}</span>
+                    <span class="text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </span>
+                </Label>
+              {/each}
+            </RadioGroup.Root>
+          </div>
+          <div class="grid gap-2">
+            <Label for="env-id">
+              {standalone ? "API account login name" : "OAuth client ID"}
+            </Label>
+            <Input
+              id="env-id"
+              name="id"
+              value={fields?.id ?? data.environment?.id ?? ""}
+              maxlength={1024}
+              required
+            />
+          </div>
+          <div class="grid gap-2">
+            <Label for="env-secret">
+              {standalone ? "Application password" : "OAuth client secret"}
+            </Label>
+            <Input
+              id="env-secret"
+              name="secret"
+              type="password"
+              autocomplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
+              maxlength={1024}
+              required
+            />
+            {#if !standalone}
+              <p class="text-sm text-muted-foreground">
+                Register <code class="font-mono text-foreground">
+                  {page.url.origin}/oauth/callback
+                </code> as a redirect URI on this TOPdesk Connected Application.
+              </p>
+            {/if}
+          </div>
+          {#if data.environment}
+            <p class="text-sm text-muted-foreground">
+              Saving signs out MCP clients connected to this environment.
+            </p>
+          {/if}
+          <div class="flex gap-2">
+            <Button type="submit">
+              {data.environment ? "Save changes" : "Add environment"}
+            </Button>
+            <Button href={base} variant="outline">Cancel</Button>
+          </div>
+        </form>
+      </Card.Content>
+    </Card.Root>
+
+    {#if data.environment}
+      <Card.Root>
+        <Card.Header>
+          <Card.Title>Delete environment</Card.Title>
+          <Card.Description>
+            Removes its credentials, disconnects every member's TOPdesk account
+            and revokes its MCP tokens.
+          </Card.Description>
+        </Card.Header>
+        <Card.Footer>
+          <AlertDialog.Root>
+            <AlertDialog.Trigger
+              class={buttonVariants({ variant: "destructive" })}
+            >
+              Delete environment
+            </AlertDialog.Trigger>
+            <AlertDialog.Content>
+              <AlertDialog.Header>
+                <AlertDialog.Title>
+                  Delete {data.environment.url}?
+                </AlertDialog.Title>
+                <AlertDialog.Description>
+                  This can't be undone.
+                </AlertDialog.Description>
+              </AlertDialog.Header>
+              <form method="POST" action="?/delete">
+                <AlertDialog.Footer>
+                  <AlertDialog.Cancel type="button">Cancel</AlertDialog.Cancel>
+                  <Button type="submit" variant="destructive">Delete</Button>
+                </AlertDialog.Footer>
+              </form>
+            </AlertDialog.Content>
+          </AlertDialog.Root>
+        </Card.Footer>
+      </Card.Root>
+    {/if}
   {/if}
-</section>
+</div>
