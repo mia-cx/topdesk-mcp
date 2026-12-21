@@ -34,7 +34,7 @@ test("OAuth URL validators reject unsafe values", () => {
 });
 
 
-test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environments", async t => {
+test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", async t => {
   const users = {
     admin: { id: "user_admin", email: "admin@example.com" },
     member: { id: "user_member", email: "member@example.com" }
@@ -79,10 +79,16 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
         token_type: "Bearer", expires_in: 3600
       });
     }
+    if (url.origin === "https://beta.topdesk.net" && url.pathname === "/oauth/token") {
+      const params = new URLSearchParams(body);
+      assert.deepEqual([params.get("grant_type"), params.get("client_id"), params.get("client_secret")],
+        ["client_credentials", "beta-client-id", "beta-client-secret"]);
+      return Response.json({ access_token: "beta-app-token", token_type: "Bearer", expires_in: 3600 });
+    }
     if (url.pathname === "/tas/api/incidents" && request.method === "GET") {
       const allowed = url.origin === "https://acme.topdesk.net"
         ? ["Bearer td-access-1", "Bearer td-access-refreshed-1"]
-        : ["Basic " + Buffer.from("beta-api:beta-password").toString("base64")];
+        : ["Bearer beta-app-token"];
       if (!allowed.includes(request.headers.get("Authorization"))) return new Response("unauthorized", { status: 401 });
       return Response.json([{ number: "I2612-0001", briefDescription: "Printer jam" }]);
     }
@@ -118,7 +124,7 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
     url: "https://acme.topdesk.net", mode: "delegated", id: "acme-client-id", secret: "acme-client-secret"
   })).status, 303);
   assert.equal((await post(orgPath + "/environments/new?/save", adminSession, {
-    url: "https://beta.topdesk.net", mode: "standalone", id: "beta-api", secret: "beta-password"
+    url: "https://beta.topdesk.net", mode: "application", id: "beta-client-id", secret: "beta-client-secret"
   })).status, 200);
   // Environments are listed by URL: acme, then beta.
   const [acmeId, betaId] = Array.from((await page(orgPath, adminSession)).html
@@ -273,32 +279,32 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   const writeResult = await mcpClient.callTool({ name: "call", arguments: { operation: "POST /tas/api/incidents", body: {} } });
   assert.equal(writeResult.isError, true);
 
-  // A standalone environment needs no TOPdesk sign-in: MCP acts as its API account.
-  const standaloneApprove = await req("/oauth/authorize", {
+  // A shared environment needs no TOPdesk sign-in: MCP acts as its integration.
+  const sharedApprove = await req("/oauth/authorize", {
     method: "POST",
     headers: { Accept: "text/html", Origin: origin, Cookie: [freshMemberSession, oauthFlowCookie].join("; ") },
     body: new URLSearchParams({ nonce, environment: betaKey })
   });
-  const standaloneTokens = await (await req("/oauth/token", {
+  const sharedTokens = await (await req("/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      code: new URL(standaloneApprove.headers.get("location")).searchParams.get("code"),
+      code: new URL(sharedApprove.headers.get("location")).searchParams.get("code"),
       redirect_uri: cimdRedirect,
       client_id: cimdClientId,
       code_verifier: cimdPkce.verifier
     })
   })).json();
-  const standaloneClient = new Client({ name: "oauth-standalone-test", version: "1" });
-  t.after(() => standaloneClient.close());
-  await standaloneClient.connect(new StreamableHTTPClientTransport(mcpUrl, {
-    requestInit: { headers: { Authorization: "Bearer " + standaloneTokens.access_token } }
+  const sharedClient = new Client({ name: "oauth-shared-test", version: "1" });
+  t.after(() => sharedClient.close());
+  await sharedClient.connect(new StreamableHTTPClientTransport(mcpUrl, {
+    requestInit: { headers: { Authorization: "Bearer " + sharedTokens.access_token } }
   }));
-  const standaloneRead = await standaloneClient.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
-  assert.equal(standaloneRead.isError, false, standaloneRead.content[0].text);
+  const sharedRead = await sharedClient.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
+  assert.equal(sharedRead.isError, false, sharedRead.content[0].text);
   assert.deepEqual(topdeskCalls.at(-1).slice(0, 3), ["GET", "https://beta.topdesk.net/tas/api/incidents",
-    "Basic " + Buffer.from("beta-api:beta-password").toString("base64")]);
+    "Bearer beta-app-token"]);
 
   // 5. DCR defaults to client_secret_basic when token_endpoint_auth_method is omitted
   const defaultDcrRes = await req("/oauth/register", {
@@ -485,7 +491,7 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   const removeRes = await post(orgPath + "/members?/remove", adminSession, { membershipId: memberMembership.id });
   assert.equal(removeRes.status, 303);
 
-  for (const accessToken of [freshTokens.access_token, standaloneTokens.access_token]) {
+  for (const accessToken of [freshTokens.access_token, sharedTokens.access_token]) {
     const revokedMcp = await req("/mcp", {
       method: "POST",
       headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
@@ -514,7 +520,7 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   const adminNonce = adminHtml.match(/name="nonce" value="([^"]+)"/)?.[1];
   const shownBetaKey = Array.from(adminHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1])[1];
   await post(orgPath + "/environments/" + envIds.beta + "?/save", adminSession, {
-    url: "https://beta.topdesk.net", mode: "standalone", id: "other-api", secret: "other-password"
+    url: "https://beta.topdesk.net", mode: "application", id: "other-api", secret: "other-password"
   });
   const staleChoice = await req("/oauth/authorize", {
     method: "POST",

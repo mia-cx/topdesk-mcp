@@ -11,10 +11,15 @@ const users = {
   stranger: { id: "user_STRANGER", email: "stranger@example.com" }
 };
 
-test("anyone can run organisations with members, roles and standalone environments", async t => {
+test("anyone can run organisations with members, roles and shared environments", async t => {
   const workos = fakeWorkos(users);
   const topdesk = [];
-  const worker = startWorker(t, workos, request => {
+  const worker = startWorker(t, workos, async (request, url) => {
+    if (url.pathname === "/oauth/token") {
+      const params = new URLSearchParams(await request.text());
+      topdesk.push(["POST", url.href, params.get("grant_type") + " " + params.get("client_id") + ":" + params.get("client_secret")]);
+      return Response.json({ access_token: "app-token", token_type: "Bearer", expires_in: 3600 });
+    }
     topdesk.push([request.method, request.url, request.headers.get("authorization")]);
     return Response.json([{ number: "I-42" }]);
   });
@@ -40,20 +45,20 @@ test("anyone can run organisations with members, roles and standalone environmen
   assert.equal(await status(post("/orgs", ada, { name: " " })), 400);
   assert.equal(await status(post("/orgs", ada, { name: "Acme" }, "https://evil.invalid")), 403);
 
-  // Admins add standalone environments and get a header token once.
+  // Admins add shared environments and get a header token once.
   const environment = {
-    url: "https://acme.topdesk.net", mode: "standalone", id: "mcp-api", secret: "app-password"
+    url: "https://acme.topdesk.net", mode: "application", id: "app-client", secret: "app-secret"
   };
   const saved = await post(acme + "/environments/new?/save", ada, environment);
   assert.equal(saved.status, 200);
   const savedHtml = await saved.text();
-  assert.doesNotMatch(savedHtml, /app-password/);
+  assert.doesNotMatch(savedHtml, /app-secret/);
   const token = savedHtml.match(/org_\w+\.env_[a-f0-9]{24}\.[\w-]{43}/)?.[0];
   assert.ok(token);
   const envPath = acme + "/environments/" + token.split(".")[1];
   assert.equal(await status(post(acme + "/environments/new?/save", ada, environment)), 409);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, url: "https://evil.invalid" })), 400);
-  assert.doesNotMatch((await page(acme, ada)).html, /app-password|env_[a-f0-9]{24}\.[\w-]{43}/);
+  assert.doesNotMatch((await page(acme, ada)).html, /app-secret|env_[a-f0-9]{24}\.[\w-]{43}/);
 
   const mcp = async connectionToken => {
     const client = new Client({ name: "header-token", version: "1" });
@@ -65,8 +70,20 @@ test("anyone can run organisations with members, roles and standalone environmen
   };
   const read = await mcp(token);
   assert.equal(read.isError, false, read.content[0].text);
-  assert.deepEqual(topdesk, [["GET", "https://acme.topdesk.net/tas/api/incidents",
-    "Basic " + Buffer.from("mcp-api:app-password").toString("base64")]]);
+  // An application integration gets a token by client credentials and sends it as a bearer.
+  assert.deepEqual(topdesk, [
+    ["POST", "https://acme.topdesk.net/oauth/token", "client_credentials app-client:app-secret"],
+    ["GET", "https://acme.topdesk.net/tas/api/incidents", "Bearer app-token"]
+  ]);
+
+  // An API account signs in with its login name and application password.
+  const account = { url: "https://acme-test.topdesk.net", mode: "account", id: "api-user", secret: "app-password" };
+  assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...account, id: "api:user" })), 400);
+  const accountToken = (await (await post(acme + "/environments/new?/save", ada, account)).text())
+    .match(/org_\w+\.env_[a-f0-9]{24}\.[\w-]{43}/)?.[0];
+  assert.equal((await mcp(accountToken)).isError, false);
+  assert.deepEqual(topdesk.at(-1), ["GET", "https://acme-test.topdesk.net/tas/api/incidents",
+    "Basic " + Buffer.from("api-user:app-password").toString("base64")]);
   const attempt = connectionToken => worker.request("/mcp", {
     method: "POST", headers: { "X-Topdesk-Connection-Token": connectionToken }
   });
@@ -82,8 +99,8 @@ test("anyone can run organisations with members, roles and standalone environmen
     /Invite sent to bo@example.com/);
   const boMembership = workos.accept("bo@example.com");
   const memberView = (await page(acme, bo)).html;
-  assert.match(memberView, /Standalone/);
-  assert.match(memberView, />\s*mcp-api\s*</);
+  assert.match(memberView, /Application integration/);
+  assert.match(memberView, />\s*Shared\s*</);
   assert.doesNotMatch(memberView, /Add environment|\/environments\/env_|\/settings"/);
   assert.doesNotMatch((await page(acme + "/members", bo)).html, /Invite/);
   assert.equal((await page(acme + "/settings", bo)).status, 403);

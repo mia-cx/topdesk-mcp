@@ -17,16 +17,17 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 
 Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection instructions.
 
-**Set up an organisation.** Sign in on the [dashboard](https://topdesk.mcp.mia.cx/orgs) and create an organisation; you become its admin. Anyone can create as many organisations as they need. Admins invite people by email as admins or members, change roles, and add any number of TOPdesk environments. Each environment acts in one of two modes:
+**Set up an organisation.** Sign in on the [dashboard](https://topdesk.mcp.mia.cx/orgs) and create an organisation; you become its admin. Anyone can create as many organisations as they need. Admins invite people by email as admins or members, change roles, and add any number of TOPdesk environments. Each environment signs in to TOPdesk in one of three modes:
 
-- **Operator-delegated.** Each member connects their own TOPdesk account on the dashboard, and MCP acts as that operator with their permissions. Enter the client ID and secret of a TOPdesk Connected Application, and register `https://topdesk.mcp.mia.cx/oauth/callback` (or `https://staging.topdesk.mcp.mia.cx/oauth/callback` for staging) as its redirect URI.
-- **Standalone.** Every member works as one TOPdesk API account. A TOPdesk administrator creates the account and its application password; enter its login name and application password.
+- **User-delegated integration.** Each member connects their own TOPdesk account on the dashboard, and MCP acts as them with their permissions. In TOPdesk, create one under **Connected applications → User-delegated integrations** with `https://topdesk.mcp.mia.cx/oauth/callback` (or `https://staging.topdesk.mcp.mia.cx/oauth/callback` for staging) as its redirect URI, and enter its client ID and secret.
+- **Application integration.** Every member works through one integration client, with the permissions a TOPdesk administrator ticks for it. Create it under **Connected applications → Application integrations** and enter its client ID and secret. MCP gets its token with the OAuth client credentials flow, so it needs no redirect URI.
+- **API account.** Every member works as one TOPdesk API account. A TOPdesk administrator creates the account under Supporting Files and an application password for it; enter its login name and application password.
 
 Saving or deleting an environment signs out every MCP client connected to it, and removing a member revokes their access at once. Saving does not test credentials; TOPdesk checks them on the first live request.
 
-**Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For an operator-delegated environment, connect your TOPdesk account on the dashboard first.
+**Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For a user-delegated environment, connect your TOPdesk account on the dashboard first.
 
-**Connect with a header token.** Adding or saving a standalone environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
+**Connect with a header token.** Adding or saving an application integration or API account environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
 
 **Connect with your own headers.** This option does not require WorkOS.
 

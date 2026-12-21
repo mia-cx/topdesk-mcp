@@ -22,21 +22,41 @@
   $effect.pre(() => {
     mode = initialMode;
   });
-  let standalone = $derived(mode === "standalone");
   const modes = [
     {
       value: "delegated",
-      label: "Operator-delegated",
+      label: "User-delegated integration",
       description:
-        "Each member connects their own TOPdesk account, and MCP acts as that operator.",
+        "Each member connects their own TOPdesk account, and MCP acts as them.",
+      setup:
+        "In TOPdesk, create one under Connected applications → User-delegated integrations, with this redirect URI:",
+      id: "Client ID",
+      secret: "Client secret",
     },
     {
-      value: "standalone",
-      label: "Standalone",
+      value: "application",
+      label: "Application integration",
+      description:
+        "Every member works through one integration client with the permissions a TOPdesk administrator gives it.",
+      setup:
+        "In TOPdesk, create one under Connected applications → Application integrations and tick the permissions MCP may use.",
+      id: "Client ID",
+      secret: "Client secret",
+    },
+    {
+      value: "account",
+      label: "API account",
       description:
         "Every member works as one TOPdesk API account that a TOPdesk administrator creates.",
+      setup:
+        "In TOPdesk, create an API account under Supporting Files, then an application password for it.",
+      id: "Login name",
+      secret: "Application password",
     },
   ];
+  let selected = $derived(
+    modes.find(({ value }) => value === mode) ?? modes[0],
+  );
 </script>
 
 <PageHeader
@@ -113,11 +133,17 @@
                 </Label>
               {/each}
             </RadioGroup.Root>
+            <p class="text-sm text-muted-foreground">
+              {selected.setup}
+              {#if selected.value === "delegated"}
+                <code class="font-mono break-all text-foreground">
+                  {page.url.origin}/oauth/callback
+                </code>
+              {/if}
+            </p>
           </div>
           <div class="grid gap-2">
-            <Label for="env-id">
-              {standalone ? "API account login name" : "OAuth client ID"}
-            </Label>
+            <Label for="env-id">{selected.id}</Label>
             <Input
               id="env-id"
               name="id"
@@ -127,9 +153,7 @@
             />
           </div>
           <div class="grid gap-2">
-            <Label for="env-secret">
-              {standalone ? "Application password" : "OAuth client secret"}
-            </Label>
+            <Label for="env-secret">{selected.secret}</Label>
             <Input
               id="env-secret"
               name="secret"
@@ -140,13 +164,6 @@
               maxlength={1024}
               required
             />
-            {#if !standalone}
-              <p class="text-sm text-muted-foreground">
-                Register <code class="font-mono text-foreground">
-                  {page.url.origin}/oauth/callback
-                </code> as a redirect URI on this TOPdesk Connected Application.
-              </p>
-            {/if}
           </div>
           {#if data.environment}
             <p class="text-sm text-muted-foreground">

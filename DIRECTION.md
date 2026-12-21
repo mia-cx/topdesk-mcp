@@ -12,13 +12,13 @@ The hosted Worker is a self-service product: any team signs in, sets up its TOPd
 
 - The hosted dashboard is at `/orgs`. Sign-in goes through a WorkOS environment dedicated to this app, so any number of WorkOS organisations is fine.
 - Organisations have `admin` and `member` roles and hold any number of TOPdesk environments.
-- Each environment is operator-delegated (each member's own TOPdesk account) or standalone (one API account for everyone).
-- MCP clients connect with OAuth (CIMD or DCR), a standalone header token, or their own TOPdesk headers.
+- Each environment signs in as each member's own TOPdesk account (user-delegated integration) or as one shared identity (application integration or API account).
+- MCP clients connect with OAuth (CIMD or DCR), a shared environment's header token, or their own TOPdesk headers.
 
 ## Decisions
 
 - An organisation, not an environment, is the WorkOS organisation. Membership and roles come from WorkOS; environments live in the organisation's Durable Object.
-- Standalone credentials prove TOPdesk admin involvement: only a TOPdesk administrator can create the API account and its application password. The dashboard doesn't check TOPdesk permission groups.
+- The modes follow TOPdesk's own: user-delegated integrations, application integrations and API accounts. Shared credentials prove TOPdesk admin involvement, because only a TOPdesk administrator can create an application integration or an API account. The dashboard doesn't check TOPdesk permission groups.
 - MCP grants are bound to the environment's credential version and to the member, so saving an environment or removing a member revokes access at once.
-- A standalone header token is shared and isn't tied to a member. Removing a member doesn't rotate it; an admin rotates it by saving the environment.
+- A shared environment's header token isn't tied to a member. Removing a member doesn't rotate it; an admin rotates it by saving the environment.
 - The web UI uses stock shadcn-svelte components rather than a custom design. TOPdesk MCP isn't a commercial product yet, so the home page only says what it is and links to the dashboard, privacy and terms.
