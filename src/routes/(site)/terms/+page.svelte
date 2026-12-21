@@ -1,7 +1,14 @@
-<svelte:head><title>Terms · TOPdesk MCP</title></svelte:head>
+<script lang="ts">
+  import PageMeta from "$lib/components/PageMeta.svelte";
+</script>
+
+<PageMeta
+  title="Terms · TOPdesk MCP"
+  description="The terms for using TOPdesk MCP, a free MCP server for the TOPdesk API."
+/>
 
 <article
-  class="text-muted-foreground [&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_p]:mt-3"
+  class="max-w-2xl text-muted-foreground[&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_p]:mt-3"
 >
   <h1 class="text-3xl font-semibold tracking-tight text-foreground">Terms</h1>
   <p>Last updated 2026-12-21.</p>

@@ -27,6 +27,10 @@ test("anyone can run organisations with members, roles and shared environments",
   const status = async response => (await response).status;
 
   assert.match((await page("/orgs")).html, /Sign in/);
+  // Search engines index the public pages but not the dashboard.
+  assert.equal((await worker.request("/")).headers.get("X-Robots-Tag"), null);
+  assert.equal((await worker.request("/orgs")).headers.get("X-Robots-Tag"), "noindex");
+  assert.match(await (await worker.request("/sitemap.xml")).text(), /<loc>https:\/\/fixture\.invalid\/privacy<\/loc>/);
   const { session: ada, location } = await signIn("ada");
   assert.equal(location, "/orgs");
   const { session: bo } = await signIn("bo");
@@ -134,4 +138,13 @@ test("anyone can run organisations with members, roles and shared environments",
   assert.equal(await status(post(acme + "/settings?/delete", ada, {})), 303);
   assert.equal(workos.organizations.has(orgId), false);
   assert.match((await post("/auth/logout", ada, {})).headers.get("Set-Cookie"), /Max-Age=0/);
+});
+
+test("a NOINDEX deployment keeps every response out of search results", async t => {
+  const { request } = startWorker(t, fakeWorkos(users), () => new Response(null, { status: 500 }), { NOINDEX: "true" });
+  for (const path of ["/", "/privacy", "/.well-known/oauth-authorization-server"]) {
+    const response = await request(path);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("X-Robots-Tag"), "noindex", path);
+  }
 });
