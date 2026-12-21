@@ -61,6 +61,7 @@ test("anyone can run organisations with members, roles and shared environments",
   assert.ok(token);
   const envPath = acme + "/environments/" + token.split(".")[1];
   // An organisation can hold several environments for one tenant, told apart by name.
+  assert.equal(await status(post(acme + "/environments/new?/save", ada, environment)), 409);
   assert.match(await (await post(acme + "/environments/new?/save", ada, { ...environment, name: "Triage bot" })).text(),
     /MCP token for Triage bot/);
   assert.match((await page(acme, ada)).html, />\s*Triage bot\s*</);

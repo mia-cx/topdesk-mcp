@@ -102,6 +102,12 @@ export const actions = {
         secret,
       },
     );
+    if (result.error === "duplicate")
+      return fail(409, {
+        fields,
+        message:
+          "Another environment already goes by that name. Give this one a name of its own.",
+      });
     if (result.error === "missing") error(404, "Environment not found.");
     if (!result.token) redirect(303, "/orgs/" + orgId);
     return {

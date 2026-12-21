@@ -45,6 +45,9 @@ export function clientConfig(credentials) {
     : { TOPDESK_URL: credentials.url, TOPDESK_CLIENT_ID: credentials.id, TOPDESK_CLIENT_SECRET: credentials.secret };
 }
 
+/** What members see for an environment: its name, or the tenant's host when it has none. */
+const environmentLabel = ({ name, url }) => name || new URL(url).host;
+
 // Durable Object storage deletes at most 128 keys per call.
 const maxDeleteBatch = 128;
 const closedKey = "closed";
@@ -66,7 +69,7 @@ export class TopdeskConnectionStore {
   async listEnvironments() {
     const records = await this.ctx.storage.list({ prefix: "env:" });
     return [...records.values()].map(({ envId, name = "", url, mode, id, version }) => ({
-      envId, name, label: name || new URL(url).host, url, mode, id, version
+      envId, name, label: environmentLabel({ name, url }), url, mode, id, version
     }));
   }
 
@@ -79,6 +82,12 @@ export class TopdeskConnectionStore {
       if (await storage.get(closedKey)) return { error: "missing" };
       const previous = await storage.get(envKey(id));
       if (envId && !previous) return { error: "missing" };
+      // Members pick environments by label, so two can't share one.
+      const label = environmentLabel(config).toLowerCase();
+      const others = await storage.list({ prefix: "env:" });
+      if ([...others.values()].some(record => record.envId !== id && environmentLabel(record).toLowerCase() === label)) {
+        return { error: "duplicate" };
+      }
       if (previous && (previous.url !== config.url || previous.id !== config.id || previous.mode !== config.mode)) {
         await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
       }
