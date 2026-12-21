@@ -324,6 +324,8 @@ test("a stdio client discovers typed tools and can combine calls into one small 
     env: { ...env, TOPDESK_OUTPUT_BYTES: "1024" }
   }));
   t.after(() => client.close());
+  // TOPdesk asks for low API traffic, so the server steers clients toward bulk requests.
+  assert.match(client.getInstructions(), /bulk.*OData.*GraphQL/s);
   const list = await client.listTools();
   assert.deepEqual(list.tools.map(t => t.name), [
     "search", "call", "execute", "list_incidents", "get_incident", "create_incident", "update_incident",

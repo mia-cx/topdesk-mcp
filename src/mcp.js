@@ -5,9 +5,23 @@ import { createClient, callInput } from "./client.js";
 import { workflows } from "./workflows.js";
 import manifest from "../package.json" with { type: "json" };
 
+/**
+ * TOPdesk has no rate limits, but asks integrations to keep their API traffic low, so clients are told
+ * to fetch in bulk. The Knowledge Base is the only TOPdesk API with GraphQL.
+ */
+export const instructions = [
+  "TOPdesk asks integrations to keep API traffic low and has no rate limits to slow a busy client, so fetch in bulk.",
+  "Prefer one filtered list request (FIQL query, fields, a page size that covers what you need) over one request per record.",
+  "For counts, reports and analysis across many records, query the OData reporting feed with $filter, $select and $top.",
+  "Use GraphQL where TOPdesk offers it: the Knowledge Base.",
+  "Combine related requests in one execute call and return only the fields you need. Never poll or repeat a request to wait for a change."
+].join(" ");
+
 export function createServer(env, execute) {
   const { version } = manifest;
-  const server = new McpServer({ name: "topdesk", version }, env ? undefined : { capabilities: { tools: {} } });
+  const server = new McpServer({ name: "topdesk", version }, {
+    instructions, ...(env ? {} : { capabilities: { tools: {} } })
+  });
   if (!env) return server;
   const call = createClient(env);
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);
@@ -42,7 +56,7 @@ export function createServer(env, execute) {
   }
 
   tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", searchInput, discover, { readOnlyHint: true });
-  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields.", callInput, call, { backedByCall: true });
+  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", callInput, call, { backedByCall: true });
   tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate.", z.strictObject({
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
