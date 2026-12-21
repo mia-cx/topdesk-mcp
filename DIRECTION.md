@@ -20,3 +20,4 @@ The hosted Worker is a self-service product: any team signs in, sets up its TOPd
 - An organisation, not an environment, is the WorkOS organisation. Membership and roles come from WorkOS; environments live in the organisation's Durable Object.
 - Standalone credentials prove TOPdesk admin involvement: only a TOPdesk administrator can create the API account and its application password. The dashboard doesn't check TOPdesk permission groups.
 - MCP grants are bound to the environment's credential version and to the member, so saving an environment or removing a member revokes access at once.
+- A standalone header token is shared and isn't tied to a member. Removing a member doesn't rotate it; an admin rotates it by saving the environment.
