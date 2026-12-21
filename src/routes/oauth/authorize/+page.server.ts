@@ -40,19 +40,26 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
     memberships.map(async ({ organization_id: orgId, organization_name }) => {
       const store = orgStore(env, orgId);
       const [environments, connected]: [
-        { envId: string; url: string; mode: string; version: string }[],
+        {
+          envId: string;
+          label: string;
+          url: string;
+          mode: string;
+          version: string;
+        }[],
         string[],
       ] = await Promise.all([
         store.listEnvironments(),
         store.connectedEnvironments(user),
       ]);
-      return environments.map(({ envId, url, mode, version }) => ({
+      return environments.map(({ envId, label, url, mode, version }) => ({
         key: [orgId, envId, version].join("/"),
         orgId,
         envId,
         mode,
         version,
         organisation: organization_name,
+        label,
         url,
         ready: isShared(mode) || connected.includes(envId),
       }));
@@ -63,7 +70,7 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
     .sort(
       (a, b) =>
         a.organisation.localeCompare(b.organisation) ||
-        a.url.localeCompare(b.url),
+        a.label.localeCompare(b.label),
     );
 }
 

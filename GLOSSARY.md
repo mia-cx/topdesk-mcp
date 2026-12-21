@@ -10,7 +10,7 @@
 
 **Organisation**: A team in the hosted dashboard, backed by a WorkOS organisation. Members have the role admin or member; admins manage people and **environments**.
 
-**Environment**: One TOPdesk SaaS tenant inside an **organisation**, with credentials for one **mode**. An organisation can hold any number of them.
+**Environment**: One set of TOPdesk credentials for a SaaS tenant inside an **organisation**, in one **mode**, with an optional name. An organisation can hold any number of them, including several for the same tenant.
 
 **Mode**: How an **environment** signs in to TOPdesk: user-delegated integration, application integration or API account. The last two are **shared** modes.
 

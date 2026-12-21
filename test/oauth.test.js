@@ -158,7 +158,8 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   assert.equal(connectCb.headers.get("location"), orgPath + "?connected=" + envIds.acme);
 
   const memberDash = (await page(orgPath + "?connected=" + envIds.acme, memberSession)).html;
-  assert.match(memberDash, /Connected your TOPdesk account to https:\/\/acme\.topdesk\.net/);
+  // An unnamed environment is labelled by its tenant's host.
+  assert.match(memberDash, /Connected your TOPdesk account to acme\.topdesk\.net\./);
   assert.match(memberDash, />\s*Yours\s*</);
   assert.match(memberDash, /action="\?\/disconnect"/);
 

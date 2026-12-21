@@ -471,7 +471,9 @@ export async function handleOAuthCallback(request, env, url) {
   const upstreamError = url.searchParams.get("error");
   const upstreamCode = url.searchParams.get("code");
   if (upstreamError === "access_denied") return back("?topdesk=denied");
-  if (upstreamError || !upstreamCode) return fail("TOPdesk returned no code", upstreamError ?? "");
+  // Anyone holding the flow can put text in `error`, so only an OAuth error code reaches the log.
+  const errorCode = /^[a-z_]{1,64}$/.test(upstreamError ?? "") ? upstreamError : upstreamError ? "unrecognised error" : "";
+  if (upstreamError || !upstreamCode) return fail("TOPdesk returned no code", errorCode);
   try {
     if (!await getMembership(env, session.user, flow.orgId)) return fail("not a member of the organisation");
   } catch {

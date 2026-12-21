@@ -60,14 +60,14 @@
 </script>
 
 <PageHeader
-  title={data.environment ? data.environment.url : "Add environment"}
+  title={data.environment ? data.environment.label : "Add environment"}
 />
 
 <div class="grid max-w-2xl gap-4 p-4 sm:p-6">
   {#if form?.token}
     <Card.Root>
       <Card.Header>
-        <Card.Title>MCP token for {form.url}</Card.Title>
+        <Card.Title>MCP token for {form.label}</Card.Title>
         <Card.Description>
           Members can sign in from an OAuth-capable MCP client. For clients
           without OAuth, copy this configuration now. It won't be shown again.
@@ -94,6 +94,16 @@
           autocomplete="off"
           class="grid gap-6"
         >
+          <div class="grid gap-2">
+            <Label for="env-name">Name</Label>
+            <Input
+              id="env-name"
+              name="name"
+              placeholder="Optional, such as Triage bot"
+              value={fields?.name ?? data.environment?.name ?? ""}
+              maxlength={100}
+            />
+          </div>
           <div class="grid gap-2">
             <Label for="env-url">TOPdesk URL</Label>
             <Input
@@ -199,7 +209,7 @@
             <AlertDialog.Content>
               <AlertDialog.Header>
                 <AlertDialog.Title>
-                  Delete {data.environment.url}?
+                  Delete {data.environment.label}?
                 </AlertDialog.Title>
                 <AlertDialog.Description>
                   This can't be undone.

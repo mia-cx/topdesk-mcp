@@ -60,7 +60,12 @@ test("anyone can run organisations with members, roles and shared environments",
   const token = savedHtml.match(/org_\w+\.env_[a-f0-9]{24}\.[\w-]{43}/)?.[0];
   assert.ok(token);
   const envPath = acme + "/environments/" + token.split(".")[1];
+  // An organisation can hold several environments for one tenant, told apart by name.
   assert.equal(await status(post(acme + "/environments/new?/save", ada, environment)), 409);
+  assert.match(await (await post(acme + "/environments/new?/save", ada, { ...environment, name: "Triage bot" })).text(),
+    /MCP token for Triage bot/);
+  assert.match((await page(acme, ada)).html, />\s*Triage bot\s*</);
+  assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, name: "x".repeat(101) })), 400);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, url: "https://evil.invalid" })), 400);
   assert.doesNotMatch((await page(acme, ada)).html, /app-secret|env_[a-f0-9]{24}\.[\w-]{43}/);
 

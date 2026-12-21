@@ -49,9 +49,9 @@
                   class="accent-primary"
                 />
                 <span class="grid min-w-0 flex-1">
-                  <span class="font-medium break-all">{env.url}</span>
-                  <span class="break-words text-muted-foreground">
-                    {env.organisation}
+                  <span class="font-medium break-all">{env.label}</span>
+                  <span class="break-all text-muted-foreground">
+                    {env.organisation} · {env.url}
                   </span>
                 </span>
                 {#if !env.ready}

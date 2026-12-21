@@ -8,9 +8,17 @@ import {
 } from "../../../../../worker-connections.js";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
-type Environment = { envId: string; url: string; mode: string; id: string };
+type Environment = {
+  envId: string;
+  name: string;
+  label: string;
+  url: string;
+  mode: string;
+  id: string;
+};
 
 const maxCredentialLength = 1024;
+const maxNameLength = 100;
 
 /** The environment this route edits, or null for `/environments/new`. */
 async function existing(
@@ -45,12 +53,23 @@ export const actions = {
       const value = form.get(name);
       return typeof value === "string" ? value : "";
     };
-    const fields = { url: text("url"), mode: text("mode"), id: text("id") };
-    const secret = text("secret");
+    const fields = {
+      name: text("name"),
+      url: text("url"),
+      mode: text("mode"),
+      id: text("id"),
+    };
+    // Pasted credentials often carry a trailing space or newline, which TOPdesk rejects.
+    const secret = text("secret").trim();
+    if (fields.name.trim().length > maxNameLength)
+      return fail(400, {
+        fields,
+        message: `Enter a name of up to ${maxNameLength} characters.`,
+      });
     const url = URL.parse(fields.url.trim());
-    const name =
+    const tenant =
       url && tenantName(url.hostname.slice(0, -".topdesk.net".length));
-    if (!name || url.href !== "https://" + name + ".topdesk.net/")
+    if (!tenant || url.href !== "https://" + tenant + ".topdesk.net/")
       return fail(400, {
         fields,
         message: "Enter a TOPdesk SaaS URL like https://example.topdesk.net.",
@@ -59,7 +78,7 @@ export const actions = {
       return fail(400, { fields, message: "Choose how TOPdesk acts." });
     if (
       !fields.id.trim() ||
-      !secret.trim() ||
+      !secret ||
       fields.id.length > maxCredentialLength ||
       secret.length > maxCredentialLength
     )
@@ -75,18 +94,25 @@ export const actions = {
       });
     const result = await orgStore(env, orgId).saveEnvironment(
       environment?.envId ?? null,
-      { url: url.origin, mode: fields.mode, id: fields.id.trim(), secret },
+      {
+        name: fields.name.trim(),
+        url: url.origin,
+        mode: fields.mode,
+        id: fields.id.trim(),
+        secret,
+      },
     );
     if (result.error === "duplicate")
       return fail(409, {
         fields,
-        message: "This organisation already has that TOPdesk environment.",
+        message:
+          "Another environment already goes by that name. Give this one a name of its own.",
       });
     if (result.error === "missing") error(404, "Environment not found.");
     if (!result.token) redirect(303, "/orgs/" + orgId);
     return {
       token: orgId + "." + result.envId + "." + result.token,
-      url: url.origin,
+      label: fields.name.trim() || url.host,
     };
   },
   delete: async (event) => {

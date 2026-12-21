@@ -45,6 +45,9 @@ export function clientConfig(credentials) {
     : { TOPDESK_URL: credentials.url, TOPDESK_CLIENT_ID: credentials.id, TOPDESK_CLIENT_SECRET: credentials.secret };
 }
 
+/** What members see for an environment: its name, or the tenant's host when it has none. */
+const environmentLabel = ({ name, url }) => name || new URL(url).host;
+
 // Durable Object storage deletes at most 128 keys per call.
 const maxDeleteBatch = 128;
 const closedKey = "closed";
@@ -62,9 +65,12 @@ export class TopdeskConnectionStore {
     this.env = env;
   }
 
+  /** Every environment, with `label`: its name, or the tenant's host when it has none. */
   async listEnvironments() {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    return [...records.values()].map(({ envId, url, mode, id, version }) => ({ envId, url, mode, id, version }));
+    return [...records.values()].map(({ envId, name = "", url, mode, id, version }) => ({
+      envId, name, label: environmentLabel({ name, url }), url, mode, id, version
+    }));
   }
 
   async saveEnvironment(envId, config) {
@@ -76,15 +82,17 @@ export class TopdeskConnectionStore {
       if (await storage.get(closedKey)) return { error: "missing" };
       const previous = await storage.get(envKey(id));
       if (envId && !previous) return { error: "missing" };
+      // Members pick environments by label, so two can't share one.
+      const label = environmentLabel(config).toLowerCase();
       const others = await storage.list({ prefix: "env:" });
-      if ([...others.values()].some(record => record.envId !== id && record.url === config.url)) {
+      if ([...others.values()].some(record => record.envId !== id && environmentLabel(record).toLowerCase() === label)) {
         return { error: "duplicate" };
       }
       if (previous && (previous.url !== config.url || previous.id !== config.id || previous.mode !== config.mode)) {
         await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
       }
       await storage.put(envKey(id), {
-        envId: id, url: config.url, mode: config.mode, id: config.id, secret, tokenHash, version: randomToken()
+        envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, secret, tokenHash, version: randomToken()
       });
       return { envId: id, token };
     });
