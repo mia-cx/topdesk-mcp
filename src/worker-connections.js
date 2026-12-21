@@ -37,6 +37,7 @@ export function clientConfig(credentials) {
 
 // Durable Object storage deletes at most 128 keys per call.
 const maxDeleteBatch = 128;
+const closedKey = "closed";
 const envKey = envId => "env:" + envId;
 const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
 
@@ -62,6 +63,7 @@ export class TopdeskConnectionStore {
     const secret = await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
     const tokenHash = token && base64url(await digest(token));
     return this.ctx.storage.transaction(async storage => {
+      if (await storage.get(closedKey)) return { error: "missing" };
       const previous = await storage.get(envKey(id));
       if (envId && !previous) return { error: "missing" };
       const others = await storage.list({ prefix: "env:" });
@@ -85,14 +87,31 @@ export class TopdeskConnectionStore {
     });
   }
 
-  removeAll() {
-    return this.ctx.storage.deleteAll();
+  /**
+   * Organisation deletion runs close → delete in WorkOS → removeAll. While closed, no environment
+   * can be saved or used; `reopen` undoes `close` if the WorkOS deletion fails.
+   */
+  close() {
+    return this.ctx.storage.put(closedKey, true);
+  }
+
+  reopen() {
+    return this.ctx.storage.delete(closedKey);
+  }
+
+  /** Erases everything but stays closed, so a late request can't recreate the organisation's data. */
+  async removeAll() {
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.put(closedKey, true);
   }
 
   /** Full credentials for server-side use: `{ envId, url, mode, id, secret, version }`. */
   async credentials(envId) {
-    const record = await this.ctx.storage.get(envKey(envId));
-    if (!record) return null;
+    const [record, closed] = await Promise.all([
+      this.ctx.storage.get(envKey(envId)),
+      this.ctx.storage.get(closedKey)
+    ]);
+    if (!record || closed) return null;
     const secret = await open(this.env.TOPDESK_STORAGE_PASSWORD, envKey(envId), record.secret);
     if (typeof secret !== "string") return null;
     const { url, mode, id, version } = record;

@@ -198,10 +198,17 @@ export const actions = {
   delete: async (event) => {
     const { env, user, orgId } = await context(event);
     await adminMembership(env, user, orgId);
-    // Clear storage first: if the WorkOS call then fails, the admin is left with an empty
-    // organisation to delete again, never with credentials that outlive it.
-    await orgStore(env, orgId).removeAll();
-    await deleteOrganization(env, orgId);
+    // Close storage so nothing can be saved or used, delete in WorkOS, then erase.
+    // If WorkOS refuses, reopen: the organisation keeps its environments.
+    const store = orgStore(env, orgId);
+    await store.close();
+    try {
+      await deleteOrganization(env, orgId);
+    } catch (cause) {
+      await store.reopen();
+      throw cause;
+    }
+    await store.removeAll();
     redirect(303, "/orgs");
   },
 } satisfies Actions;
