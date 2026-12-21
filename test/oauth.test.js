@@ -43,6 +43,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   const topdeskCalls = [];
   let nextTopdeskTokenExpiresIn = 3600;
   let refreshCount = 0;
+  const topdeskVerifiers = [];
 
   const cimdClientId = "https://client.example.com/oauth/client-metadata.json";
   const cimdRedirect = "https://client.example.com/oauth/callback";
@@ -66,6 +67,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
       if (params.get("grant_type") === "authorization_code") {
         assert.equal(params.get("code"), "td-auth-code-1");
         assert.equal(params.get("redirect_uri"), origin + "/oauth/callback");
+        topdeskVerifiers.push(params.get("code_verifier"));
         return Response.json({
           access_token: "td-access-1", refresh_token: "td-refresh-1", token_type: "Bearer",
           expires_in: nextTopdeskTokenExpiresIn
@@ -141,6 +143,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   assert.equal(tdAuthorizeUrl.origin + tdAuthorizeUrl.pathname, "https://acme.topdesk.net/services/oauth/authorize");
   assert.equal(tdAuthorizeUrl.searchParams.get("client_id"), "acme-client-id");
   assert.equal(tdAuthorizeUrl.searchParams.get("redirect_uri"), origin + "/oauth/callback");
+  assert.equal(tdAuthorizeUrl.searchParams.get("code_challenge_method"), "S256");
   const connectCookie = getCookie(connectStart, "__Host-topdesk-connect");
   assert.ok(connectCookie);
   assert.equal((await post(orgPath + "?/connect", memberSession, { envId: envIds.beta })).status, 404);
@@ -149,6 +152,9 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
     headers: { Cookie: [memberSession, connectCookie].join("; ") }
   });
   assert.equal(connectCb.status, 303);
+  // The token exchange proves the PKCE verifier behind the challenge sent to TOPdesk.
+  assert.equal(createHash("sha256").update(topdeskVerifiers.at(-1)).digest("base64url"),
+    tdAuthorizeUrl.searchParams.get("code_challenge"));
   assert.equal(connectCb.headers.get("location"), orgPath + "?connected=" + envIds.acme);
 
   const memberDash = (await page(orgPath + "?connected=" + envIds.acme, memberSession)).html;

@@ -398,12 +398,15 @@ export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
   const credentials = await orgStore(env, orgId).credentials(envId);
   if (credentials?.mode !== "delegated") return null;
   const state = randomToken();
+  // PKCE binds the code TOPdesk returns to this browser's flow.
+  const codeVerifier = randomToken();
   const cookieValue = await seal(env.TOPDESK_STORAGE_PASSWORD, topdeskConnectCookie, {
     userId,
     orgId,
     envId,
     version: credentials.version,
     state,
+    codeVerifier,
     expires: Date.now() + flowMaxAge * 1000
   });
   const authorizeUrl = new URL("/services/oauth/authorize", credentials.url);
@@ -411,7 +414,9 @@ export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
     response_type: "code",
     client_id: credentials.id,
     redirect_uri: origin + "/oauth/callback",
-    state
+    state,
+    code_challenge: base64url(await digest(codeVerifier)),
+    code_challenge_method: "S256"
   }).toString();
   return { location: authorizeUrl.href, cookieValue };
 }
@@ -453,28 +458,39 @@ export async function handleOAuthCallback(request, env, url) {
       "Referrer-Policy": "same-origin"
     }
   });
+  // The dashboard shows one message for every failure; the log names the step. No secrets.
+  const fail = (step, detail = "") => {
+    console.warn("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
+    return back("?topdesk=error");
+  };
   const session = validFlow && await userSession(request, env);
   const state = url.searchParams.get("state");
-  if (!session || flow.userId !== session.user || !state || state !== flow.state) return back("?topdesk=error");
+  if (!validFlow) return fail("flow cookie missing or expired");
+  if (!session || flow.userId !== session.user) return fail("dashboard session doesn't match the flow");
+  if (!state || state !== flow.state) return fail("state mismatch");
   const upstreamError = url.searchParams.get("error");
   const upstreamCode = url.searchParams.get("code");
-  if (upstreamError || !upstreamCode) {
-    return back(upstreamError === "access_denied" ? "?topdesk=denied" : "?topdesk=error");
-  }
+  if (upstreamError === "access_denied") return back("?topdesk=denied");
+  if (upstreamError || !upstreamCode) return fail("TOPdesk returned no code", upstreamError ?? "");
   try {
-    if (!await getMembership(env, session.user, flow.orgId)) return back("?topdesk=error");
+    if (!await getMembership(env, session.user, flow.orgId)) return fail("not a member of the organisation");
   } catch {
-    return back("?topdesk=error");
+    return fail("WorkOS membership check failed");
   }
   const store = orgStore(env, flow.orgId);
   const credentials = await store.credentials(flow.envId);
-  if (credentials?.mode !== "delegated") return back("?topdesk=error");
-  const { ok, data } = await exchangeTopdeskToken(credentials, {
+  if (credentials?.mode !== "delegated") return fail("environment missing or not user-delegated");
+  const params = {
     grant_type: "authorization_code",
     code: upstreamCode,
     redirect_uri: url.origin + "/oauth/callback"
-  });
-  if (!ok || typeof data?.access_token !== "string" || !data.access_token) return back("?topdesk=error");
+  };
+  if (typeof flow.codeVerifier === "string") params.code_verifier = flow.codeVerifier;
+  const { ok, status, data } = await exchangeTopdeskToken(credentials, params);
+  if (!ok || typeof data?.access_token !== "string" || !data.access_token) {
+    const reason = [status, data?.error, data?.error_description].filter(Boolean).join(" ");
+    return fail("token exchange", reason.slice(0, 300));
+  }
   // Saving checks the version again, so credentials changed mid-exchange discard this session.
   const saved = await store.saveUserToken(flow.envId, session.user, flow.version, {
     sessionId: randomToken(),
@@ -483,7 +499,7 @@ export async function handleOAuthCallback(request, env, url) {
     expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
     tenantUrl: credentials.url
   });
-  return back(saved ? "?connected=" + flow.envId : "?topdesk=error");
+  return saved ? back("?connected=" + flow.envId) : fail("environment changed during sign-in");
 }
 
 function parseBasicAuth(header) {
