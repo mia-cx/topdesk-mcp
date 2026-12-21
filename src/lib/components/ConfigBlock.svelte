@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, Copy } from "@lucide/svelte";
-  import Button from "./ui/button.svelte";
+  import { Button } from "$lib/components/ui/button/index.js";
   let { config }: { config: string } = $props();
   let feedback = $state("");
   let copiedConfig = $state("");
@@ -18,19 +18,16 @@
   }
 </script>
 
-<div class="config-block rounded-xl border border-border bg-surface">
-  <div
-    class="flex items-center justify-between border-b border-border px-4 py-1"
+<div class="relative rounded-lg border bg-muted">
+  <Button
+    variant="ghost"
+    size="sm"
+    onclick={copy}
+    class="absolute top-2 right-2"
   >
-    <span class="font-mono text-sm text-muted-foreground">mcpServers</span>
-    <Button variant="ghost" onclick={copy} class="w-28">
-      {#if copied}<Check size={16} aria-hidden="true" /> Copied{:else}<Copy
-          size={16}
-          aria-hidden="true"
-        /> Copy JSON{/if}
-    </Button>
-  </div>
-  <pre class="whitespace-pre-wrap break-all p-4 text-sm leading-7"><code
+    {#if copied}<Check /> Copied{:else}<Copy /> Copy{/if}
+  </Button>
+  <pre class="p-4 pr-24 text-sm break-all whitespace-pre-wrap"><code
       >{config}</code
     ></pre>
   <span

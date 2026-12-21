@@ -35,8 +35,8 @@ test("anyone can run organisations with members, roles and standalone environmen
   await post("/orgs", ada, { name: "Side project" });
   assert.deepEqual([...workos.memberships.values()].map(member => [member.user_id, member.role.slug]),
     [["user_ADA", "admin"], ["user_ADA", "admin"]]);
-  assert.deepEqual(Array.from((await page("/orgs", ada)).html.matchAll(/break-all">\s*([^<]+?)\s*</g), m => m[1]),
-    ["Acme", "Side project"]);
+  // The dashboard opens the first organisation by name.
+  assert.equal((await worker.request("/orgs", { headers: { Cookie: ada } })).headers.get("location"), acme);
   assert.equal(await status(post("/orgs", ada, { name: " " })), 400);
   assert.equal(await status(post("/orgs", ada, { name: "Acme" }, "https://evil.invalid")), 403);
 
@@ -73,30 +73,32 @@ test("anyone can run organisations with members, roles and standalone environmen
 
   // Outsiders can't see or change the organisation.
   assert.equal((await page(acme, stranger)).status, 404);
-  assert.equal(await status(post(acme + "?/invite", stranger, { email: "x@example.com", role: "admin" })), 404);
+  assert.equal(await status(post(acme + "/members?/invite", stranger, { email: "x@example.com", role: "admin" })), 404);
 
   // Invited members join with the invited role and can't manage.
-  assert.equal(await status(post(acme + "?/invite", ada, { email: "not-an-email", role: "member" })), 400);
-  assert.equal(await status(post(acme + "?/invite", ada, { email: "Bo@Example.com", role: "owner" })), 400);
-  assert.match(await (await post(acme + "?/invite", ada, { email: "Bo@Example.com", role: "member" })).text(),
+  assert.equal(await status(post(acme + "/members?/invite", ada, { email: "not-an-email", role: "member" })), 400);
+  assert.equal(await status(post(acme + "/members?/invite", ada, { email: "Bo@Example.com", role: "owner" })), 400);
+  assert.match(await (await post(acme + "/members?/invite", ada, { email: "Bo@Example.com", role: "member" })).text(),
     /Invite sent to bo@example.com/);
   const boMembership = workos.accept("bo@example.com");
   const memberView = (await page(acme, bo)).html;
-  assert.match(memberView, /a member/);
-  assert.match(memberView, /Standalone · acts as mcp-api/);
-  assert.doesNotMatch(memberView, /Add environment|aria-label="Edit|Send invite/);
+  assert.match(memberView, /Standalone/);
+  assert.match(memberView, />\s*mcp-api\s*</);
+  assert.doesNotMatch(memberView, /Add environment|\/environments\/env_|\/settings"/);
+  assert.doesNotMatch((await page(acme + "/members", bo)).html, /Invite/);
+  assert.equal((await page(acme + "/settings", bo)).status, 403);
   assert.equal((await page(envPath, bo)).status, 403);
   assert.equal(await status(post(envPath + "?/save", bo, environment)), 403);
-  assert.equal(await status(post(acme + "?/invite", bo, { email: "x@example.com", role: "member" })), 403);
+  assert.equal(await status(post(acme + "/members?/invite", bo, { email: "x@example.com", role: "member" })), 403);
 
   // Admins change roles, but an organisation always keeps an admin.
   const adaMembership = [...workos.memberships.values()].find(m => m.user_id === "user_ADA" && m.organization_id === orgId);
-  assert.equal(await status(post(acme + "?/role", ada, { membershipId: adaMembership.id, role: "member" })), 409);
-  assert.equal(await status(post(acme + "?/role", ada, { membershipId: boMembership.id, role: "admin" })), 303);
-  assert.match((await page(acme, bo)).html, /an admin/);
-  assert.equal(await status(post(acme + "?/role", bo, { membershipId: adaMembership.id, role: "member" })), 303);
+  assert.equal(await status(post(acme + "/members?/role", ada, { membershipId: adaMembership.id, role: "member" })), 409);
+  assert.equal(await status(post(acme + "/members?/role", ada, { membershipId: boMembership.id, role: "admin" })), 303);
+  assert.equal((await page(acme + "/settings", bo)).status, 200);
+  assert.equal(await status(post(acme + "/members?/role", bo, { membershipId: adaMembership.id, role: "member" })), 303);
   assert.equal((await page(envPath, ada)).status, 403);
-  assert.equal(await status(post(acme + "?/role", bo, { membershipId: adaMembership.id, role: "admin" })), 303);
+  assert.equal(await status(post(acme + "/members?/role", bo, { membershipId: adaMembership.id, role: "admin" })), 303);
 
   // Saving an environment rotates its token; deleting it revokes the token.
   const rotated = (await (await post(envPath + "?/save", ada, environment)).text())
@@ -108,11 +110,11 @@ test("anyone can run organisations with members, roles and standalone environmen
   assert.equal((await attempt(rotated)).status, 401);
 
   // Removing a member takes away access; deleting the organisation removes it in WorkOS.
-  assert.equal(await status(post(acme + "?/remove", ada, { membershipId: boMembership.id })), 303);
+  assert.equal(await status(post(acme + "/members?/remove", ada, { membershipId: boMembership.id })), 303);
   assert.equal((await page(acme, bo)).status, 404);
-  assert.equal(await status(post(acme + "?/rename", ada, { name: "Acme Corp" })), 303);
+  assert.equal(await status(post(acme + "/settings?/rename", ada, { name: "Acme Corp" })), 303);
   assert.equal(workos.organizations.get(orgId).name, "Acme Corp");
-  assert.equal(await status(post(acme + "?/delete", ada, {})), 303);
+  assert.equal(await status(post(acme + "/settings?/delete", ada, {})), 303);
   assert.equal(workos.organizations.has(orgId), false);
   assert.match((await post("/auth/logout", ada, {})).headers.get("Set-Cookie"), /Max-Age=0/);
 });

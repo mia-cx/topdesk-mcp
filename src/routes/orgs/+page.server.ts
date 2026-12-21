@@ -1,34 +1,20 @@
 import { fail, redirect } from "@sveltejs/kit";
-import { actor, dashboardEnv, type Membership } from "$lib/server/dashboard";
+import { actor } from "$lib/server/dashboard";
 import {
   createMembership,
   createOrganization,
   deleteOrganization,
-  listUserMemberships,
   orgId,
-  userSession,
 } from "../../workos.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const maxNameLength = 100;
 
-export const load: PageServerLoad = async (event) => {
-  const env = dashboardEnv(event);
-  const session = env && (await userSession(event.request, env));
-  if (!env || !session)
-    return { ready: Boolean(env), signedIn: false, organisations: [] };
-  const memberships: Membership[] = await listUserMemberships(
-    env,
-    session.user,
-  );
-  const organisations = memberships
-    .map(({ organization_id, organization_name, role }) => ({
-      id: organization_id,
-      name: organization_name,
-      role,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return { ready: true, signedIn: true, organisations };
+/** Signed-in users land in their first organisation, unless a failed create needs its error shown here. */
+export const load: PageServerLoad = async ({ parent, request }) => {
+  const { organisations } = await parent();
+  if (organisations.length && request.method === "GET")
+    redirect(303, "/orgs/" + organisations[0].id);
 };
 
 export const actions = {

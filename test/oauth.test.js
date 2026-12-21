@@ -124,7 +124,7 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   const [acmeId, betaId] = Array.from((await page(orgPath, adminSession)).html
     .matchAll(/environments\/(env_[a-f0-9]{24})/g), m => m[1]);
   const envIds = { acme: acmeId, beta: betaId };
-  await post(orgPath + "?/invite", adminSession, { email: "member@example.com", role: "member" });
+  await post(orgPath + "/members?/invite", adminSession, { email: "member@example.com", role: "member" });
   const memberMembership = workos.accept("member@example.com");
 
   // 3. The member connects their TOPdesk account to the delegated environment
@@ -147,8 +147,8 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
 
   const memberDash = (await page(orgPath + "?connected=" + envIds.acme, memberSession)).html;
   assert.match(memberDash, /Connected your TOPdesk account to https:\/\/acme\.topdesk\.net/);
-  assert.match(memberDash, /your TOPdesk account is connected/);
-  assert.match(memberDash, />\s*Disconnect\s*</);
+  assert.match(memberDash, />\s*Yours\s*</);
+  assert.match(memberDash, /action="\?\/disconnect"/);
 
   // 4. CIMD flow: unauthenticated browser -> WorkOS login -> back to /oauth/authorize -> authorize -> token -> /mcp
   const cimdPkce = pkcePair();
@@ -482,7 +482,7 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   assert.equal(refreshedRead.isError, false, refreshedRead.content[0].text);
 
   // 9. Removing member immediately revokes MCP access and refresh tokens
-  const removeRes = await post(orgPath + "?/remove", adminSession, { membershipId: memberMembership.id });
+  const removeRes = await post(orgPath + "/members?/remove", adminSession, { membershipId: memberMembership.id });
   assert.equal(removeRes.status, 303);
 
   for (const accessToken of [freshTokens.access_token, standaloneTokens.access_token]) {

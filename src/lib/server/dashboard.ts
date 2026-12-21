@@ -37,6 +37,17 @@ export async function actor(event: RequestEvent) {
   return { env, user: session.user as string };
 }
 
+/** `actor` plus the route's organisation and a reader for trimmed form fields. */
+export async function formActor(event: RequestEvent) {
+  const { env, user } = await actor(event);
+  const form = await event.request.formData();
+  const field = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" ? value.trim() : "";
+  };
+  return { env, user, orgId: event.params.org as string, field };
+}
+
 /** The user's membership in the route's organisation; 404 for everyone else. */
 export async function membership(
   env: Env,

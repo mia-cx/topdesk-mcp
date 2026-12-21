@@ -1,0 +1,68 @@
+<svelte:head><title>Privacy · TOPdesk MCP</title></svelte:head>
+
+<article
+  class="text-muted-foreground [&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_li]:mt-1 [&_p]:mt-3 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5"
+>
+  <h1 class="text-3xl font-semibold tracking-tight text-foreground">Privacy</h1>
+  <p>Last updated 2026-12-21.</p>
+  <p>
+    TOPdesk MCP is run by Mia Riezebos (<a
+      href="https://mia.cx"
+      class="underline underline-offset-4"
+    >
+      mia.cx
+    </a>). It has no ads, analytics or tracking.
+  </p>
+
+  <h2>What's stored</h2>
+  <ul>
+    <li>
+      Your account: your email address and name, and which organisations you
+      belong to or are invited to. WorkOS stores these to handle sign-in.
+    </li>
+    <li>
+      Your TOPdesk environments: their URL, mode, OAuth client ID or API login
+      name, and the matching secret. Secrets are encrypted before they're
+      stored.
+    </li>
+    <li>
+      Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are
+      encrypted before they're stored.
+    </li>
+    <li>
+      MCP clients you authorise, so they can stay signed in until you revoke
+      them.
+    </li>
+  </ul>
+
+  <h2>What isn't stored</h2>
+  <p>
+    Requests from your MCP client go straight to your TOPdesk environment. The
+    answers go back to your client and aren't kept. Credentials you send in
+    request headers are used for that request only.
+  </p>
+
+  <h2>Cookies</h2>
+  <p>Only the cookies needed to keep you signed in and to finish a sign-in.</p>
+
+  <h2>Who processes data</h2>
+  <ul>
+    <li>Cloudflare runs the service and stores the encrypted data.</li>
+    <li>WorkOS handles sign-in, organisations and invites.</li>
+  </ul>
+
+  <h2>Deleting data</h2>
+  <p>
+    Deleting an environment deletes its credentials. Removing a member deletes
+    their TOPdesk sign-in. Deleting an organisation deletes everything stored
+    for it.
+  </p>
+
+  <h2>Contact</h2>
+  <p>
+    To delete your account or ask about your data, email
+    <a href="mailto:legal@mia.cx" class="underline underline-offset-4">
+      legal@mia.cx
+    </a>.
+  </p>
+</article>

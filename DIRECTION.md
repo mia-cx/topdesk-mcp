@@ -21,3 +21,4 @@ The hosted Worker is a self-service product: any team signs in, sets up its TOPd
 - Standalone credentials prove TOPdesk admin involvement: only a TOPdesk administrator can create the API account and its application password. The dashboard doesn't check TOPdesk permission groups.
 - MCP grants are bound to the environment's credential version and to the member, so saving an environment or removing a member revokes access at once.
 - A standalone header token is shared and isn't tied to a member. Removing a member doesn't rotate it; an admin rotates it by saving the environment.
+- The web UI uses stock shadcn-svelte components rather than a custom design. TOPdesk MCP isn't a commercial product yet, so the home page only says what it is and links to the dashboard, privacy and terms.
