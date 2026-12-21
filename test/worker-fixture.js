@@ -102,14 +102,14 @@ export function fakeWorkos(users) {
   };
 }
 
-/** Runs the built Worker with WorkOS faked and every other outbound request sent to `topdesk`. */
-export function startWorker(t, workos, topdesk) {
+/** Runs the built Worker with WorkOS faked, every other outbound request sent to `topdesk`, and `extraEnv` added to its vars. */
+export function startWorker(t, workos, topdesk, extraEnv = {}) {
   const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
   const modules = { "worker.js": { type: "esm", contents: readFileSync(".scratch/dist/worker.js", "utf8") } };
   for (const file of readdirSync(".scratch/dist")) {
     if (file.endsWith(".gz")) modules[file] = { type: "data", contents: readFileSync(".scratch/dist/" + file) };
   }
-  const values = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, { type: "text", value }]));
+  const values = Object.fromEntries(Object.entries({ ...env, ...extraEnv }).map(([key, value]) => [key, { type: "text", value }]));
   const runtime = new Miniflare({
     workers: [{
       config: {

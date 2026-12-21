@@ -139,3 +139,12 @@ test("anyone can run organisations with members, roles and shared environments",
   assert.equal(workos.organizations.has(orgId), false);
   assert.match((await post("/auth/logout", ada, {})).headers.get("Set-Cookie"), /Max-Age=0/);
 });
+
+test("a NOINDEX deployment keeps every response out of search results", async t => {
+  const { request } = startWorker(t, fakeWorkos(users), () => new Response(null, { status: 500 }), { NOINDEX: "true" });
+  for (const path of ["/", "/privacy", "/.well-known/oauth-authorization-server"]) {
+    const response = await request(path);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("X-Robots-Tag"), "noindex", path);
+  }
+});

@@ -44,59 +44,69 @@ function connection(headers) {
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    if (url.pathname === "/.well-known/oauth-protected-resource" ||
-        url.pathname === "/.well-known/oauth-protected-resource/mcp") {
-      if (request.method === "OPTIONS") return oauthPreflight();
-      if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
-      return protectedResourceMetadata(url.origin);
-    }
-    if (url.pathname === "/.well-known/oauth-authorization-server" ||
-        url.pathname === "/.well-known/openid-configuration") {
-      if (request.method === "OPTIONS") return oauthPreflight();
-      if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
-      return authorizationServerMetadata(url.origin);
-    }
-    if (url.pathname === "/oauth/register") return handleRegister(request, env);
-    if (url.pathname === "/oauth/token") return handleToken(request, env, url);
-    if (url.pathname === "/oauth/callback") return handleOAuthCallback(request, env, url);
-    if (url.pathname !== "/mcp") return site.fetch(request, env, ctx);
-    const origin = request.headers.get("Origin");
-    if (origin && origin !== url.origin) return new Response("Forbidden origin", { status: 403 });
-    const noContent = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
-    const authorization = request.headers.get("Authorization");
-    const token = request.headers.get("X-Topdesk-Connection-Token");
-    const environment = request.headers.get("X-Topdesk-Environment");
-    let config = null;
-    if (authorization !== null) {
-      config = await verifyAccessToken(env, authorization);
-      if (!config) return unauthorizedResponse(url.origin, "invalid_token");
-    } else if (token !== null) {
-      config = await storedConnection(env, token);
-      if (!config) {
-        return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
-      }
-    } else if (environment !== null) {
-      config = connection(request.headers);
-    } else if (storageReady(env)) {
-      return unauthorizedResponse(url.origin);
-    }
-    if (request.method === "GET" || request.method === "HEAD") return noContent();
-    if (request.method !== "POST") {
-      return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    }
-    if (!config && (!request.body || request.headers.get("Content-Length") === "0")) return noContent();
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined, enableJsonResponse: true
-    });
-    const server = createServer(config, executeWorker.bind(null, env.LOADER));
-    await server.connect(transport);
-    try {
-      const response = await transport.handleRequest(request);
-      response.headers.set("Cache-Control", "no-store");
-      return response;
-    } finally {
-      await server.close();
-    }
+    const response = await route(request, env, ctx);
+    // NOINDEX keeps a deployment such as staging out of search results, pages and endpoints alike.
+    if (!env.NOINDEX) return response;
+    const result = new Response(response.body, response);
+    result.headers.set("X-Robots-Tag", "noindex");
+    return result;
   }
 };
+
+/** Serves OAuth endpoints and `/mcp` directly and everything else through SvelteKit. */
+async function route(request, env, ctx) {
+  const url = new URL(request.url);
+  if (url.pathname === "/.well-known/oauth-protected-resource" ||
+      url.pathname === "/.well-known/oauth-protected-resource/mcp") {
+    if (request.method === "OPTIONS") return oauthPreflight();
+    if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
+    return protectedResourceMetadata(url.origin);
+  }
+  if (url.pathname === "/.well-known/oauth-authorization-server" ||
+      url.pathname === "/.well-known/openid-configuration") {
+    if (request.method === "OPTIONS") return oauthPreflight();
+    if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
+    return authorizationServerMetadata(url.origin);
+  }
+  if (url.pathname === "/oauth/register") return handleRegister(request, env);
+  if (url.pathname === "/oauth/token") return handleToken(request, env, url);
+  if (url.pathname === "/oauth/callback") return handleOAuthCallback(request, env, url);
+  if (url.pathname !== "/mcp") return site.fetch(request, env, ctx);
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== url.origin) return new Response("Forbidden origin", { status: 403 });
+  const noContent = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  const authorization = request.headers.get("Authorization");
+  const token = request.headers.get("X-Topdesk-Connection-Token");
+  const environment = request.headers.get("X-Topdesk-Environment");
+  let config = null;
+  if (authorization !== null) {
+    config = await verifyAccessToken(env, authorization);
+    if (!config) return unauthorizedResponse(url.origin, "invalid_token");
+  } else if (token !== null) {
+    config = await storedConnection(env, token);
+    if (!config) {
+      return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
+  } else if (environment !== null) {
+    config = connection(request.headers);
+  } else if (storageReady(env)) {
+    return unauthorizedResponse(url.origin);
+  }
+  if (request.method === "GET" || request.method === "HEAD") return noContent();
+  if (request.method !== "POST") {
+    return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  }
+  if (!config && (!request.body || request.headers.get("Content-Length") === "0")) return noContent();
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined, enableJsonResponse: true
+  });
+  const server = createServer(config, executeWorker.bind(null, env.LOADER));
+  await server.connect(transport);
+  try {
+    const response = await transport.handleRequest(request);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  } finally {
+    await server.close();
+  }
+}
