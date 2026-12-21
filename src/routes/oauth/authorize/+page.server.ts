@@ -8,7 +8,11 @@ import {
   validateAuthorizeRequest,
 } from "../../../oauth.js";
 import type { Membership } from "$lib/server/dashboard";
-import { orgStore, storageReady } from "../../../worker-connections.js";
+import {
+  isShared,
+  orgStore,
+  storageReady,
+} from "../../../worker-connections.js";
 import {
   userSession,
   authReady,
@@ -26,7 +30,7 @@ const flowCookieOptions = {
 
 /**
  * Every environment in the user's organisations. `ready` means MCP can act right away:
- * standalone environments always, delegated ones once the user connected TOPdesk.
+ * shared environments always, delegated ones once the user connected TOPdesk.
  * `key` includes the credential version, so approving after an admin changed the
  * environment fails instead of granting access to credentials the user never saw.
  */
@@ -50,7 +54,7 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
         version,
         organisation: organization_name,
         url,
-        ready: mode === "standalone" || connected.includes(envId),
+        ready: isShared(mode) || connected.includes(envId),
       }));
     }),
   );

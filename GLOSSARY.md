@@ -12,6 +12,12 @@
 
 **Environment**: One TOPdesk SaaS tenant inside an **organisation**, with credentials for one **mode**. An organisation can hold any number of them.
 
-**Operator-delegated mode**: An **environment** mode in which each member connects their own TOPdesk account through a Connected Application, and MCP acts as that operator.
+**Mode**: How an **environment** signs in to TOPdesk: user-delegated integration, application integration or API account. The last two are **shared** modes.
 
-**Standalone mode**: An **environment** mode in which every member works as one TOPdesk API account that a TOPdesk administrator created.
+**User-delegated integration**: A **mode** in which each member connects their own TOPdesk account through a TOPdesk user-delegated integration, and MCP acts as that operator.
+
+**Application integration**: A shared **mode** in which every member works through one TOPdesk integration client, which gets its token by OAuth client credentials.
+
+**API account**: A shared **mode** in which every member works as one TOPdesk API account, signed in with its login name and application password.
+
+**Shared**: Describes a **mode** where every member acts as the same TOPdesk identity. Shared environments also get a header token for MCP clients without OAuth.

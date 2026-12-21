@@ -10,6 +10,11 @@
 
   let { data, form }: PageProps = $props();
   let base = $derived("/orgs/" + data.organisation.id);
+  const modeLabels: Record<string, string> = {
+    delegated: "User-delegated",
+    application: "Application integration",
+    account: "API account",
+  };
   let notice = $derived(
     form?.message ??
       (data.topdeskStatus === "denied"
@@ -81,12 +86,14 @@
               </Table.Cell>
               <Table.Cell class="hidden sm:table-cell">
                 <Badge variant="secondary">
-                  {delegated ? "Operator-delegated" : "Standalone"}
+                  {modeLabels[environment.mode]}
                 </Badge>
               </Table.Cell>
               <Table.Cell class="text-muted-foreground">
-                {#if !delegated}
+                {#if environment.mode === "account"}
                   {environment.id}
+                {:else if !delegated}
+                  Shared
                 {:else if environment.connected}
                   Yours
                 {:else}

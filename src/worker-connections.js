@@ -2,8 +2,14 @@ import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 import { orgId } from "./workos.js";
 
-/** TOPdesk acts as each member (`delegated`) or as one API account shared by all members (`standalone`). */
-export const modes = ["delegated", "standalone"];
+/**
+ * How an environment signs in to TOPdesk: as each member through a user-delegated integration
+ * (`delegated`), or as one identity every member shares, either an application integration
+ * (`application`) or an API account with an application password (`account`).
+ */
+export const modes = ["delegated", "application", "account"];
+/** Shared environments act as one TOPdesk identity and get a header token for clients without OAuth. */
+export const isShared = mode => mode !== "delegated";
 export const environmentId = /^env_[a-f0-9]{24}$/;
 
 export function tenantName(name) {
@@ -19,7 +25,7 @@ export function orgStore(env, organizationId) {
   return env.TOPDESK_CONNECTIONS.getByName(organizationId);
 }
 
-/** Resolves a standalone environment's `<org>.<env>.<secret>` header token to its TOPdesk credentials. */
+/** Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk credentials. */
 export async function storedConnection(env, token) {
   if (!storageReady(env)) return null;
   const [organizationId, envId, secret, extra] = token.split(".");
@@ -28,9 +34,13 @@ export async function storedConnection(env, token) {
   return orgStore(env, organizationId).resolveToken(envId, secret);
 }
 
-/** Maps stored environment credentials to the TOPdesk client config for its mode. */
+/**
+ * Maps stored environment credentials to the TOPdesk client config. An API account signs in with
+ * Basic auth. The other modes store an OAuth client: an application integration gets its own token
+ * by client credentials, and a user-delegated integration exchanges each member's TOPdesk sign-in.
+ */
 export function clientConfig(credentials) {
-  return credentials.mode === "standalone"
+  return credentials.mode === "account"
     ? { TOPDESK_URL: credentials.url, TOPDESK_USERNAME: credentials.id, TOPDESK_API_KEY: credentials.secret }
     : { TOPDESK_URL: credentials.url, TOPDESK_CLIENT_ID: credentials.id, TOPDESK_CLIENT_SECRET: credentials.secret };
 }
@@ -43,7 +53,7 @@ const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
 
 /**
  * Storage for one organisation. Each environment record keeps its sealed secret, a `version` that
- * changes on every save (revoking MCP tokens issued against it) and, in standalone mode, the hash
+ * changes on every save (revoking MCP tokens issued against it) and, in a shared mode, the hash
  * of its header token. Delegated environments also keep one TOPdesk session per member.
  */
 export class TopdeskConnectionStore {
@@ -59,7 +69,7 @@ export class TopdeskConnectionStore {
 
   async saveEnvironment(envId, config) {
     const id = envId ?? "env_" + Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString("hex");
-    const token = config.mode === "standalone" ? randomToken() : null;
+    const token = isShared(config.mode) ? randomToken() : null;
     const secret = await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
     const tokenHash = token && base64url(await digest(token));
     return this.ctx.storage.transaction(async storage => {
@@ -120,7 +130,7 @@ export class TopdeskConnectionStore {
 
   async resolveToken(envId, token) {
     const record = await this.ctx.storage.get(envKey(envId));
-    if (record?.mode !== "standalone" || !record.tokenHash) return null;
+    if (!record || !isShared(record.mode) || !record.tokenHash) return null;
     const expected = Buffer.from(record.tokenHash, "base64url");
     const actual = await digest(token);
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;

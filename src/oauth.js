@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { clientConfig, environmentId, orgStore, storageReady } from "./worker-connections.js";
+import { clientConfig, environmentId, isShared, orgStore, storageReady } from "./worker-connections.js";
 import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
 
 const flowCookie = "__Host-topdesk-oauth";
@@ -548,7 +548,7 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
   const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt);
   if (!credentials || credentials.version !== version) return null;
-  if (credentials.mode === "standalone") return { config: clientConfig(credentials), sessionId: null };
+  if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;
   return {
