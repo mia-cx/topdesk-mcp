@@ -1,0 +1,22 @@
+# Direction
+
+## Purpose
+
+Give MCP clients full access to the TOPdesk API, through three tools and code mode. Run it locally over stdio, or use the hosted Worker at `topdesk.mcp.mia.cx` without managing credentials in each client.
+
+## Heading
+
+The hosted Worker is a self-service product: any team signs in, sets up its TOPdesk environments, and invites its people, without the server owner's help.
+
+## Current state
+
+- The hosted dashboard is at `/orgs`. Sign-in goes through a WorkOS environment dedicated to this app, so any number of WorkOS organisations is fine.
+- Organisations have `admin` and `member` roles and hold any number of TOPdesk environments.
+- Each environment is operator-delegated (each member's own TOPdesk account) or standalone (one API account for everyone).
+- MCP clients connect with OAuth (CIMD or DCR), a standalone header token, or their own TOPdesk headers.
+
+## Decisions
+
+- An organisation, not an environment, is the WorkOS organisation. Membership and roles come from WorkOS; environments live in the organisation's Durable Object.
+- Standalone credentials prove TOPdesk admin involvement: only a TOPdesk administrator can create the API account and its application password. The dashboard doesn't check TOPdesk permission groups.
+- MCP grants are bound to the environment's credential version and to the member, so saving an environment or removing a member revokes access at once.
