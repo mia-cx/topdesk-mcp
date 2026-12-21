@@ -39,4 +39,15 @@
 
   <h2>Changes</h2>
   <p>Changes to these terms appear on this page with a new date.</p>
+
+  <h2>Contact</h2>
+  <p>
+    Questions about these terms go to
+    <a href="mailto:legal@mia.cx" class="underline underline-offset-4">
+      legal@mia.cx
+    </a>. For help using TOPdesk MCP, email
+    <a href="mailto:support@mia.cx" class="underline underline-offset-4">
+      support@mia.cx
+    </a>.
+  </p>
 </article>

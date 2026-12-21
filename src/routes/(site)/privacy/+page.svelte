@@ -55,13 +55,14 @@
   <p>
     Deleting an environment deletes its credentials. Removing a member deletes
     their TOPdesk sign-in. Deleting an organisation deletes everything stored
-    for it. To delete your account, open an issue on <a
-      href="https://github.com/mia-cx/topdesk-mcp/issues"
-      class="underline underline-offset-4"
-    >
-      GitHub
-    </a>
-    or contact Mia through
-    <a href="https://mia.cx" class="underline underline-offset-4">mia.cx</a>.
+    for it.
+  </p>
+
+  <h2>Contact</h2>
+  <p>
+    To delete your account or ask about your data, email
+    <a href="mailto:legal@mia.cx" class="underline underline-offset-4">
+      legal@mia.cx
+    </a>.
   </p>
 </article>
