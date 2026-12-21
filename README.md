@@ -17,7 +17,7 @@ Three tools cover 606 distinct method and path combinations in the API Explorer 
 
 Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection instructions.
 
-**Set up an organisation.** Sign in on the [dashboard](https://topdesk.mcp.mia.cx/orgs) and create an organisation; you become its admin. Anyone can create as many organisations as they need. Admins invite people by email as admins or members, change roles, and add any number of TOPdesk environments. Each environment signs in to TOPdesk in one of three modes:
+**Set up an organisation.** Sign in on the [dashboard](https://topdesk.mcp.mia.cx/orgs) and create an organisation; you become its admin. Anyone can create as many organisations as they need. Admins invite people by email as admins or members, change roles, and add any number of TOPdesk environments, including several for the same tenant (give them names to tell them apart). Each environment signs in to TOPdesk in one of three modes:
 
 - **User-delegated integration.** Each member connects their own TOPdesk account on the dashboard, and MCP acts as them with their permissions. In TOPdesk, create one under **Connected applications → User-delegated integrations** with `https://topdesk.mcp.mia.cx/oauth/callback` (or `https://staging.topdesk.mcp.mia.cx/oauth/callback` for staging) as its redirect URI, and enter its client ID and secret.
 - **Application integration.** Every member works through one integration client, with the permissions a TOPdesk administrator ticks for it. Create it under **Connected applications → Application integrations** and enter its client ID and secret. MCP gets its token with the OAuth client credentials flow, so it needs no redirect URI.

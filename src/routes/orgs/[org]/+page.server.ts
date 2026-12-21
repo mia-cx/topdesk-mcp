@@ -7,7 +7,14 @@ import {
 import { environmentId, orgStore } from "../../../worker-connections.js";
 import type { Actions, PageServerLoad } from "./$types";
 
-type Environment = { envId: string; url: string; mode: string; id: string };
+type Environment = {
+  envId: string;
+  name: string;
+  label: string;
+  url: string;
+  mode: string;
+  id: string;
+};
 
 export const load: PageServerLoad = async (event) => {
   await event.parent();
@@ -22,10 +29,10 @@ export const load: PageServerLoad = async (event) => {
   return {
     environments: environments
       .map((item) => ({ ...item, connected: connected.includes(item.envId) }))
-      .sort((a, b) => a.url.localeCompare(b.url)),
-    connectedUrl:
-      environments.find((item) => item.envId === flash.get("connected"))?.url ??
-      null,
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    connectedLabel:
+      environments.find((item) => item.envId === flash.get("connected"))
+        ?.label ?? null,
     topdeskStatus: flash.get("topdesk"),
   };
 };

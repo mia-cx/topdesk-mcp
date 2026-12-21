@@ -34,10 +34,10 @@
 </PageHeader>
 
 <div class="grid grid-cols-1 gap-4 p-4 sm:p-6">
-  {#if data.connectedUrl}
+  {#if data.connectedLabel}
     <Alert.Root role="status">
       <Alert.Title>
-        Connected your TOPdesk account to {data.connectedUrl}.
+        Connected your TOPdesk account to {data.connectedLabel}.
       </Alert.Title>
     </Alert.Root>
   {/if}
@@ -60,7 +60,7 @@
       <Table.Root>
         <Table.Header>
           <Table.Row>
-            <Table.Head>URL</Table.Head>
+            <Table.Head>Environment</Table.Head>
             <Table.Head class="hidden sm:table-cell">Mode</Table.Head>
             <Table.Head>TOPdesk account</Table.Head>
             <Table.Head class="w-0">
@@ -78,10 +78,15 @@
                     href={base + "/environments/" + environment.envId}
                     class="hover:underline"
                   >
-                    {environment.url}
+                    {environment.label}
                   </a>
                 {:else}
-                  {environment.url}
+                  {environment.label}
+                {/if}
+                {#if environment.name}
+                  <span class="block font-normal text-muted-foreground">
+                    {environment.url}
+                  </span>
                 {/if}
               </Table.Cell>
               <Table.Cell class="hidden sm:table-cell">
@@ -146,7 +151,7 @@
                             {...props}
                             size="icon-sm"
                             variant="ghost"
-                            aria-label={"More for " + environment.url}
+                            aria-label={"More for " + environment.label}
                           >
                             <Ellipsis />
                           </Button>

@@ -62,9 +62,12 @@ export class TopdeskConnectionStore {
     this.env = env;
   }
 
+  /** Every environment, with `label`: its name, or the tenant's host when it has none. */
   async listEnvironments() {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    return [...records.values()].map(({ envId, url, mode, id, version }) => ({ envId, url, mode, id, version }));
+    return [...records.values()].map(({ envId, name = "", url, mode, id, version }) => ({
+      envId, name, label: name || new URL(url).host, url, mode, id, version
+    }));
   }
 
   async saveEnvironment(envId, config) {
@@ -76,15 +79,11 @@ export class TopdeskConnectionStore {
       if (await storage.get(closedKey)) return { error: "missing" };
       const previous = await storage.get(envKey(id));
       if (envId && !previous) return { error: "missing" };
-      const others = await storage.list({ prefix: "env:" });
-      if ([...others.values()].some(record => record.envId !== id && record.url === config.url)) {
-        return { error: "duplicate" };
-      }
       if (previous && (previous.url !== config.url || previous.id !== config.id || previous.mode !== config.mode)) {
         await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
       }
       await storage.put(envKey(id), {
-        envId: id, url: config.url, mode: config.mode, id: config.id, secret, tokenHash, version: randomToken()
+        envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, secret, tokenHash, version: randomToken()
       });
       return { envId: id, token };
     });
