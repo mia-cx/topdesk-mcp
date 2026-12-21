@@ -35,6 +35,8 @@ export function clientConfig(credentials) {
     : { TOPDESK_URL: credentials.url, TOPDESK_CLIENT_ID: credentials.id, TOPDESK_CLIENT_SECRET: credentials.secret };
 }
 
+// Durable Object storage deletes at most 128 keys per call.
+const maxDeleteBatch = 128;
 const envKey = envId => "env:" + envId;
 const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
 
@@ -51,7 +53,7 @@ export class TopdeskConnectionStore {
 
   async listEnvironments() {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    return [...records.values()].map(({ envId, url, mode, id }) => ({ envId, url, mode, id }));
+    return [...records.values()].map(({ envId, url, mode, id, version }) => ({ envId, url, mode, id, version }));
   }
 
   async saveEnvironment(envId, config) {
@@ -107,9 +109,10 @@ export class TopdeskConnectionStore {
     return credentials && clientConfig(credentials);
   }
 
-  async saveUserToken(envId, userId, tokenData) {
+  /** Saves a member's TOPdesk session if the environment still has the credentials it was obtained with. */
+  async saveUserToken(envId, userId, expectedVersion, tokenData) {
     const record = await this.ctx.storage.get(envKey(envId));
-    if (record?.mode !== "delegated" || record.url !== tokenData.tenantUrl ||
+    if (record?.mode !== "delegated" || record.version !== expectedVersion || record.url !== tokenData.tenantUrl ||
       typeof tokenData.sessionId !== "string") return false;
     const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, userTokenKey(envId, userId), tokenData);
     await this.ctx.storage.put(userTokenKey(envId, userId), {
@@ -202,6 +205,8 @@ export class TopdeskConnectionStore {
 
   async #deleteUserTokens(storage, matches) {
     const keys = [...(await storage.list({ prefix: "userToken:" })).keys()].filter(matches);
-    if (keys.length) await storage.delete(keys);
+    for (let start = 0; start < keys.length; start += maxDeleteBatch) {
+      await storage.delete(keys.slice(start, start + maxDeleteBatch));
+    }
   }
 }

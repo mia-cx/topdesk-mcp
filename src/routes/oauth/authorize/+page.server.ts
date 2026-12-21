@@ -27,6 +27,8 @@ const flowCookieOptions = {
 /**
  * Every environment in the user's organisations. `ready` means MCP can act right away:
  * standalone environments always, delegated ones once the user connected TOPdesk.
+ * `key` includes the credential version, so approving after an admin changed the
+ * environment fails instead of granting access to credentials the user never saw.
  */
 async function environmentsForUser(env: Record<string, unknown>, user: string) {
   const memberships: Membership[] = await listUserMemberships(env, user);
@@ -34,16 +36,18 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
     memberships.map(async ({ organization_id: orgId, organization_name }) => {
       const store = orgStore(env, orgId);
       const [environments, connected]: [
-        { envId: string; url: string; mode: string }[],
+        { envId: string; url: string; mode: string; version: string }[],
         string[],
       ] = await Promise.all([
         store.listEnvironments(),
         store.connectedEnvironments(user),
       ]);
-      return environments.map(({ envId, url, mode }) => ({
-        key: orgId + "/" + envId,
+      return environments.map(({ envId, url, mode, version }) => ({
+        key: [orgId, envId, version].join("/"),
         orgId,
         envId,
+        mode,
+        version,
         organisation: organization_name,
         url,
         ready: mode === "standalone" || connected.includes(envId),
@@ -146,26 +150,29 @@ export const actions = {
       (item) => item.key === form.get("environment"),
     );
     if (!match) {
-      return fail(404, {
-        message: "That TOPdesk environment is not available for your account.",
+      return fail(409, {
+        message:
+          "That TOPdesk environment changed or isn’t available. Choose again.",
       });
     }
-    if (!match.ready) {
+    const topdeskSession =
+      match.mode === "delegated"
+        ? await orgStore(env, match.orgId).getUserToken(
+            match.envId,
+            session.user,
+          )
+        : null;
+    if (match.mode === "delegated" && !topdeskSession) {
       return fail(400, {
         message:
           "Connect your TOPdesk account for this environment on the dashboard first.",
       });
     }
-    const credentials = await orgStore(env, match.orgId).credentials(
-      match.envId,
-    );
-    if (!credentials) {
-      return fail(404, { message: "This environment no longer exists." });
-    }
     const code = await issueAuthorizationCode(env, flow, session.user, {
       orgId: match.orgId,
       envId: match.envId,
-      version: credentials.version,
+      version: match.version,
+      sessionId: topdeskSession?.sessionId ?? null,
     });
     event.cookies.delete(oauthFlowCookieName, {
       path: "/",

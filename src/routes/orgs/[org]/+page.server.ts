@@ -175,8 +175,9 @@ export const actions = {
       return fail(409, {
         message: "An organisation needs at least one admin.",
       });
-    await deleteMembership(env, target.id);
+    // Revoke locally first, so a failed WorkOS call never leaves access behind.
     await orgStore(env, orgId).removeMember(target.user_id);
+    await deleteMembership(env, target.id);
     back(orgId);
   },
   rename: async (event) => {
@@ -193,8 +194,9 @@ export const actions = {
   delete: async (event) => {
     const { env, user, orgId } = await context(event);
     await adminMembership(env, user, orgId);
-    await orgStore(env, orgId).removeAll();
+    // Without the WorkOS organisation nobody can reach its storage, so clear that second.
     await deleteOrganization(env, orgId);
+    await orgStore(env, orgId).removeAll();
     redirect(303, "/orgs");
   },
 } satisfies Actions;

@@ -367,7 +367,10 @@ export async function validateAuthorizeRequest(env, url) {
 }
 
 
-/** Issues a one-time code for the chosen environment, bound to its current credential version. */
+/**
+ * Issues a one-time code for the chosen environment, bound to the credential version the user
+ * approved and, when delegated, to the TOPdesk session connected at approval.
+ */
 export async function issueAuthorizationCode(env, flow, userId, grant) {
   const code = randomToken();
   const codeHash = base64url(await digest(code));
@@ -382,6 +385,7 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
     orgId: grant.orgId,
     envId: grant.envId,
     version: grant.version,
+    sessionId: grant.sessionId,
     issuedAt: Date.now()
   });
   await codeStore(env, codeHash).saveOAuthCode(sealedRecord, expiresAt);
@@ -397,6 +401,7 @@ export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
     userId,
     orgId,
     envId,
+    version: credentials.version,
     state,
     expires: Date.now() + flowMaxAge * 1000
   });
@@ -469,7 +474,8 @@ export async function handleOAuthCallback(request, env, url) {
     redirect_uri: url.origin + "/oauth/callback"
   });
   if (!ok || typeof data?.access_token !== "string" || !data.access_token) return back("?topdesk=error");
-  const saved = await store.saveUserToken(flow.envId, session.user, {
+  // Saving checks the version again, so credentials changed mid-exchange discard this session.
+  const saved = await store.saveUserToken(flow.envId, session.user, flow.version, {
     sessionId: randomToken(),
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,
@@ -550,6 +556,22 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   };
 }
 
+/**
+ * Before issuing tokens, confirms with WorkOS that the user is still a member, then checks the
+ * grant itself. Returns `{ grant }` or `{ error }` with the OAuth error response.
+ */
+async function memberGrant(env, record) {
+  try {
+    if (!await getMembership(env, record.userId, record.orgId)) {
+      return { error: oauthError("invalid_grant", "User is no longer a member of this organisation") };
+    }
+  } catch {
+    return { error: oauthError("server_error", "Failed to verify membership", 502) };
+  }
+  const grant = await liveGrant(env, record);
+  return grant ? { grant } : { error: oauthError("invalid_grant", "TOPdesk connection is no longer active") };
+}
+
 export async function handleToken(request, env, url) {
   if (request.method === "OPTIONS") return oauthPreflight();
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST, OPTIONS" } });
@@ -596,8 +618,8 @@ export async function handleToken(request, env, url) {
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       return oauthError("invalid_grant", "PKCE verification failed");
     }
-    const grant = await liveGrant(env, record);
-    if (!grant) return oauthError("invalid_grant", "TOPdesk connection is no longer active");
+    const { grant, error } = await memberGrant(env, record);
+    if (error) return error;
     return issueMcpTokens(env, {
       clientId: client.clientId,
       userId: record.userId,
@@ -628,15 +650,11 @@ export async function handleToken(request, env, url) {
     if (resource && record.resource && resource !== record.resource) {
       return oauthError("invalid_target", "Resource mismatch");
     }
-    try {
-      if (!await getMembership(env, record.userId, record.orgId)) {
-        return oauthError("invalid_grant", "User is no longer a member of this organisation");
-      }
-    } catch {
-      return oauthError("server_error", "Failed to verify membership", 502);
+    if (resource && !isValidResource(resource, url.origin)) {
+      return oauthError("invalid_target", "Invalid resource");
     }
-    const grant = await liveGrant(env, record);
-    if (!grant) return oauthError("invalid_grant", "TOPdesk connection is no longer active");
+    const { grant, error } = await memberGrant(env, record);
+    if (error) return error;
     return issueMcpTokens(env, {
       clientId: client.clientId,
       userId: record.userId,

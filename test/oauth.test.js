@@ -124,8 +124,6 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   const [acmeId, betaId] = Array.from((await page(orgPath, adminSession)).html
     .matchAll(/environments\/(env_[a-f0-9]{24})/g), m => m[1]);
   const envIds = { acme: acmeId, beta: betaId };
-  const acmeKey = orgId + "/" + envIds.acme;
-  const betaKey = orgId + "/" + envIds.beta;
   await post(orgPath + "?/invite", adminSession, { email: "member@example.com", role: "member" });
   const memberMembership = workos.accept("member@example.com");
 
@@ -179,7 +177,9 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   assert.equal(authPage.status, 200);
   const authHtml = await authPage.text();
   assert.match(authHtml, /Connect Claude Desktop/);
-  assert.deepEqual(Array.from(authHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1]), [acmeKey, betaKey]);
+  const [acmeKey, betaKey] = Array.from(authHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1]);
+  assert.ok(acmeKey.startsWith(orgId + "/" + envIds.acme + "/"));
+  assert.ok(betaKey.startsWith(orgId + "/" + envIds.beta + "/"));
   assert.doesNotMatch(authHtml, / disabled=/);
   const nonce = authHtml.match(/name="nonce" value="([^"]+)"/)?.[1];
   assert.ok(nonce);
@@ -396,6 +396,13 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
   const refreshedTokens = await refreshedMcp.json();
   assert.match(refreshedTokens.access_token, /^tdm_/);
 
+  // A code approved before a reconnect must not grant the new TOPdesk session.
+  const approvedBeforeReconnect = new URL((await req("/oauth/authorize", {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: [freshMemberSession, oauthFlowCookie].join("; ") },
+    body: new URLSearchParams({ nonce, environment: acmeKey })
+  })).headers.get("location")).searchParams.get("code");
+
   // Reconnect TOPdesk with a 1-second token: old MCP tokens bound to the previous session are invalidated
   nextTopdeskTokenExpiresIn = 1;
   const reconnectStart = await post(orgPath + "?/connect", freshMemberSession, { envId: envIds.acme });
@@ -415,6 +422,18 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })
   });
   assert.equal(staleAfterReconnect.status, 401);
+  const staleCode = await req("/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: approvedBeforeReconnect,
+      redirect_uri: cimdRedirect,
+      client_id: cimdClientId,
+      code_verifier: cimdPkce.verifier
+    })
+  });
+  assert.equal(staleCode.status, 400);
 
   // Re-authorize with confidential DCR client using lowercase "basic " header; near-expiry TOPdesk token refreshes
   const basicPkce = pkcePair();
@@ -487,4 +506,20 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
     })
   });
   assert.equal(revokedRefresh.status, 400);
+
+  // 10. Approving an environment an admin changed after the picker loaded asks to choose again
+  const adminPicker = await req("/oauth/authorize?" + cimdAuthParams, { headers: { Cookie: adminSession } });
+  const adminFlow = getCookie(adminPicker, "__Host-topdesk-oauth");
+  const adminHtml = await adminPicker.text();
+  const adminNonce = adminHtml.match(/name="nonce" value="([^"]+)"/)?.[1];
+  const shownBetaKey = Array.from(adminHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1])[1];
+  await post(orgPath + "/environments/" + envIds.beta + "?/save", adminSession, {
+    url: "https://beta.topdesk.net", mode: "standalone", id: "other-api", secret: "other-password"
+  });
+  const staleChoice = await req("/oauth/authorize", {
+    method: "POST",
+    headers: { Accept: "text/html", Origin: origin, Cookie: [adminSession, adminFlow].join("; ") },
+    body: new URLSearchParams({ nonce: adminNonce, environment: shownBetaKey })
+  });
+  assert.equal(staleChoice.status, 409);
 });

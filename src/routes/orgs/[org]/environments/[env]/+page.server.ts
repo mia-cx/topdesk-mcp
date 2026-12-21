@@ -70,6 +70,12 @@ export const actions = {
         fields,
         message: "Enter both credentials (up to 1,024 characters each).",
       });
+    // Basic auth splits on the first colon, so a login name can't contain one.
+    if (fields.mode === "standalone" && fields.id.includes(":"))
+      return fail(400, {
+        fields,
+        message: "The API account login name can’t contain a colon.",
+      });
     const result = await orgStore(env, orgId).saveEnvironment(
       environment?.envId ?? null,
       { url: url.origin, mode: fields.mode, id: fields.id.trim(), secret },
