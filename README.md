@@ -136,7 +136,7 @@ A tenant request has 20 seconds and an 8 MiB response limit. Tool output default
 
 TOPdesk asks integrations to keep their traffic low, so the server saves requests where it can:
 
-- **Reads are reused for 30 seconds.** A repeated read returns the earlier answer with an `age` header in seconds. Only the same TOPdesk credentials get it, and it stays in memory.
+- **Reads are reused for 30 seconds.** A repeated read returns the earlier answer with an `age` header in seconds. Only the same TOPdesk credentials get it, and it stays in memory. If TOPdesk revokes those credentials, an earlier answer can still be repeated until its 30 seconds are up.
 - **Writes refresh.** Any write through the server, by any user of the tenant, drops what it may have changed. A write to one incident keeps other incidents, unless they're linked as main, partial or major incidents. Changes made in TOPdesk itself show up within 30 seconds.
 - **Incident lookups are combined.** Incidents that a script looks up together by ID or number, for example with `Promise.all`, are fetched with one list request. Each still counts toward the script's 20 calls.
 

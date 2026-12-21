@@ -150,6 +150,22 @@ test("lookups still work one by one when TOPdesk refuses the list", async t => {
   assert.equal(take().length, 5);
 });
 
+test("a script sends no list request when its answer couldn't be reused", async () => {
+  const { send, take } = tenant();
+  const call = createClient(ada, async (url, init) => url.pathname.includes("/login/") ? Response.json("session") : send(url, init), new ReadCache());
+  await call({ operation: "GET /tas/api/login/person" });
+  await execute(lookUpAll, bundleReads(call));
+  assert.equal(take().filter(request => request.includes("=in=")).length, 0);
+});
+
+test("a script's conditional reads each reach TOPdesk", async () => {
+  const { send, take } = tenant();
+  const read = { ...one("I 001"), headers: { "If-None-Match": '"1"' } };
+  const call = bundleReads(createClient(ada, send, new ReadCache()));
+  await Promise.all([call(read), call(read)]);
+  assert.equal(take().length, 2);
+});
+
 test("a script reads its own writes, even with an earlier read still running", async () => {
   const { send, take } = tenant();
   let slow = true;

@@ -2,7 +2,7 @@ export const incidentList = "GET /tas/api/incidents";
 const oneIncident = /^GET \/tas\/api\/incidents\/(id|number)\/\{\1\}$/;
 const incidentWrite = /^\w+ \/tas\/api\/(?:requester\/)?incidents\/(?:id|number)\/\{(\w+)\}/;
 
-/** TOPdesk accepts IDs and numbers in several spellings, such as "I 2501 001" and "i2501001". */
+/** Ignores case, spaces and dashes, in case a write spells an ID or number unlike TOPdesk's own answers. */
 const normalize = value => String(value).toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The request for one incident by `kind`, `id` or `number`. */

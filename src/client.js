@@ -97,13 +97,12 @@ function isConsentRedirect(url, location) {
   return target.origin === url.origin && /\b(consent|login)\b/i.test(target.pathname);
 }
 
-/**
- * Identifies one identity's read. Hashing keeps credentials out of the cache's keys. Returns null for
- * conditional requests, whose answer depends on the version the caller holds.
- */
+/** Whether the answer depends on the version the caller holds, so it can't be shared or reused. */
+export const isConditional = ({ headers }) => Object.keys(headers ?? {}).some(name => /^if-/i.test(name));
+
+/** Identifies one identity's read. Hashing keeps credentials out of the cache's keys. */
 async function readKey(env, { operation, path, query, headers, contentType, binary, body }, { family }) {
   const sorted = values => Object.entries(values ?? {}).sort(([a], [b]) => a < b ? -1 : 1);
-  if (Object.keys(headers ?? {}).some(name => /^if-/i.test(name))) return null;
   const identity = sorted(env).filter(([name]) => name.startsWith("TOPDESK_"));
   const text = JSON.stringify([identity, operation, family, sorted(path), sorted(query), sorted(headers),
     contentType ?? null, binary ?? false, body ?? null]);
@@ -113,7 +112,8 @@ async function readKey(env, { operation, path, query, headers, contentType, bina
 /**
  * Returns `call(args, signal)`, which runs one TOPdesk operation with the credentials in `env`. With a
  * `cache` (see `ReadCache`), reads reuse recent answers, marked with an `age` header in seconds, and
- * `call.recall(args)` returns the recent answer alone, or null. A cache failure never fails a request.
+ * `call.recall(args)` returns the recent answer alone, null when there is none, or undefined when this
+ * read can't use the cache. A cache failure never fails a request.
  */
 export function createClient(env, send = fetch, cache = null) {
   const initialAuth = credentials(env);
@@ -242,11 +242,14 @@ export function createClient(env, send = fetch, cache = null) {
     }
   }
 
-  /** Looks up a recent answer: `{ key, result }` when there is one, `{ key, version }` when not. */
+  /**
+   * Looks up a recent answer: `{ key, result }` when there is one, `{ key, version }` when not, and
+   * undefined when this read can't use the cache.
+   */
   function lookUpRead(input, detail) {
     return cached(async () => {
-      const key = cache && sameIdentity && await readKey(env, input, detail);
-      if (!key) return;
+      if (!cache || !sameIdentity || isConditional(input)) return;
+      const key = await readKey(env, input, detail);
       const { json, age, version } = await cache.recall(key);
       if (json === undefined) return { key, version };
       const result = JSON.parse(json);
@@ -320,7 +323,8 @@ export function createClient(env, send = fetch, cache = null) {
     async recall(args) {
       const input = callInput.parse(args);
       const detail = lookup(input.operation, input.family);
-      return isRead(input, detail) ? (await lookUpRead(input, detail))?.result ?? null : null;
+      const known = isRead(input, detail) ? await lookUpRead(input, detail) : undefined;
+      return known && (known.result ?? null);
     }
   });
 }

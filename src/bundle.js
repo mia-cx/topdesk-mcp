@@ -1,3 +1,4 @@
+import { isConditional } from "./client.js";
 import { incidentList, incidentLookup } from "./incidents.js";
 
 // Long enough for calls started together to arrive, short next to one TOPdesk request.
@@ -39,6 +40,8 @@ export function bundleReads(call) {
     if (lookup) {
       const recalled = await call.recall(args);
       if (recalled) return recalled;
+      // Without a cache to load into, a list request would only come on top of the single ones.
+      if (recalled === undefined) return call(args, signal);
       const batch = waiting[lookup.kind];
       if (!batch.size) setTimeout(load, gatherMs, lookup.kind, signal);
       await new Promise(resolve => {
@@ -59,6 +62,7 @@ export function bundleReads(call) {
         inFlight.clear();
       }
     }
+    if (isConditional(args)) return call(args, signal);
     const key = JSON.stringify(args);
     if (!inFlight.has(key)) {
       const pending = read(args, signal).finally(() => {
