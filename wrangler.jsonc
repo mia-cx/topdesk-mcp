@@ -15,12 +15,20 @@
     "staging": {
       "name": "topdesk-mcp-staging",
       "routes": [{ "pattern": "staging.topdesk.mcp.mia.cx", "custom_domain": true }],
+      "vars": {
+        "WORKOS_CLIENT_ID": "client_01MA4TAA454K8NTMRTKN6HFQMX",
+        "WORKOS_REDIRECT_URI": "https://staging.topdesk.mcp.mia.cx/auth/callback"
+      },
       "worker_loaders": [{ "binding": "LOADER" }],
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     },
     "production": {
       "name": "topdesk-mcp",
       "routes": [{ "pattern": "topdesk.mcp.mia.cx", "custom_domain": true }],
+      "vars": {
+        "WORKOS_CLIENT_ID": "client_01MA4TAACEFM85APC5Z26WSVBY",
+        "WORKOS_REDIRECT_URI": "https://topdesk.mcp.mia.cx/auth/callback"
+      },
       "worker_loaders": [{ "binding": "LOADER" }],
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     }
