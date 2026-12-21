@@ -175,6 +175,11 @@ test("MCP OAuth (CIMD + DCR) works for operator-delegated and standalone environ
     headers: { Cookie: [freshMemberSession, oauthFlowCookie].join("; ") }
   });
   assert.equal(authPage.status, 200);
+  // Browsers apply form-action to the redirect after a form post: Connect goes to the TOPdesk tenant,
+  // and Authorize goes to the client's redirect URI, so the authorize page sets no form-action.
+  assert.match((await req(orgPath, { headers: { Cookie: memberSession } })).headers.get("Content-Security-Policy"),
+    /form-action 'self' https:\/\/\*\.topdesk\.net/);
+  assert.doesNotMatch(authPage.headers.get("Content-Security-Policy"), /form-action/);
   const authHtml = await authPage.text();
   assert.match(authHtml, /Connect Claude Desktop/);
   const [acmeKey, betaKey] = Array.from(authHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1]);

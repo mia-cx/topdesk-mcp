@@ -6,7 +6,7 @@ export default {
   kit: {
     adapter: adapter({ config: "wrangler.svelte.jsonc" }),
     csp: {
-      directives: { "default-src": ["self"], "style-src": ["self", "unsafe-inline"], "frame-ancestors": ["none"], "base-uri": ["none"], "form-action": ["self"] }
+      directives: { "default-src": ["self"], "style-src": ["self", "unsafe-inline"], "frame-ancestors": ["none"], "base-uri": ["none"], "form-action": ["self", "https://*.topdesk.net"] }
     }
   }
 };
