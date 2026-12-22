@@ -66,6 +66,25 @@ test("a change that can't be logged isn't sent", async () => {
   assert.deepEqual(sent, ["GET /tas/api/incidents"]);
 });
 
+test("the log names a bulk operation's records and says when TOPdesk didn't finish it, but keeps file names out", async () => {
+  const ids = Array.from({ length: 7 }, (_, index) => "00000000-0000-4000-8000-00000000000" + index);
+  const logged = [];
+  const call = answer => audited(async () => ({ status: 200, ok: true, data: answer }),
+    connectionAccess({ TOPDESK_ALLOW_WRITES: "true" }),
+    {
+      add: entry => logged.push(entry.target),
+      start: async entry => logged.push(entry.target),
+      finish: (id, outcome, created) => logged.push(outcome, created)
+    });
+  const deletion = { operation: "POST /tas/api/assetmgmt/assets/delete", body: { unids: ids } };
+  await call({ deleted: ids, failed: [] })(deletion);
+  await call({ deleted: [], unauthorized: ids })(deletion);
+  await call({ results: [{ number: "V 1" }, { number: "V 2" }] })({ operation: "POST /tas/api/visitors", body: { visitors: [{ name: "private" }] } });
+  await call({})({ operation: "GET /tas/api/incidents/id/{id}/images/{fileName}", path: { id: "42", fileName: "private.png" } });
+  const named = ids.slice(0, 5).join(", ") + " and 2 more";
+  assert.deepEqual(logged, [named, "200", null, named, "incomplete", null, null, "200", "V 1, V 2", "42"]);
+});
+
 test("entries are paged, and deleted after 90 days or the period the organisation chose", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   const database = new DatabaseSync(":memory:");
@@ -90,12 +109,15 @@ test("entries are paged, and deleted after 90 days or the period the organisatio
   const second = await log.listAudit({ before: first.older });
   assert.deepEqual([second.entries.length, second.entries.at(-1).action, second.older], [10, "Old 0", null]);
 
+  // A read stored after a later write still comes before it in time.
   t.mock.timers.tick(60 * dayMs);
   await log.recordAudit([{ action: "New" }]);
+  await log.recordAudit([{ action: "Earlier read", read: true, at: Date.now() - 1000 }]);
+  assert.deepEqual((await log.listAudit({ reads: true })).entries.slice(0, 2).map(entry => entry.action), ["New", "Earlier read"]);
   t.mock.timers.tick(30 * dayMs);
   assert.deepEqual((await log.listAudit()).entries.map(entry => entry.action), ["New"]);
   await log.purgeAudit();
-  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 1);
+  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 2);
   assert.equal(alarm, Date.now() + dayMs);
   // A longer period keeps the entry; a shorter one deletes it at once.
   await log.setAuditDays(180);

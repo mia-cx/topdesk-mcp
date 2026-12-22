@@ -22,6 +22,7 @@ function result({ operation, outcome }: Entry) {
   if (!operation) return { ok: true, text: "Done" };
   if (outcome === "refused") return { ok: false, text: "Outside scopes" };
   if (outcome === "failed") return { ok: false, text: "No answer" };
+  if (outcome === "incomplete") return { ok: false, text: "Not fully done" };
   if (!outcome) return { ok: false, text: "Unknown" };
   const ok = outcome.startsWith("2") || outcome === "304";
   return { ok, text: ok ? "Done" : "TOPdesk error " + outcome };
@@ -34,16 +35,20 @@ export const load: PageServerLoad = async (event) => {
   const { env } = await signedIn(event);
   const params = event.url.searchParams;
   const reads = params.get("show") === "all";
-  const before = Number(params.get("before"));
+  // `before` is the time and ID of the last entry on the previous page.
+  const [, at, id] =
+    params.get("before")?.match(/^(\d{1,15})-(\d{1,15})$/) ?? [];
+  const before = at ? { at: Number(at), id: Number(id) } : null;
   const {
     entries,
     older,
     days,
-  }: { entries: Entry[]; older: number | null; days: number } = await orgStore(
-    env,
-    event.params.org,
-  ).listAudit({
-    before: Number.isSafeInteger(before) && before > 0 ? before : null,
+  }: {
+    entries: Entry[];
+    older: { at: number; id: number } | null;
+    days: number;
+  } = await orgStore(env, event.params.org).listAudit({
+    before,
     reads,
   });
   const userIds = [...new Set(entries.map(({ userId }) => userId))];
@@ -57,9 +62,9 @@ export const load: PageServerLoad = async (event) => {
   );
   return {
     reads,
-    older,
+    older: older && older.at + "-" + older.id,
     days,
-    paged: before > 0,
+    paged: before !== null,
     entries: entries.map((entry) => ({
       ...entry,
       who: (emails.get(entry.userId) as string | null) ?? null,

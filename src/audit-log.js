@@ -46,13 +46,18 @@ export class AuditLog {
     await this.purgeAudit();
   }
 
-  /** A page of entries, newest first, older than the entry `before`. `older` is the next page's `before`, if any. */
+  /**
+   * A page of entries, newest first, older than the entry `before`, given as `{ at, id }`. `older` is the
+   * next page's `before`, if any. Reads are stored after the writes of the same request, so IDs alone
+   * don't follow time.
+   */
   async listAudit({ before = null, reads = false } = {}) {
     const days = await this.auditDays();
-    const rows = this.#sql("SELECT * FROM audit WHERE at > ? AND id < ? AND read <= ? ORDER BY id DESC LIMIT ?",
-      Date.now() - days * dayMs, before ?? Number.MAX_SAFE_INTEGER, reads ? 1 : 0, pageSize + 1);
+    const rows = this.#sql("SELECT * FROM audit WHERE at > ? AND (at, id) < (?, ?) AND read <= ? ORDER BY at DESC, id DESC LIMIT ?",
+      Date.now() - days * dayMs, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? 0, reads ? 1 : 0, pageSize + 1);
     const entries = rows.slice(0, pageSize);
-    return { entries, days, older: rows.length > pageSize ? entries.at(-1).id : null };
+    const { at, id } = entries.at(-1) ?? {};
+    return { entries, days, older: rows.length > pageSize ? { at, id } : null };
   }
 
   /** Runs daily while there are entries. */

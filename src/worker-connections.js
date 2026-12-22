@@ -300,11 +300,13 @@ export class TopdeskConnectionStore {
     return this.#updateGrant(userId, grantId, grant => ({ ...grant, expiresAt }));
   }
 
-  /** Returns the revoked grant, or null when there was none. */
+  /** Returns the revoked client's name and its environment's label, or null when there was none. */
   async revokeGrant(userId, grantId) {
     const grant = await this.ctx.storage.get(grantKey(userId, grantId));
+    if (!grant) return null;
     await this.ctx.storage.delete(grantKey(userId, grantId));
-    return grant ?? null;
+    const record = await this.ctx.storage.get(envKey(grant.envId));
+    return { clientName: grant.clientName, environment: record ? environmentLabel(record) : grant.envId };
   }
 
   /**

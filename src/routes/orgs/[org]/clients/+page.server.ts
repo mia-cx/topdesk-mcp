@@ -54,6 +54,7 @@ export const actions = {
     if (revoked)
       await audit(env, orgId, user, "Revoked an MCP client", {
         target: revoked.clientName,
+        environment: revoked.environment,
       });
     redirect(303, event.url.pathname);
   },
