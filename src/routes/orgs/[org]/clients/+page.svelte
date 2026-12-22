@@ -54,6 +54,11 @@
                 <span class="block text-muted-foreground">
                   {client.access}
                 </span>
+                {#if client.also}
+                  <span class="block text-muted-foreground">
+                    Also as {client.also}
+                  </span>
+                {/if}
               </Table.Cell>
               <Table.Cell class="hidden text-muted-foreground sm:table-cell">
                 {client.connected}

@@ -46,7 +46,8 @@ type OwnMethod = {
  * Every environment the user has access to in their organisations, and how MCP would sign in to it: as
  * themselves if they can, or else with each shared method they may use, which `as` names. Someone who
  * hasn't connected their TOPdesk account yet isn't `ready`, and connects it before approving.
- * `key` includes the credential version, so approving after an admin changed the
+ * `also` lists the shared methods they may let the client act as too, next to working as themselves.
+ * Each `key` includes the credential version, so approving after an admin changed the
  * method fails instead of granting access to credentials the user never saw.
  */
 async function choicesForUser(env: Record<string, unknown>, user: string) {
@@ -65,8 +66,22 @@ async function choicesForUser(env: Record<string, unknown>, user: string) {
         const own = here.filter(({ mode }) => !isShared(mode));
         const ownChoice =
           own.find(({ envId }) => connected.includes(envId)) ?? own[0];
-        return (ownChoice ? [ownChoice] : here).map((method) => ({
-          key: [orgId, method.envId, method.version].join("/"),
+        const keyOf = ({ envId, version }: OwnMethod) =>
+          [orgId, envId, version].join("/");
+        const shared = here.filter(({ mode }) => isShared(mode));
+        return (ownChoice ? [ownChoice] : shared).map((method) => ({
+          key: keyOf(method),
+          also: ownChoice
+            ? shared
+                .map((other) => ({
+                  key: keyOf(other),
+                  envId: other.envId,
+                  version: other.version,
+                  name: other.label,
+                  writes: canWrite(other.scopes),
+                }))
+                .sort((a, b) => a.name.localeCompare(b.name))
+            : [],
           orgId,
           envId: method.envId,
           mode: method.mode,
@@ -188,7 +203,9 @@ export const actions = {
     const match = environments.find(
       (item) => item.key === form.get("environment"),
     );
-    if (!match) {
+    const wanted = form.getAll("also");
+    const also = match?.also.filter(({ key }) => wanted.includes(key)) ?? [];
+    if (!match || also.length !== wanted.length) {
       return fail(409, {
         message:
           "That TOPdesk environment changed or isn’t available. Choose again.",
@@ -227,6 +244,7 @@ export const actions = {
       envId: match.envId,
       version: match.version,
       sessionId: topdeskSession?.sessionId ?? null,
+      also: also.map(({ envId, version }) => ({ envId, version })),
       checkedAt,
     });
     event.cookies.delete(oauthFlowCookieName, {

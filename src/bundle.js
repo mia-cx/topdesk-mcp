@@ -9,9 +9,9 @@ const sharedRead = /^GET (?!\/tas\/api\/log(?:in|out)\b)/;
  * Wraps `call` for one script to save TOPdesk requests. Identical reads in flight share one request.
  * Incidents requested together, as in `Promise.all`, are first loaded into the read cache with one
  * list request, so `call.recall` must be there; an incident the list leaves out is requested by itself.
+ * A script that uses several identities passes the same `inFlight` for each, with their name in `as`.
  */
-export function bundleReads(call) {
-  const inFlight = new Map();
+export function bundleReads(call, inFlight = new Map(), as = null) {
   const waiting = { id: new Map(), number: new Map() };
   let refused = false;
 
@@ -63,7 +63,7 @@ export function bundleReads(call) {
       }
     }
     if (isConditional(args)) return call(args, signal);
-    const key = JSON.stringify(args);
+    const key = JSON.stringify([as, args]);
     if (!inFlight.has(key)) {
       const pending = read(args, signal).finally(() => {
         if (inFlight.get(key) === pending) inFlight.delete(key);

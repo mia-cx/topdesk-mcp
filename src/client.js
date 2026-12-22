@@ -116,10 +116,10 @@ async function readKey(env, { operation, path, query, headers, contentType, bina
  * Returns `call(args, signal)`, which runs one TOPdesk operation with the credentials in `env`. With a
  * `cache` (see `ReadCache`), reads reuse recent answers, marked with an `age` header in seconds, and
  * `call.recall(args)` returns the recent answer alone, null when there is none, or undefined when this
- * read can't use the cache. A cache failure never fails a request.
+ * read can't use the cache. A cache failure never fails a request. `access` says what the credentials may
+ * do, see `connectionAccess`.
  */
-export function createClient(env, send = fetch, cache = null) {
-  const access = connectionAccess(env);
+export function createClient(env, send = fetch, cache = null, access = connectionAccess(env)) {
   const initialAuth = credentials(env);
   let authorization = initialAuth;
   let refreshToken = env.TOPDESK_REFRESH_TOKEN;

@@ -164,8 +164,9 @@ async function route(request, env, ctx) {
   let actor = null;
   let knowledge = null;
   let zeroRetention = false;
+  let others = [];
   if (authorization !== null) {
-    ({ config, actor, knowledge, zeroRetention } = await verifyAccessToken(env, authorization) ?? {});
+    ({ config, actor, knowledge, zeroRetention, others } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
     ({ config, actor, knowledge, zeroRetention } = await storedConnection(env, token) ?? {});
@@ -190,8 +191,13 @@ async function route(request, env, ctx) {
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
   const log = actor && auditLog(env, actor, zeroRetention);
+  const monitor = connectionMonitor(actor, config, Boolean(knowledge));
+  const shared = others.map(({ name, config, actor }) => ({
+    name, env: config, log: auditLog(env, actor, zeroRetention), send: connectionLimits(env, request, actor).send,
+    monitor: { ...monitor, report: (error, call) => monitor.report(error, { ...call, mode: actor.mode }) }
+  }));
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
-    cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor, config, Boolean(knowledge)),
+    cache: tenantReads(env, config), log, send: limits.send, monitor, others: shared,
     knowledgeSearch: knowledge && {
       search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
         // Titles can still be searched without the index.
@@ -209,6 +215,6 @@ async function route(request, env, ctx) {
     return response;
   } finally {
     await server.close();
-    if (log) ctx.waitUntil(log.flush());
+    for (const { log: entries } of [{ log }, ...shared]) if (entries) ctx.waitUntil(entries.flush());
   }
 }

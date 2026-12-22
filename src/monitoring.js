@@ -68,7 +68,8 @@ const maxEarlier = 20;
 
 /**
  * What `monitored` needs, for one MCP request. Its reports say how the client is connected and what it did
- * before. `actor` is null for direct TOPdesk credentials, and `config` is the TOPdesk client config.
+ * before. `actor` is null for direct TOPdesk credentials, and `config` is the TOPdesk client config. A call
+ * through another sign-in method than the connection's own is reported with that one's `mode`.
  */
 export function connectionMonitor(actor, config, knowledgeSearch) {
   const scope = Sentry.getIsolationScope();
@@ -88,8 +89,8 @@ export function connectionMonitor(actor, config, knowledgeSearch) {
       earlier.push(operation + ": " + outcome + " in " + milliseconds + " ms");
       if (earlier.length > maxEarlier) earlier.shift();
     },
-    report: (error, { operation, ...call }) => isReporting()
-      ? Sentry.captureException(error, { tags: { operation }, contexts: { call: { ...call, earlier: [...earlier] } } })
+    report: (error, { operation, mode, ...call }) => isReporting()
+      ? Sentry.captureException(error, { tags: { operation, ...(mode && { mode }) }, contexts: { call: { ...call, earlier: [...earlier] } } })
       : null
   };
 }

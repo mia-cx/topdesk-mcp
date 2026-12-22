@@ -302,8 +302,8 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * A method's full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge,
-   * zeroRetention }`, where `label` says where MCP works and as whom. With a `userId`, only what that member
+   * A method's full credentials for server-side use: `{ envId, name, label, url, mode, id, secret, version, scopes,
+   * knowledge, zeroRetention }`, where `label` says where MCP works and as whom. With a `userId`, only what that member
    * may use, and null when that is nothing. `knowledge` names the environment's semantic search index when it's on and in scope.
    */
   async credentials(envId, userId = null) {
@@ -319,7 +319,7 @@ export class TopdeskConnectionStore {
     const { url, mode, id, version } = record;
     const others = scopes.includes(knowledgeScope) ? [...(await this.ctx.storage.list({ prefix: "env:" })).values()] : [];
     const knowledge = others.find(other => other.knowledge && other.url === url)?.knowledge ?? null;
-    return { envId, label: connectionLabel(record), url, mode, id, secret, version, scopes, knowledge, zeroRetention: this.retention.on };
+    return { envId, name: methodName(record), label: connectionLabel(record), url, mode, id, secret, version, scopes, knowledge, zeroRetention: this.retention.on };
   }
 
   async resolveToken(envId, token) {
@@ -430,7 +430,8 @@ export class TopdeskConnectionStore {
   /**
    * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been removed
    * from the organisation since then or has no access to the environment. With a `grantId`, the
-   * client's grant must also not be revoked, and `client` is the client's name.
+   * client's grant must also not be revoked, `client` is the client's name, and `others` are the credentials
+   * of the shared methods it may act as too.
    */
   async grantCredentials(envId, userId, issuedAt, grantId = null) {
     const grant = grantId === null ? null : await this.#useGrant(userId, grantId);
@@ -438,21 +439,28 @@ export class TopdeskConnectionStore {
     const revokedAt = await this.ctx.storage.get("revoked:" + userId);
     if (!Number.isFinite(issuedAt) || (revokedAt && issuedAt <= revokedAt)) return null;
     const credentials = await this.credentials(envId, userId);
-    return credentials && { ...credentials, client: grant?.clientName ?? null };
+    if (!credentials) return null;
+    const others = await Promise.all((grant?.also ?? []).map(async ({ envId, version }) => {
+      const other = await this.credentials(envId, userId);
+      return other?.version === version && isShared(other.mode) ? other : null;
+    }));
+    return { ...credentials, client: grant?.clientName ?? null, others: others.filter(Boolean) };
   }
 
   /**
    * Records an MCP client a member connected, as `{ grantId, clientId, clientName, envId, version,
-   * sessionId, issuedAt, expiresAt }`. `expiresAt` is when its newest token expires.
-   * Returns false when the environment changed or is gone, so the client has to start over.
+   * sessionId, also, issuedAt, expiresAt }`. `expiresAt` is when its newest token expires, and `also` lists the
+   * `{ envId, version }` of the shared methods it may act as too. Returns null when the method changed or is
+   * gone, so the client has to start over, and otherwise the names of the methods in `also`.
    */
   saveGrant(userId, grant) {
     const now = Date.now();
     return this.ctx.storage.transaction(async storage => {
       const [record, closed] = await Promise.all([storage.get(envKey(grant.envId)), storage.get(closedKey)]);
-      if (closed || record?.version !== grant.version) return false;
+      if (closed || record?.version !== grant.version) return null;
       await storage.put(grantKey(userId, grant.grantId), { ...grant, connectedAt: now, usedAt: now });
-      return true;
+      const others = await Promise.all(grant.also.map(({ envId }) => storage.get(envKey(envId))));
+      return { also: others.filter(Boolean).map(methodName) };
     });
   }
 
@@ -470,7 +478,8 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * A member's connected MCP clients, with where they work and the scopes the member has there.
+   * A member's connected MCP clients, with where they work, the scopes the member has there and the names of
+   * the shared methods they may act as too, in `also`.
    * Forgets the ones that expired or whose environment, credentials or TOPdesk session are gone.
    */
   async listGrants(userId) {
@@ -489,7 +498,9 @@ export class TopdeskConnectionStore {
         continue;
       }
       const { grantId, clientId, clientName, connectedAt, usedAt } = grant;
-      live.push({ grantId, clientId, clientName, connectedAt, usedAt, label: connectionLabel(method), scopes: method.scopes });
+      const also = (grant.also ?? []).map(({ envId, version }) =>
+        methods.find(other => other.envId === envId && other.version === version && other.scopes.length)?.label).filter(Boolean);
+      live.push({ grantId, clientId, clientName, connectedAt, usedAt, label: connectionLabel(method), scopes: method.scopes, also });
     }
     return live;
   }

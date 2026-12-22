@@ -4,7 +4,7 @@ import { Response } from "miniflare";
 import { organisation } from "./organisation-fixture.js";
 import { origin } from "./worker-fixture.js";
 
-const text = html => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const text = html => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<wbr\/?>|<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 /** One environment where members work as themselves, next to a shared integration that nobody has yet. */
 async function fixture(t) {
@@ -14,7 +14,7 @@ async function fixture(t) {
       const code = new URLSearchParams(await request.text()).get("code");
       return Response.json({ access_token: code ? "member" : "app-token", token_type: "Bearer", expires_in: 3600, scope: code ? "incidents.read" : "" });
     }
-    authorization.push(request.headers.get("authorization"));
+    authorization.push(request.method + " " + request.headers.get("authorization"));
     return Response.json([{ number: "I-42" }]);
   });
   const { post, page, org, ada, addEnvironment } = setup;
@@ -25,8 +25,9 @@ async function fixture(t) {
   const envId = (await page(robot.tenantPath, ada)).html.match(/environments\/(env_[a-f0-9]{24})/g)
     .map(path => path.slice("environments/".length)).find(id => id !== robot.envId);
   /** Submits the approval page with this choice, as its form does. */
-  const approve = ({ nonce, cookies }, environment) => setup.request("/oauth/authorize", {
-    method: "POST", headers: { Accept: "text/html", Origin: origin, Cookie: cookies }, body: new URLSearchParams({ nonce, environment })
+  const approve = ({ nonce, cookies }, environment, also = []) => setup.request("/oauth/authorize", {
+    method: "POST", headers: { Accept: "text/html", Origin: origin, Cookie: cookies },
+    body: new URLSearchParams([["nonce", nonce], ["environment", environment], ...also.map(key => ["also", key])])
   });
   return { ...setup, authorization, own, addOwn, robot, envId, approve };
 }
@@ -97,7 +98,7 @@ test("a member connects their TOPdesk account while connecting an MCP client", a
   assert.equal(approved.status, 302);
   const { access_token } = await exchange(approved, screen);
   await use({ Authorization: "Bearer " + access_token }, "list_incidents", {});
-  assert.deepEqual(authorization, ["Bearer member"]);
+  assert.deepEqual(authorization, ["GET Bearer member"]);
 });
 
 test("people without a way to work as themselves choose the shared method they may use", async t => {
@@ -112,4 +113,82 @@ test("people without a way to work as themselves choose the shared method they m
   assert.match(text((await page(org + "/clients", bo)).html), /acme\.topdesk\.net as Application integration/);
   await post(environment.path + "?/access", ada, { userId: "user_BO", access: "none" });
   assert.equal((await approval(bo)).choices.length, 1);
+});
+
+test("a client acts as a shared integration only where the member allowed it and the call asks for it", async t => {
+  const { ada, bo, org, page, post, robot, envId, own, approval, approve, connectTopdesk, exchange, rpc, use, authorization } = await fixture(t);
+  await connectTopdesk(bo, { envId }, "code");
+  assert.doesNotMatch((await approval(bo)).html, /name="also"/);
+  await post(robot.path + "?/access", ada, { userId: "user_BO", access: "custom", scopes: "tasks.write" });
+  const screen = await approval(bo);
+  assert.match(text(screen.html), /Also let Claude act as Robot/);
+  assert.doesNotMatch(screen.html, /type="checkbox"[^>]*checked/);
+  const key = screen.html.match(/name="also" value="([^"]+)"/)[1];
+  assert.equal((await approve(screen, screen.choices[0], [key + "x"])).status, 409);
+
+  /** A client that Bo connects with these ticks, as `call(name, args)`, which returns the answer's text, and what it's told. */
+  const client = async also => {
+    const again = await approval(bo);
+    const { access_token } = await exchange(await approve(again, again.choices[0], also), again);
+    const headers = { Authorization: "Bearer " + access_token };
+    const ask = async (method, params) => (await (await rpc(headers, method, params)).json()).result;
+    const { tools } = await ask("tools/list");
+    const { instructions } = await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Test", version: "1" } });
+    return {
+      instructions, tools: Object.fromEntries(tools.map(({ name, inputSchema }) => [name, inputSchema])),
+      call: async (name, args) => {
+        authorization.length = 0;
+        const answer = await use(headers, name, args);
+        return (answer.isError ? "Error: " : "") + answer.content[0].text;
+      }
+    };
+  };
+
+  const alone = await client([]);
+  assert.doesNotMatch(JSON.stringify([alone.instructions, alone.tools]), /Robot/);
+  assert.equal(alone.tools.create_incident, undefined);
+  assert.match(await alone.call("call", { operation: "POST /tas/api/incidents", as: "Robot", body: {} }), /^Error/);
+  assert.deepEqual(authorization, []);
+
+  const both = await client([key]);
+  assert.match(both.instructions, /"Robot" can use incidents\.write, changes\.write\. Only do that when the member asks/);
+  // A tool that only the integration can use always says so. One that only the member can use has no choice.
+  assert.ok(both.tools.create_incident.required.includes("as"));
+  assert.equal(both.tools.list_incidents.properties.as, undefined);
+  assert.deepEqual(both.tools.call.properties.as.enum, ["Robot"]);
+
+  await both.call("list_incidents", {});
+  assert.deepEqual(authorization, ["GET Bearer member"]);
+  const refused = await both.call("call", { operation: "POST /tas/api/incidents", body: {} });
+  assert.match(refused, /^Error: Can't use .* possible with as "Robot", but only use that if the member asks/);
+  assert.deepEqual(authorization, []);
+  await both.call("create_incident", { as: "Robot", body: { briefDescription: "Bulk" } });
+  assert.deepEqual(authorization, ["POST Bearer app-token"]);
+  // The integration doesn't get what the member can do.
+  assert.match(await both.call("call", { operation: "GET /tas/api/incidents", as: "Robot" }), /^Error: Can't use/);
+  assert.match(await both.call("search", { query: "create incident", as: "Robot" }), /POST \/tas\/api\/incidents"/);
+  const script = await both.call("execute", { code: `
+    const mine = await call({ operation: "GET /tas/api/incidents" });
+    const made = await call({ operation: "POST /tas/api/incidents", body: {}, as: "Robot" });
+    const other = await call({ operation: "GET /tas/api/incidents", as: "Nobody" }).catch(error => error.message);
+    return [mine.status, made.status, other];` });
+  assert.equal(script, JSON.stringify([200, 200, 'Can\'t act as "Nobody". Choose "Robot".']));
+  assert.deepEqual(authorization, ["GET Bearer member", "POST Bearer app-token"]);
+  assert.match(await both.call("execute", { dryRun: true, code: `await call({ operation: "POST /tas/api/incidents", body: {}, as: "Robot" });` }), /"as":"Robot"/);
+
+  const log = text((await page(org + "/log?show=all", ada)).html);
+  assert.match(log, /bo@example\.com Claude [^@]*Create an Incident [^@]*acme\.topdesk\.net as Robot Done/);
+  assert.match(log, /Connected an MCP client Claude also as Robot acme\.topdesk\.net/);
+  assert.match(text((await page(org + "/clients", bo)).html), /acme\.topdesk\.net Read only Also as Robot/);
+
+  // It ends as soon as the member loses access to the integration, or its secret is replaced, and the rest goes on.
+  await post(robot.path + "?/access", ada, { userId: "user_BO", access: "none" });
+  assert.match(await both.call("call", { operation: "POST /tas/api/incidents", as: "Robot", body: {} }), /^Error/);
+  assert.match(await both.call("list_incidents", {}), /I-42/);
+  await post(robot.path + "?/access", ada, { userId: "user_BO", access: "custom", scopes: "tasks.write" });
+  assert.match(await both.call("create_incident", { as: "Robot", body: { briefDescription: "Again" } }), /I-42/);
+  await post(robot.path + "?/save", ada, { ...own, mode: "application", name: "Robot", secret: "new", scopes: "tasks.write" });
+  assert.match(await both.call("call", { operation: "POST /tas/api/incidents", as: "Robot", body: {} }), /^Error/);
+  assert.doesNotMatch(text((await page(org + "/clients", bo)).html), /Also as Robot/);
+  assert.deepEqual(authorization, []);
 });
