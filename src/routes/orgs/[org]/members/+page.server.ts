@@ -126,8 +126,12 @@ export const actions = {
     const store = orgStore(env, orgId);
     await store.removeMember(target.user_id);
     await deleteMembership(env, target.id);
-    await store.removeMember(target.user_id, true);
-    await forget(env, orgId, target.user_id);
+    try {
+      // First, because the last step clears what an admin had restricted for them.
+      await forget(env, orgId, target.user_id);
+    } finally {
+      await store.removeMember(target.user_id, true);
+    }
     await audit(env, orgId, user, "Removed a member", {
       target: await emailOf(event, target.user_id),
     });

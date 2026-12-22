@@ -169,21 +169,29 @@ test("a script's conditional reads each reach TOPdesk", async () => {
 test("a script reads its own writes, even with an earlier read still running", async () => {
   const { send, take } = tenant();
   let slow = true;
+  let readStarted;
+  const reading = new Promise(resolve => { readStarted = resolve; });
   const call = createClient(ada, async (url, init) => {
     const response = await send(url, init);
     if (init.method === "GET" && slow) {
       slow = false;
+      readStarted();
       await new Promise(resolve => setTimeout(resolve, 200));
     }
     return response;
   }, new ReadCache());
+  const bundled = bundleReads(call);
+  // The write only starts once TOPdesk has answered the read, which is then still on its way back.
+  const inOrder = async (args, signal) => {
+    if (args.operation.startsWith("PATCH")) await reading;
+    return bundled(args, signal);
+  };
   assert.deepEqual(await execute(`
     const list = { operation: "GET /tas/api/incidents", query: { fields: "number,revision" } };
     const early = [call(list), call(list)];
-    await new Promise(resolve => resolve(search({ query: "incidents" })));
     await call({ operation: "PATCH /tas/api/incidents/number/{number}", path: { number: "I 001" }, body: { action: "Fixed" } });
     const late = await call(list);
-    return [...await Promise.all(early), late].map(({ data }) => data[0].revision);`, bundleReads(call)), [0, 0, 1]);
+    return [...await Promise.all(early), late].map(({ data }) => data[0].revision);`, inOrder), [0, 0, 1]);
   assert.deepEqual(take(), ["GET incidents", "PATCH incidents/number/I 001", "GET incidents"]);
 });
 
