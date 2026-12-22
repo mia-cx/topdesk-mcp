@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 import { reportFor, stopReports } from "./monitoring.js";
 import { apiTokenScopes } from "./scopes.js";
+import { clampLifetime, exchangeTopdeskToken, grantedScope } from "./topdesk-oauth.js";
 import { clientConfig, environmentId, isShared, orgStore, storageReady } from "./worker-connections.js";
 import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
 
@@ -14,7 +15,6 @@ const authCodeMaxAge = 120;
 const flowMaxAge = 600;
 const accessTokenMaxAge = 3600;
 const refreshTokenMaxAge = 30 * 24 * 3600;
-const topdeskRefreshLeewayMs = 60_000;
 const maxCimdBytes = 65536;
 const maxDcrBytes = 16384;
 const defaultScope = "topdesk";
@@ -364,8 +364,7 @@ export async function validateAuthorizeRequest(env, url) {
 
 /**
  * Issues a one-time code for the chosen environment, bound to the credential version the user
- * approved and, when delegated, to the TOPdesk session connected at approval. `grant.checkedAt`
- * is when membership was read, so a removal after that check still revokes the grant. `grant.also` lists
+ * approved. `grant.checkedAt` is when membership was read, so a removal after that check still revokes the grant. `grant.also` lists
  * the `{ envId, version }` of shared methods that the client may act as too.
  */
 export async function issueAuthorizationCode(env, flow, userId, grant) {
@@ -383,7 +382,6 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
     orgId: grant.orgId,
     envId: grant.envId,
     version: grant.version,
-    sessionId: grant.sessionId,
     also: grant.also,
     issuedAt: grant.checkedAt
   });
@@ -421,31 +419,6 @@ export async function startTopdeskConnect(env, userId, orgId, envId, origin, app
     code_challenge_method: "S256"
   }).toString();
   return { location: authorizeUrl.href, cookieValue };
-}
-
-function clampLifetime(expiresIn) {
-  return Number.isFinite(expiresIn) && expiresIn > 0
-    ? Math.min(Math.floor(expiresIn), 86400)
-    : accessTokenMaxAge;
-}
-
-/** The scopes TOPdesk granted, space separated. Empty for an integration without scopes, null when unsaid. */
-const grantedScope = data => typeof data.scope === "string" ? data.scope : null;
-
-async function exchangeTopdeskToken(credentials, params) {
-  try {
-    const response = await fetch(new URL("/oauth/token", credentials.url), {
-      method: "POST",
-      redirect: "manual",
-      signal: AbortSignal.timeout(10000),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ ...params, client_id: credentials.id, client_secret: credentials.secret })
-    });
-    const data = await response.json().catch(() => null);
-    return { ok: response.ok, status: response.status, data };
-  } catch {
-    return { ok: false, status: 0, data: null };
-  }
 }
 
 /** Whether WorkOS says the user is in this organisation now, or null when it doesn't answer. */
@@ -571,56 +544,65 @@ async function issueMcpTokens(env, { clientId, scope, resource, includeRefresh, 
 }
 
 /**
- * Checks that a grant still holds: the member hasn't revoked it, the environment exists with the same
- * credential version and, when delegated, the member's TOPdesk session is live (refreshing it if
- * needed). A code being exchanged has no `grantId` yet; every token must have one.
- * Returns the TOPdesk client config, the session the grant is bound to, the actor for the audit log, the
- * name of the knowledge index it may search, the environment's custom settings and instructions for agents, whether the organisation has
- * zero data retention and the `others` it may act as, each with a `name`, `config` and `actor`, or null.
+ * Checks that a grant still holds: the member hasn't revoked it and may still use the environment, which has
+ * the same credential version. It doesn't depend on the member's TOPdesk session, so they can connect TOPdesk
+ * again without connecting their clients again. A code being exchanged has no `grantId` yet; every token
+ * must have one. Returns what `grantCredentials` does, or null.
  */
-async function liveGrant(env, { orgId, envId, userId, version, issuedAt, sessionId = null, grantId = null }) {
+async function checkedGrant(env, { orgId, envId, userId, version, issuedAt, grantId = null }) {
   if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
   const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt, grantId);
   if (!credentials || credentials.version !== version) return null;
-  const { knowledge, settings, instructions, zeroRetention } = credentials;
-  if (zeroRetention) stopReports();
+  if (credentials.zeroRetention) stopReports();
   else reportFor(orgId);
-  const actorFor = ({ envId, mode, label }) => ({ orgId, envId, userId, mode, environment: label, client: credentials.client });
-  const actor = actorFor(credentials);
-  const others = credentials.others.map(other => ({ name: other.name, config: clientConfig(other), actor: actorFor(other) }));
-  if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor, knowledge, settings, instructions, zeroRetention, others };
-  const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
-  if (!userToken) return null;
-  const apiToken = apiTokenScopes(credentials.mode, credentials.scopes).length
-    ? await orgStore(env, orgId).getApiToken(envId, userId)
-    : null;
-  return {
-    config: clientConfig(credentials, userToken, apiToken),
-    sessionId: userToken.sessionId,
-    actor,
-    knowledge,
-    settings,
-    instructions,
-    zeroRetention,
-    others
-  };
+  return credentials;
 }
 
-/** A token's claims for `liveGrant`. Tokens from before grants were recorded can't be revoked, so none match. */
+/** What a client hears for a TOPdesk operation while the member has no working TOPdesk session. */
+const sessionProblems = {
+  ended: dashboard => "The member's TOPdesk sign-in has ended, so nothing was sent. Ask them to connect TOPdesk again at " +
+    dashboard + " and then try again. This client stays connected.",
+  unavailable: () => "TOPdesk couldn't renew the member's sign-in, so nothing was sent. Try again in a minute."
+};
+
+/**
+ * What a client can work with: the TOPdesk client `config`, the `actor` for the audit log, the name of the
+ * knowledge index it may search, the environment's custom settings and instructions for agents, whether the
+ * organisation has zero data retention and the `others` it may act as, each with a `name`, `config` and
+ * `actor`. Null when the grant doesn't hold anymore.
+ */
+async function liveGrant(env, claims, origin) {
+  const credentials = await checkedGrant(env, claims);
+  if (!credentials) return null;
+  const { orgId, envId, userId } = claims;
+  const { knowledge, settings, instructions, zeroRetention } = credentials;
+  const actorFor = ({ envId, mode, label }) => ({ orgId, envId, userId, mode, environment: label, client: credentials.client });
+  const others = credentials.others.map(other => ({ name: other.name, config: clientConfig(other), actor: actorFor(other) }));
+  const grant = { actor: actorFor(credentials), knowledge, settings, instructions, zeroRetention, others };
+  if (isShared(credentials.mode)) return { ...grant, config: clientConfig(credentials) };
+  const store = orgStore(env, orgId);
+  const [{ session, problem }, apiToken] = await Promise.all([
+    store.topdeskSession(envId, userId),
+    apiTokenScopes(credentials.mode, credentials.scopes).length ? store.getApiToken(envId, userId) : null
+  ]);
+  const signedOut = problem && sessionProblems[problem](origin + "/orgs/" + orgId);
+  return { ...grant, config: clientConfig(credentials, { session, signedOut, apiToken }) };
+}
+
+/** A token's claims for `checkedGrant`. Tokens from before grants were recorded can't be revoked, so none match. */
 const issuedGrant = claims => ({ ...claims, grantId: claims.grantId ?? "" });
 
-const inactiveGrant = () => oauthError("invalid_grant", "TOPdesk connection is no longer active");
+const inactiveGrant = () => oauthError("invalid_grant", "This client's access has ended");
 
 /**
  * Before issuing tokens, confirms with WorkOS that the user is still a member, then checks the
  * grant itself. Returns `{ grant }` or `{ error }` with the OAuth error response.
  */
 async function memberGrant(env, record) {
-  // First, because checking the grant can refresh the member's TOPdesk session.
   const member = await isMember(env, record.userId, record.orgId);
   if (member === null) return { error: oauthError("server_error", "Failed to verify membership", 502) };
   if (!member) return { error: oauthError("invalid_grant", "User is no longer a member of this organisation") };
-  const grant = await liveGrant(env, record);
+  const grant = await checkedGrant(env, record);
   return grant ? { grant } : { error: inactiveGrant() };
 }
 
@@ -681,14 +663,13 @@ export async function handleToken(request, env, url) {
       clientName: client.clientName,
       envId: record.envId,
       version: record.version,
-      sessionId: grant.sessionId,
       also: record.also ?? [],
       issuedAt: record.issuedAt,
       expiresAt: Date.now() + (includeRefresh ? refreshTokenMaxAge : accessTokenMaxAge) * 1000
     });
     if (!saved) return inactiveGrant();
     await orgStore(env, record.orgId).recordAudit([{
-      userId: record.userId, action: "Connected an MCP client", environment: grant.actor.environment, target: client.clientName,
+      userId: record.userId, action: "Connected an MCP client", environment: grant.label, target: client.clientName,
       detail: saved.also.length ? "also as " + saved.also.join(", ") : null
     }]);
     return issueMcpTokens(env, {
@@ -699,7 +680,6 @@ export async function handleToken(request, env, url) {
       envId: record.envId,
       version: record.version,
       issuedAt: record.issuedAt,
-      sessionId: grant.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
       includeRefresh
@@ -725,7 +705,7 @@ export async function handleToken(request, env, url) {
     if (resource && !isValidResource(resource, url.origin)) {
       return oauthError("invalid_target", "Invalid resource");
     }
-    const { grant, error } = await memberGrant(env, issuedGrant(record));
+    const { error } = await memberGrant(env, issuedGrant(record));
     if (error) return error;
     const expiresAt = Date.now() + refreshTokenMaxAge * 1000;
     if (!await orgStore(env, record.orgId).renewGrant(record.userId, record.grantId, expiresAt)) return inactiveGrant();
@@ -737,7 +717,6 @@ export async function handleToken(request, env, url) {
       envId: record.envId,
       version: record.version,
       issuedAt: record.issuedAt,
-      sessionId: grant.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
       includeRefresh: true
@@ -747,49 +726,8 @@ export async function handleToken(request, env, url) {
   return oauthError("unsupported_grant_type", "Supported grant_types: authorization_code, refresh_token");
 }
 
-async function refreshUserTopdeskToken(store, credentials, userId, current) {
-  if (!current.refreshToken) {
-    if (current.expiresAt <= Date.now()) await store.deleteUserToken(credentials.envId, userId, current.sessionId);
-    return null;
-  }
-  if (credentials.url !== current.tenantUrl) return null;
-  const { ok, status, data } = await exchangeTopdeskToken(credentials, {
-    grant_type: "refresh_token",
-    refresh_token: current.refreshToken
-  });
-  if (!ok) {
-    if ((status === 400 || status === 401) && data?.error === "invalid_grant") {
-      await store.deleteUserToken(credentials.envId, userId, current.sessionId);
-    }
-    return null;
-  }
-  if (typeof data?.access_token !== "string" || !data.access_token) return null;
-  const updated = {
-    sessionId: current.sessionId,
-    accessToken: data.access_token,
-    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : current.refreshToken,
-    scope: grantedScope(data) ?? current.scope,
-    expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
-    tenantUrl: credentials.url
-  };
-  const saved = await store.updateUserToken(credentials.envId, userId, current.sessionId, updated);
-  return saved ? updated : null;
-}
-
-async function liveUserTopdeskToken(env, orgId, credentials, userId, expectedSessionId) {
-  const store = orgStore(env, orgId);
-  const userToken = await store.getUserToken(credentials.envId, userId);
-  if (!userToken || typeof userToken.accessToken !== "string" ||
-    typeof userToken.tenantUrl !== "string" || typeof userToken.sessionId !== "string") {
-    return null;
-  }
-  if (expectedSessionId !== null && userToken.sessionId !== expectedSessionId) return null;
-  if (userToken.expiresAt > Date.now() + topdeskRefreshLeewayMs) return userToken;
-  return refreshUserTopdeskToken(store, credentials, userId, userToken);
-}
-
-/** What `liveGrant` returns for the grant behind an MCP access token, or null. */
-export async function verifyAccessToken(env, authorizationHeader) {
+/** What `liveGrant` returns for the grant behind an MCP access token, or null. `origin` is this server's. */
+export async function verifyAccessToken(env, authorizationHeader, origin) {
   if (!storageReady(env) || typeof authorizationHeader !== "string") return null;
   const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());
   if (!match) return null;
@@ -797,6 +735,5 @@ export async function verifyAccessToken(env, authorizationHeader) {
   if (!token.startsWith(accessTokenPrefix)) return null;
   const data = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", token.slice(accessTokenPrefix.length));
   if (!data || data.exp <= Date.now()) return null;
-  const grant = await liveGrant(env, issuedGrant(data));
-  return grant && grant.sessionId === data.sessionId ? grant : null;
+  return liveGrant(env, issuedGrant(data), origin);
 }

@@ -209,14 +209,15 @@ export const actions = {
           "That TOPdesk environment changed or isn’t available. Choose again.",
       });
     }
-    const topdeskSession =
-      match.mode === "delegated"
-        ? await orgStore(env, match.orgId).getUserToken(
-            match.envId,
-            session.user,
-          )
-        : null;
-    if (match.mode === "delegated" && !topdeskSession) {
+    if (
+      match.mode === "delegated" &&
+      (
+        await orgStore(env, match.orgId).topdeskSession(
+          match.envId,
+          session.user,
+        )
+      ).problem === "ended"
+    ) {
       const started = await startTopdeskConnect(
         env,
         session.user,
@@ -241,7 +242,6 @@ export const actions = {
       orgId: match.orgId,
       envId: match.envId,
       version: match.version,
-      sessionId: topdeskSession?.sessionId ?? null,
       also: also.map(({ envId, version }) => ({ envId, version })),
       checkedAt,
     });

@@ -193,6 +193,8 @@ export function createClient(env, send = fetch, cache = null, access = connectio
         await pendingGrant;
         signal.throwIfAborted();
       }
+      // The API token only makes up for what TOPdesk sign-in can't do, so never for a sign-in that ended.
+      if (env.TOPDESK_SIGNED_OUT && !apiToken) throw new Error(env.TOPDESK_SIGNED_OUT);
       const auth = login ? initialAuth : apiToken ? basicAuth(env) : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME with TOPDESK_API_KEY or TOPDESK_APPLICATION_PASSWORD, or configure OAuth");
       headers.set("authorization", auth);

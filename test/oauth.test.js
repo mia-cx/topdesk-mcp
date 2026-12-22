@@ -418,14 +418,14 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   const refreshedTokens = await refreshedMcp.json();
   assert.match(refreshedTokens.access_token, /^tdm_/);
 
-  // A code approved before a reconnect must not grant the new TOPdesk session.
+  // A code approved before a reconnect still works after it.
   const approvedBeforeReconnect = new URL((await req("/oauth/authorize", {
     method: "POST",
     headers: { Accept: "text/html", Origin: origin, Cookie: [freshMemberSession, oauthFlowCookie].join("; ") },
     body: new URLSearchParams({ nonce, environment: acmeKey })
   })).headers.get("location")).searchParams.get("code");
 
-  // Reconnect TOPdesk with a 1-second token: old MCP tokens bound to the previous session are invalidated
+  // Reconnect TOPdesk with a 1-second token: MCP clients stay connected
   nextTopdeskTokenExpiresIn = 1;
   const reconnectStart = await post(orgPath + "?/connect", freshMemberSession, { envId: envIds.acme });
   const reconnectState = new URL(reconnectStart.headers.get("location")).searchParams.get("state");
@@ -435,16 +435,17 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   });
   assert.equal(reconnectCb.status, 303);
 
-  const staleAfterReconnect = await req("/mcp", {
+  const afterReconnect = await req("/mcp", {
     method: "POST",
     headers: {
       Authorization: "Bearer " + refreshedTokens.access_token,
+      Accept: "application/json, text/event-stream",
       "Content-Type": "application/json"
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })
   });
-  assert.equal(staleAfterReconnect.status, 401);
-  const staleCode = await req("/oauth/token", {
+  assert.equal(afterReconnect.status, 200);
+  const approvedCode = await req("/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -455,7 +456,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
       code_verifier: cimdPkce.verifier
     })
   });
-  assert.equal(staleCode.status, 400);
+  assert.equal(approvedCode.status, 200);
 
   // Re-authorize with confidential DCR client using lowercase "basic " header; near-expiry TOPdesk token refreshes
   const basicPkce = pkcePair();

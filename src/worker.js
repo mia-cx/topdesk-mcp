@@ -22,6 +22,7 @@ import { RecordTurns } from "./record-turns.js";
 import { SettingsStore } from "./settings-store.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { TopdeskSessions } from "./topdesk-sessions.js";
 import { WorkosCopy } from "./workos-copy.js";
 import { ZeroRetention } from "./zero-retention.js";
 
@@ -35,6 +36,7 @@ class ConnectionObject extends DurableObject {
     super(ctx, env);
     this.retention = new ZeroRetention(ctx);
     this.store = new TopdeskConnectionStore(ctx, env, this.retention);
+    this.sessions = new TopdeskSessions(this.store);
     this.reads = new ReadCache();
     this.turns = new RecordTurns();
     this.audit = new AuditLog(ctx, this.retention);
@@ -72,7 +74,8 @@ async function prepareReports({ knowledge, retention }) {
 // Expose every method of these parts over Durable Object RPC.
 const parts = {
   store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention,
-  workos: WorkosCopy, settings: SettingsStore, turns: RecordTurns
+  workos: WorkosCopy, settings: SettingsStore, turns: RecordTurns,
+  sessions: TopdeskSessions
 };
 for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
@@ -177,7 +180,7 @@ async function route(request, env, ctx) {
   let zeroRetention = false;
   let others = [];
   if (authorization !== null) {
-    ({ config, actor, knowledge, settings, instructions, zeroRetention, others } = await verifyAccessToken(env, authorization) ?? {});
+    ({ config, actor, knowledge, settings, instructions, zeroRetention, others } = await verifyAccessToken(env, authorization, url.origin) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
     ({ config, actor, knowledge, settings, instructions, zeroRetention } = await storedConnection(env, token) ?? {});

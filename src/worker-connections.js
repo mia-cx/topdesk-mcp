@@ -64,15 +64,15 @@ export async function storedConnection(env, token) {
 /**
  * Maps stored environment credentials to the TOPdesk client config. An API account signs in with
  * Basic auth. The other modes store an OAuth client: an application integration gets its own token
- * by client credentials, and a user-delegated integration works with a member's TOPdesk session,
- * passed as `userToken`, plus their personal API token if they have one, passed as `apiToken`.
+ * by client credentials, and a user-delegated integration works with a member's TOPdesk `session`, plus their
+ * personal API token if they have one. Without a session, `signedOut` says what to tell the client.
  */
-export function clientConfig({ mode, url, id, secret, scopes }, userToken = null, apiToken = null) {
-  const config = { TOPDESK_URL: url, TOPDESK_SCOPES: scopeSetting(mode, scopes, userToken?.scope) };
-  if (userToken) {
+export function clientConfig({ mode, url, id, secret, scopes }, { session, signedOut, apiToken } = {}) {
+  const config = { TOPDESK_URL: url, TOPDESK_SCOPES: scopeSetting(mode, scopes, session?.scope) };
+  if (!isShared(mode)) {
     return {
       ...config,
-      TOPDESK_BEARER_TOKEN: userToken.accessToken,
+      ...(session ? { TOPDESK_BEARER_TOKEN: session.accessToken } : { TOPDESK_SIGNED_OUT: signedOut }),
       TOPDESK_API_TOKEN_SCOPES: apiTokenScopes(mode, scopes).join(" "),
       ...(apiToken && { TOPDESK_USERNAME: apiToken.loginName, TOPDESK_API_KEY: apiToken.token })
     };
@@ -486,7 +486,7 @@ export class TopdeskConnectionStore {
 
   /**
    * Records an MCP client a member connected, as `{ grantId, clientId, clientName, envId, version,
-   * sessionId, also, issuedAt, expiresAt }`. `expiresAt` is when its newest token expires, and `also` lists the
+   * also, issuedAt, expiresAt }`. `expiresAt` is when its newest token expires, and `also` lists the
    * `{ envId, version }` of the shared methods it may act as too. Returns null when the method changed or is
    * gone, so the client has to start over, and otherwise the names of the methods in `also`.
    */
@@ -518,7 +518,7 @@ export class TopdeskConnectionStore {
   /**
    * A member's connected MCP clients, with where they work, the scopes the member has there and the names of
    * the shared methods they may act as too, in `also`.
-   * Forgets the ones that expired or whose environment, credentials or TOPdesk session are gone.
+   * Forgets the ones that expired or whose environment or credentials are gone.
    */
   async listGrants(userId) {
     const [methods, grants, revokedAt] = await Promise.all([
@@ -529,9 +529,7 @@ export class TopdeskConnectionStore {
     const live = [];
     for (const [key, grant] of grants) {
       const method = methods.find(({ envId }) => envId === grant.envId);
-      const session = grant.sessionId && await this.ctx.storage.get(userTokenKey(grant.envId, userId));
-      if (grant.expiresAt <= Date.now() || grant.issuedAt <= (revokedAt ?? 0) || method?.version !== grant.version ||
-          (grant.sessionId && session?.sessionId !== grant.sessionId)) {
+      if (grant.expiresAt <= Date.now() || grant.issuedAt <= (revokedAt ?? 0) || method?.version !== grant.version) {
         await this.ctx.storage.delete(key);
         continue;
       }
