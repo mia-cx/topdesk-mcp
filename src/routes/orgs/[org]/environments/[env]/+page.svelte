@@ -231,8 +231,8 @@
         <Card.Header>
           <Card.Title>Delete environment</Card.Title>
           <Card.Description>
-            Removes its credentials, disconnects every member's TOPdesk account
-            and revokes its MCP tokens.
+            Removes its credentials, disconnects every member's TOPdesk account,
+            deletes their API tokens and revokes its MCP tokens.
           </Card.Description>
         </Card.Header>
         <Card.Footer>

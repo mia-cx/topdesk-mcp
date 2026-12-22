@@ -37,6 +37,11 @@
       encrypted before they're stored.
     </li>
     <li>
+      Your personal API token and its TOPdesk login name, if you add one. They
+      are encrypted before they're stored, and used only for you. You can remove
+      them on the dashboard.
+    </li>
+    <li>
       MCP clients you authorise: their name, the environment they use, and when
       you connected and last used them. You can revoke them on the dashboard.
     </li>
@@ -70,9 +75,9 @@
 
   <h2>Deleting data</h2>
   <p>
-    Deleting an environment deletes its credentials. Removing a member deletes
-    their TOPdesk sign-in. Deleting an organisation deletes everything stored
-    for it.
+    Deleting an environment deletes its credentials and its members' TOPdesk
+    sign-ins and API tokens. Removing a member deletes theirs. Deleting an
+    organisation deletes everything stored for it.
   </p>
 
   <h2>Contact</h2>

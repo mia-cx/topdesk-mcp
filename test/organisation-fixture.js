@@ -9,13 +9,14 @@ export const users = {
 
 /**
  * An organisation where Ada is admin and Bo a member. `addEnvironment` adds a shared environment that can
- * read and write tasks, and `connect` signs an MCP client in to it through the approval screen.
+ * read and write tasks, and `connect` signs an MCP client in to it through the approval screen. A
+ * user-delegated environment first needs `connectTopdesk`. `topdesk(request, url)` answers for TOPdesk.
  */
-export async function organisation(t) {
+export async function organisation(t, topdesk = (request, url) => url.pathname === "/oauth/token"
+  ? Response.json({ access_token: "app-token", token_type: "Bearer", expires_in: 3600 })
+  : Response.json([{ number: "I-42" }])) {
   const workos = fakeWorkos(users);
-  const worker = startWorker(t, workos, (request, url) => url.pathname === "/oauth/token"
-    ? Response.json({ access_token: "app-token", token_type: "Bearer", expires_in: 3600 })
-    : Response.json([{ number: "I-42" }]));
+  const worker = startWorker(t, workos, topdesk);
   const { post, page, request, cookie, signIn } = worker;
   const { session: ada } = await signIn("ada");
   const { session: bo } = await signIn("bo");
@@ -29,6 +30,14 @@ export async function organisation(t) {
     ]);
     const [, envId, secret] = (await saved.text()).match(/org_\w+\.(env_[a-f0-9]{24})\.([\w-]{43})/);
     return { path: org + "/environments/" + envId, envId, token: [org.slice("/orgs/".length), envId, secret].join(".") };
+  };
+  /** Signs a member in to TOPdesk for a user-delegated environment, with `code` as TOPdesk's authorization code. */
+  const connectTopdesk = async (session, { envId }, code) => {
+    const start = await post(org + "?/connect", session, { envId });
+    const state = new URL(start.headers.get("location")).searchParams.get("state");
+    await request("/oauth/callback?" + new URLSearchParams({ code, state }), {
+      headers: { Cookie: [session, cookie(start, "__Host-topdesk-connect")].join("; ") }
+    });
   };
 
   const register = await request("/oauth/register", {
@@ -87,5 +96,5 @@ export async function organisation(t) {
   };
   const bearer = ({ access_token }) => tools({ Authorization: "Bearer " + access_token });
   const use = async (headers, name, args) => (await (await rpc(headers, "tools/call", { name, arguments: args })).json()).result;
-  return { use, ada, bo, org, membership, workos, post, page, addEnvironment, approval, connect, refresh, tools, bearer };
+  return { use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
 }

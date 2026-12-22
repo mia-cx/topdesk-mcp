@@ -5,7 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { search } from "../src/catalog.js";
 import { createClient } from "../src/client.js";
 import { execute } from "../src/execute.js";
-import { connectionAccess, scopeGroups, scopeSetting } from "../src/scopes.js";
+import { connectionAccess, readScopes, scopeGroups, scopeSetting } from "../src/scopes.js";
 
 const env = {
   TOPDESK_URL: "https://example.invalid",
@@ -172,6 +172,8 @@ test("every scope an admin can tick unlocks something, and an API account's scop
   for (const [mode, groups] of Object.entries(scopeGroups)) {
     for (const { id } of groups.flatMap(group => group.scopes)) assert.ok(usable(mode, [id]) > 0, mode + " " + id);
   }
+  // What needs a personal API token is something an admin turns on.
+  assert.deepEqual(readScopes("delegated"), ["incidents.read", "knowledge-items.read", "services.read"]);
   // Only the five sign-in operations stay out of reach.
   const all = scopeGroups.account.flatMap(group => group.scopes.map(scope => scope.id));
   assert.equal(usable("account", all), search({}).operations - 5);

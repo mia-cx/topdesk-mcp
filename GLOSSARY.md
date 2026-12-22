@@ -16,6 +16,8 @@
 
 **User-delegated integration**: A **mode** in which each member connects their own TOPdesk account through a TOPdesk user-delegated integration, and MCP acts as that operator.
 
+**Personal API token**: An application token that a member creates for their own TOPdesk operator account and adds to a user-delegated **environment**. MCP uses it, for that member only, for **scopes** a user-delegated integration doesn't have. TOPdesk calls it an application token.
+
 **Application integration**: A shared **mode** in which every member works through one TOPdesk integration client, which gets its token by OAuth client credentials.
 
 **API account**: A shared **mode** in which every member works as one TOPdesk API account, signed in with its login name and application password.

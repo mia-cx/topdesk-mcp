@@ -6,6 +6,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
+  import ApiTokenDialog from "./ApiTokenDialog.svelte";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -23,6 +24,7 @@
           ? "Couldn't finish TOPdesk sign-in. Try connecting again."
           : null),
   );
+  let tokenDialog: ApiTokenDialog;
 </script>
 
 <PageHeader title="Environments">
@@ -106,6 +108,19 @@
                 {:else}
                   Not connected
                 {/if}
+                {#if environment.hasApiToken}
+                  <span class="block">API token added</span>
+                {:else if environment.takesApiToken}
+                  <Button
+                    size="sm"
+                    variant="link"
+                    class="flex px-0"
+                    aria-label={"Add API token for " + environment.label}
+                    onclick={() => tokenDialog.show(environment)}
+                  >
+                    Add API token
+                  </Button>
+                {/if}
               </Table.Cell>
               <Table.Cell>
                 <div class="flex justify-end gap-1">
@@ -121,7 +136,7 @@
                       </Button>
                     </form>
                   {/if}
-                  {#if environment.connected}
+                  {#if environment.connected || environment.hasApiToken}
                     <form
                       id={"reconnect-" + environment.envId}
                       method="POST"
@@ -146,6 +161,18 @@
                         value={environment.envId}
                       />
                     </form>
+                    <form
+                      id={"remove-token-" + environment.envId}
+                      method="POST"
+                      action="?/removeToken"
+                      hidden
+                    >
+                      <input
+                        type="hidden"
+                        name="envId"
+                        value={environment.envId}
+                      />
+                    </form>
                     <DropdownMenu.Root>
                       <DropdownMenu.Trigger>
                         {#snippet child({ props })}
@@ -159,8 +186,8 @@
                           </Button>
                         {/snippet}
                       </DropdownMenu.Trigger>
-                      <DropdownMenu.Content align="end">
-                        {#if environment.usable}
+                      <DropdownMenu.Content align="end" class="w-max">
+                        {#if environment.connected && environment.usable}
                           <DropdownMenu.Item>
                             {#snippet child({ props })}
                               <button
@@ -173,17 +200,39 @@
                             {/snippet}
                           </DropdownMenu.Item>
                         {/if}
-                        <DropdownMenu.Item>
-                          {#snippet child({ props })}
-                            <button
-                              {...props}
-                              type="submit"
-                              form={"disconnect-" + environment.envId}
+                        {#if environment.connected}
+                          <DropdownMenu.Item>
+                            {#snippet child({ props })}
+                              <button
+                                {...props}
+                                type="submit"
+                                form={"disconnect-" + environment.envId}
+                              >
+                                Disconnect
+                              </button>
+                            {/snippet}
+                          </DropdownMenu.Item>
+                        {/if}
+                        {#if environment.hasApiToken}
+                          {#if environment.takesApiToken}
+                            <DropdownMenu.Item
+                              onSelect={() => tokenDialog.show(environment)}
                             >
-                              Disconnect
-                            </button>
-                          {/snippet}
-                        </DropdownMenu.Item>
+                              Replace API token
+                            </DropdownMenu.Item>
+                          {/if}
+                          <DropdownMenu.Item>
+                            {#snippet child({ props })}
+                              <button
+                                {...props}
+                                type="submit"
+                                form={"remove-token-" + environment.envId}
+                              >
+                                Remove API token
+                              </button>
+                            {/snippet}
+                          </DropdownMenu.Item>
+                        {/if}
                       </DropdownMenu.Content>
                     </DropdownMenu.Root>
                   {/if}
@@ -196,3 +245,9 @@
     </div>
   {/if}
 </div>
+
+<ApiTokenDialog
+  bind:this={tokenDialog}
+  environments={data.environments}
+  refused={form?.apiToken}
+/>

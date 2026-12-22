@@ -21,17 +21,20 @@ export const callInput = z.strictObject({
 const maxListedIncidents = 100;
 const forbiddenNote = "TOPdesk refused this because the connected login lacks the permission or can't see this record. " +
   "Don't retry it. A TOPdesk administrator can change what the login may do.";
+const refusedTokenNote = "TOPdesk refused the member's personal API token. Don't retry it. " +
+  "They have to replace the token for this environment in the TOPdesk MCP dashboard.";
 const allowedHeaders = new Set(["accept", "accept-language", "if-match", "if-none-match"]);
 const responseHeaders = ["content-type", "content-disposition", "content-range", "etag", "last-modified",
   "link", "location", "retry-after", "x-next-page-url", "x-total-count"];
 
-function credentials(env) {
-  if (env.TOPDESK_BEARER_TOKEN) return "Bearer " + env.TOPDESK_BEARER_TOKEN;
+function basicAuth(env) {
   const key = env.TOPDESK_API_KEY || env.TOPDESK_APPLICATION_PASSWORD;
   if (env.TOPDESK_USERNAME && key) {
     return "Basic " + Buffer.from(env.TOPDESK_USERNAME + ":" + key).toString("base64");
   }
 }
+
+const credentials = env => env.TOPDESK_BEARER_TOKEN ? "Bearer " + env.TOPDESK_BEARER_TOKEN : basicAuth(env);
 
 function tenant(origin) {
   if (!origin) throw new Error("Set TOPDESK_URL to the HTTPS tenant origin");
@@ -149,6 +152,7 @@ export function createClient(env, send = fetch, cache = null) {
     const token = operation === "POST /oauth/token";
     const consent = operation === "GET /services/oauth/authorize";
     const login = operation.startsWith("GET /tas/api/login/");
+    const apiToken = access.usesApiToken(operation, detail.family);
     let body = input.body;
     const media = token ? "application/x-www-form-urlencoded" : contentType ?? detail.media?.[0];
     if (preview) {
@@ -182,7 +186,7 @@ export function createClient(env, send = fetch, cache = null) {
         await pendingGrant;
         signal.throwIfAborted();
       }
-      const auth = login ? initialAuth : authorization;
+      const auth = login ? initialAuth : apiToken ? basicAuth(env) : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME with TOPDESK_API_KEY or TOPDESK_APPLICATION_PASSWORD, or configure OAuth");
       headers.set("authorization", auth);
     }
@@ -231,6 +235,7 @@ export function createClient(env, send = fetch, cache = null) {
     } else {
       result.data = await decode(response, input.binary);
       if (response.status === 403) result.note = forbiddenNote;
+      if (response.status === 401 && apiToken) result.note = refusedTokenNote;
     }
     return result;
   }
@@ -308,7 +313,9 @@ export function createClient(env, send = fetch, cache = null) {
     const session = sessions.has(input.operation);
     const reads = isRead(input.operation, detail.family);
     if (input.dryRun && !reads) return request(input, detail, signal, true);
-    if (!access.allows(input.operation, detail.family)) throw new Error("Can't use " + input.operation + ". " + access.refusal);
+    if (!access.allows(input.operation, detail.family)) {
+      throw new Error("Can't use " + input.operation + ". " + access.refusal(input.operation, detail.family));
+    }
     if (changingSession || (session && pendingGrant)) throw new Error("Wait for the authentication request to finish");
     if (!session) return reads ? read(input, detail, signal) : write(input, detail, signal);
     changingSession = true;

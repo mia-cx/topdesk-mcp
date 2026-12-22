@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { readScopes, scopeSetting } from "./scopes.js";
+import { apiTokenScopes, readScopes, scopeSetting } from "./scopes.js";
 import { orgId } from "./workos.js";
 
 /**
@@ -46,11 +46,18 @@ export async function storedConnection(env, token) {
  * Maps stored environment credentials to the TOPdesk client config. An API account signs in with
  * Basic auth. The other modes store an OAuth client: an application integration gets its own token
  * by client credentials, and a user-delegated integration works with a member's TOPdesk session,
- * passed as `userToken`.
+ * passed as `userToken`, plus their personal API token if they have one, passed as `apiToken`.
  */
-export function clientConfig({ mode, url, id, secret, scopes }, userToken = null) {
+export function clientConfig({ mode, url, id, secret, scopes }, userToken = null, apiToken = null) {
   const config = { TOPDESK_URL: url, TOPDESK_SCOPES: scopeSetting(mode, scopes, userToken?.scope) };
-  if (userToken) return { ...config, TOPDESK_BEARER_TOKEN: userToken.accessToken };
+  if (userToken) {
+    return {
+      ...config,
+      TOPDESK_BEARER_TOKEN: userToken.accessToken,
+      TOPDESK_API_TOKEN_SCOPES: apiTokenScopes(mode, scopes).join(" "),
+      ...(apiToken && { TOPDESK_USERNAME: apiToken.loginName, TOPDESK_API_KEY: apiToken.token })
+    };
+  }
   return mode === "account"
     ? { ...config, TOPDESK_USERNAME: id, TOPDESK_API_KEY: secret }
     : { ...config, TOPDESK_CLIENT_ID: id, TOPDESK_CLIENT_SECRET: secret };
@@ -72,7 +79,10 @@ const environmentLabel = ({ name, url }) => name || new URL(url).host;
 const maxDeleteBatch = 128;
 export const closedKey = "closed";
 const envKey = envId => "env:" + envId;
-const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
+const userTokenPrefix = "userToken:";
+const userTokenKey = (envId, userId) => userTokenPrefix + envId + ":" + userId;
+const apiTokenPrefix = "apiToken:";
+const apiTokenKey = (envId, userId) => apiTokenPrefix + envId + ":" + userId;
 const grantKey = (userId, grantId) => "grant:" + userId + ":" + grantId;
 // Members see the day a client was last used, so storing it once an hour is enough.
 const usedAtPrecisionMs = 3600_000;
@@ -80,8 +90,9 @@ const usedAtPrecisionMs = 3600_000;
 /**
  * Storage for one organisation. Each environment record keeps its scopes and who may use them, its sealed secret, a `version` that
  * changes with every new secret (revoking MCP tokens issued against it) and, in a shared mode, the hash
- * of its header token. Delegated environments also keep one TOPdesk session per member. A grant record
- * per connected MCP client lets members see and revoke theirs.
+ * of its header token. Delegated environments also keep one TOPdesk session per member, and their
+ * personal API token if they added one. A grant record per connected MCP client lets members see and
+ * revoke theirs.
  */
 export class TopdeskConnectionStore {
   constructor(ctx, env) {
@@ -149,7 +160,7 @@ export class TopdeskConnectionStore {
         return { envId: id, token };
       }
       if (previous && !sameAccount) {
-        await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
+        await this.#deleteUserTokens(storage, owner => owner.startsWith(id + ":"));
       }
       await storage.put(envKey(id), {
         envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, scopes: config.scopes,
@@ -163,7 +174,7 @@ export class TopdeskConnectionStore {
   removeEnvironment(envId) {
     return this.ctx.storage.transaction(async storage => {
       await storage.delete(envKey(envId));
-      await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(envId, "")));
+      await this.#deleteUserTokens(storage, owner => owner.startsWith(envId + ":"));
     });
   }
 
@@ -238,8 +249,12 @@ export class TopdeskConnectionStore {
     });
   }
 
-  async getUserToken(envId, userId) {
-    const key = userTokenKey(envId, userId);
+  getUserToken(envId, userId) {
+    return this.#openToken(envId, userTokenKey(envId, userId));
+  }
+
+  /** A member's TOPdesk session or API token, unless it was saved for another tenant. */
+  async #openToken(envId, key) {
     const [record, stored] = await Promise.all([this.ctx.storage.get(envKey(envId)), this.ctx.storage.get(key)]);
     if (!record || !stored || stored.tenantUrl !== record.url) return null;
     const data = await open(this.env.TOPDESK_STORAGE_PASSWORD, key, stored.sealed);
@@ -247,14 +262,51 @@ export class TopdeskConnectionStore {
   }
 
   /** IDs of the delegated environments where this user has a TOPdesk session. */
-  async connectedEnvironments(userId) {
+  connectedEnvironments(userId) {
+    return this.#environmentsWithToken(userTokenPrefix, userId);
+  }
+
+  /** IDs of the delegated environments where this user saved a personal API token. */
+  apiTokenEnvironments(userId) {
+    return this.#environmentsWithToken(apiTokenPrefix, userId);
+  }
+
+  async #environmentsWithToken(prefix, userId) {
     const [records, tokens] = await Promise.all([
       this.ctx.storage.list({ prefix: "env:" }),
-      this.ctx.storage.list({ prefix: "userToken:" })
+      this.ctx.storage.list({ prefix })
     ]);
     return [...records.values()]
-      .filter(record => tokens.get(userTokenKey(record.envId, userId))?.tenantUrl === record.url)
+      .filter(record => tokens.get(prefix + record.envId + ":" + userId)?.tenantUrl === record.url)
       .map(record => record.envId);
+  }
+
+  /**
+   * Saves a member's personal API token, `{ loginName, token, tenantUrl }`, if the environment still has
+   * the `version` it had when the token was checked, the member wasn't removed since `checkedAt`, and a
+   * token they were `replacing` wasn't removed in the meantime. Returns "added", "replaced" or null.
+   */
+  async saveApiToken(envId, userId, { version, checkedAt, replacing }, apiToken) {
+    const key = apiTokenKey(envId, userId);
+    const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, key, apiToken);
+    return this.ctx.storage.transaction(async storage => {
+      const [record, revokedAt, existing] = await Promise.all([
+        storage.get(envKey(envId)), storage.get("revoked:" + userId), storage.get(key)
+      ]);
+      if (record?.mode !== "delegated" || record.version !== version || record.url !== apiToken.tenantUrl ||
+        checkedAt <= (revokedAt ?? 0) || (replacing && !existing)) return null;
+      await storage.put(key, { tenantUrl: apiToken.tenantUrl, sealed });
+      return existing ? "replaced" : "added";
+    });
+  }
+
+  getApiToken(envId, userId) {
+    return this.#openToken(envId, apiTokenKey(envId, userId));
+  }
+
+  /** Returns whether there was one. */
+  deleteApiToken(envId, userId) {
+    return this.ctx.storage.delete(apiTokenKey(envId, userId));
   }
 
   deleteUserToken(envId, userId, expectedSessionId = null) {
@@ -358,7 +410,7 @@ export class TopdeskConnectionStore {
   removeMember(userId, left = false) {
     return this.ctx.storage.transaction(async storage => {
       await storage.put("revoked:" + userId, Date.now());
-      await this.#deleteUserTokens(storage, key => key.endsWith(":" + userId));
+      await this.#deleteUserTokens(storage, owner => owner.endsWith(":" + userId));
       await this.#deleteKeys(storage, [...(await storage.list({ prefix: grantKey(userId, "") })).keys()]);
       for (const [key, record] of await storage.list({ prefix: "env:" })) {
         const { [userId]: _, ...members } = record.members ?? {};
@@ -388,8 +440,12 @@ export class TopdeskConnectionStore {
     });
   }
 
+  /** Deletes the TOPdesk sessions and API tokens whose `<envId>:<userId>` matches. */
   async #deleteUserTokens(storage, matches) {
-    await this.#deleteKeys(storage, [...(await storage.list({ prefix: "userToken:" })).keys()].filter(matches));
+    for (const prefix of [userTokenPrefix, apiTokenPrefix]) {
+      const keys = [...(await storage.list({ prefix })).keys()];
+      await this.#deleteKeys(storage, keys.filter(key => matches(key.slice(prefix.length))));
+    }
   }
 
   async #deleteKeys(storage, keys) {
