@@ -636,3 +636,42 @@ test("every change in TOPdesk's API to a kind of record that can be blocked is c
   assert.deepEqual(unchecked.filter(operation => reason(operation) !== 1), []);
   assert.ok(known.every(([pattern]) => unchecked.some(operation => pattern.test(operation))));
 });
+
+test("agents are told to read the admins' instructions first, and only get that tool when there are any", async t => {
+  const { ada, bo, org, page, post, rpc, addEnvironment, connect } = await organisation(t);
+  const environment = await addEnvironment({ everyone: "on" });
+  const headers = { Authorization: "Bearer " + (await connect(bo, environment)).access_token };
+  const ask = async (method, params, as = headers) => (await (await rpc(as, method, params)).json()).result;
+  const told = async () => ({
+    tools: (await ask("tools/list")).tools,
+    instructions: (await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Test", version: "1" } })).instructions
+  });
+  const save = (session, instructions) => post(environment.tenantPath + "?/instructions", session, { instructions });
+  assert.doesNotMatch(JSON.stringify(await told()), /get_custom_instructions/);
+  assert.equal((await save(bo, "Mine")).status, 403);
+  assert.equal((await save(ada, "x".repeat(20_001))).status, 400);
+
+  const text = "    code\n# Planning\nOnly trust the target date of \"Scheduled\" incidents.";
+  assert.equal((await save(ada, text.replaceAll("\n", "\r\n") + "\r\n")).status, 303);
+  const { tools, instructions } = await told();
+  // First, because clients cut off what's too long.
+  assert.match(instructions, /^Before you first use TOPdesk in a conversation, call get_custom_instructions/);
+  assert.equal(tools[0].name, "get_custom_instructions");
+  for (const { name, description } of tools.slice(1)) assert.match(description, /Call get_custom_instructions first/, name);
+  for (const as of [headers, { "X-Topdesk-Connection-Token": environment.token }]) {
+    const { content } = await ask("tools/call", { name: "get_custom_instructions", arguments: {} }, as);
+    assert.deepEqual(JSON.parse(content[0].text), { instructions: text });
+  }
+  assert.match((await page(environment.tenantPath, ada)).html, /Only trust the target date/);
+  const log = visible((await page(org + "/log", ada)).html);
+  assert.match(log, /Changed the instructions for agents/);
+  assert.doesNotMatch(log, /target date/);
+
+  await save(ada, "");
+  assert.doesNotMatch(JSON.stringify(await told()), /get_custom_instructions/);
+  // They go with the environment.
+  await save(ada, text);
+  await post(environment.tenantPath + "?/delete", ada, {});
+  const again = await addEnvironment({ everyone: "on" });
+  assert.doesNotMatch((await page(again.tenantPath, ada)).html, /Only trust the target date/);
+});

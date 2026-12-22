@@ -5,6 +5,7 @@
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import { Textarea } from "$lib/components/ui/textarea/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
   import { modeLabels } from "$lib/modes";
   import SemanticSearch from "./SemanticSearch.svelte";
@@ -128,11 +129,35 @@
 
   <Card.Root>
     <Card.Header>
+      <Card.Title id="instructions-title">Instructions for agents</Card.Title>
+      <Card.Description id="instructions-description">
+        How your team works in TOPdesk, such as what your statuses mean and
+        which dates to trust. Agents read this at the start of a conversation.
+      </Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <form id="instructions" method="POST" action="?/instructions">
+        <Textarea
+          name="instructions"
+          rows={6}
+          aria-labelledby="instructions-title"
+          aria-describedby="instructions-description"
+          value={form?.instructions ?? data.instructions}
+        />
+      </form>
+    </Card.Content>
+    <Card.Footer>
+      <Button type="submit" form="instructions">Save instructions</Button>
+    </Card.Footer>
+  </Card.Root>
+
+  <Card.Root>
+    <Card.Header>
       <Card.Title>Delete environment</Card.Title>
       <Card.Description>
-        Deletes all its sign-in methods and custom settings, disconnects every
-        member's TOPdesk account, deletes their API tokens and signs out all MCP
-        clients.
+        Deletes all its sign-in methods, custom settings and instructions,
+        disconnects every member's TOPdesk account, deletes their API tokens and
+        signs out all MCP clients.
       </Card.Description>
     </Card.Header>
     <Card.Footer>
