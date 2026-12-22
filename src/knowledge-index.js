@@ -36,8 +36,8 @@ const bodyWeight = 1;
 const maxQueryWords = 32;
 
 const yearMs = 365 * dayMs;
-// Of two equally good matches, the one that was updated last wins. Age takes at most this share of a score,
-// and half of it after two years, so an old item with the exact error code still comes first.
+// Of matches by meaning, age takes at most this share of the score, and half of it after two years. Of
+// matches by word it only decides between equal scores, so an old item with the exact error code comes first.
 const maxAgePenalty = 0.15;
 const halfPenaltyMs = 2 * yearMs;
 
@@ -129,7 +129,7 @@ function ranking(entries) {
  * The knowledge search index of one TOPdesk tenant in one organisation, in a Durable Object of its own.
  * For each translation of a knowledge item it keeps the item's ID, a hash, embeddings, and which words
  * occur in it, without their order or number. It never stores the text. It also counts per day how often each
- * item was found, unless the organisation has zero data retention, `retention.on`.
+ * item was found, unless the organisation has zero data retention.
  *
  * An alarm does the work in small steps, with the credentials of the environment it was turned on for. A
  * `pass` goes through TOPdesk's list language by language:
@@ -146,11 +146,12 @@ export class KnowledgeIndex {
   #generation = 0;
   // The organisation this index belongs to, or null while there is no index.
   orgId = null;
+  // The day that old counts were last deleted on.
+  #forgotten = null;
 
-  constructor(ctx, env, retention = { on: false }) {
+  constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.retention = retention;
   }
 
   async loadKnowledge() {
@@ -201,7 +202,7 @@ export class KnowledgeIndex {
 
   /** Counts these items as found once more, each `{ id, number, url }`. */
   async countFound(items) {
-    if (this.retention.on || !await this.ctx.storage.get(stateKey)) return;
+    if (!this.orgId || await this.organisationKeepsNothing()) return;
     for (const { id, number, url } of items) {
       this.#sql(`INSERT INTO found (ki, day, count, number, url) VALUES (?, ?, 1, ?, ?)
         ON CONFLICT (ki, day) DO UPDATE SET count = count + 1, number = excluded.number, url = excluded.url`,
@@ -209,8 +210,15 @@ export class KnowledgeIndex {
     }
   }
 
+  /** Deletes the counts that are too old, once a day. */
+  #forgetOld() {
+    if (this.#forgotten === today()) return;
+    this.#sql("DELETE FROM found WHERE day <= ?", today() - foundDays);
+    this.#forgotten = today();
+  }
+
   forgetFound() {
-    this.#sql("DELETE FROM found");
+    if (this.orgId) this.#sql("DELETE FROM found");
   }
 
   #outdated() {
@@ -250,6 +258,8 @@ export class KnowledgeIndex {
         await this.eraseKnowledge();
         return true;
       }
+      if (source.zeroRetention) this.forgetFound();
+      else this.#forgetOld();
       if (state.stopped) {
         delay = dayMs;
       } else {
@@ -290,11 +300,12 @@ export class KnowledgeIndex {
     });
     const items = this.#load();
     const newest = this.#newest(items.values());
-    const weighed = entries => ranking(entries.map(entry => ({ ...entry, score: entry.score * freshness(newest.get(entry.ki)) })));
-    const byMeaning = vector ? weighed(this.#byMeaning(items, vector)) : [];
+    const byMeaning = ranking((vector ? this.#byMeaning(items, vector) : [])
+      .map(entry => ({ ...entry, score: entry.score * freshness(newest.get(entry.ki)) })));
     const closest = new Map(byMeaning.map(({ ki, language }) => [ki, language]));
     const scores = new Map();
-    for (const ranked of [byMeaning, weighed(this.#byWord(items, words(query), closest))]) {
+    const byWord = ranking(this.#byWord(items, words(query), closest).sort((a, b) => newest.get(b.ki) - newest.get(a.ki)));
+    for (const ranked of [byMeaning, byWord]) {
       ranked.forEach(({ ki: id, language, part }, rank) => {
         const known = scores.get(id);
         scores.set(id, {
@@ -445,7 +456,6 @@ export class KnowledgeIndex {
     state.fullAt = startedAt;
     const listed = new Set(seen);
     for (const { id } of this.#sql("SELECT id FROM items")) if (!listed.has(id)) this.#remove(id);
-    this.#sql("DELETE FROM found WHERE day <= ?", today() - foundDays);
     // Without this, FTS5 only marks removed and replaced words as deleted and leaves them in storage.
     this.#sql("INSERT INTO words (words) VALUES ('optimize')");
     // One page of text costs as much as reading one item.

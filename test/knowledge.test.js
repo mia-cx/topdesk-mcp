@@ -238,6 +238,7 @@ function localIndex(t, kb) {
   const embedded = [];
   let alarm = null;
   let running = null;
+  const organisation = { zeroRetention: false };
   const plain = value => value instanceof Uint8Array ? value.slice().buffer : value;
   const index = new KnowledgeIndex({ storage: {
     get: async key => structuredClone(stored.get(key)),
@@ -253,15 +254,17 @@ function localIndex(t, kb) {
     }
   } }, {
     AI: { run: async (model, { text }) => { embedded.push(...text); return { data: text.map(embed) }; } },
-    TOPDESK_CONNECTIONS: { getByName: () => ({ knowledgeSource: async () => ({
-      credentials: { mode: "account", url: "https://acme.topdesk.net", id: "robot", secret: "secret", scopes: ["knowledge-items.read"] }
+    TOPDESK_CONNECTIONS: { getByName: () => ({ zeroRetention: async () => organisation.zeroRetention, knowledgeSource: async () => ({
+      zeroRetention: organisation.zeroRetention, credentials: { mode: "account", url: "https://acme.topdesk.net", id: "robot", secret: "secret", scopes: ["knowledge-items.read"] }
     }) }) }
   });
   return {
-    index, embedded,
+    index, embedded, organisation,
     /** Whether this word is anywhere in the stored word index. */
     holds: word => database.prepare("SELECT block FROM words_data").all()
       .some(({ block }) => Buffer.from(block).toString("latin1").includes(word)),
+    /** How many items have been counted as found. */
+    counted: () => database.prepare("SELECT COUNT(DISTINCT ki) AS items FROM found").get().items,
     /** Runs every alarm that's due in the next `hours`, and returns the requests they sent to TOPdesk. */
     async pass(hours) {
       const until = Date.now() + hours * hourMs;
@@ -417,10 +420,25 @@ test("items that are read one by one are at least a second apart", async t => {
   assert.equal((await finds("nieuw7"))[0], 7);
 });
 
+/** An item last updated so many `years` ago. */
+const aged = (id, years, content, title = "Item " + id) => ({
+  ...item(id, { nl: { title, content } }), translated: { nl: start - years * 365 * 24 * hourMs }
+});
+
+test("an old item with the exact error code stays ahead of newer ones about the same topic", async t => {
+  const rest = " " + Array.from({ length: 12 }, (_, index) => "vulling" + index).join(" ");
+  const kb = knowledgeBase([
+    aged(1, 6, "Meldt ERR-1042" + rest), aged(2, 0, "Meldt ERR" + rest), aged(3, 0, "Meldt 1042" + rest),
+    aged(4, 0, "Zo werkt het" + rest, "Scanner"), aged(5, 0, "Zo werkt het" + rest, "Scanner"),
+    ...Array.from({ length: 10 }, (_, index) => aged(10 + index, 0, "Iets anders" + index))
+  ]);
+  const { index, pass, finds } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(0.5);
+  assert.equal((await finds("scanner ERR-1042"))[0], 1);
+});
+
 test("of equally good matches the one updated last comes first, but age doesn't beat an exact match", async t => {
-  const aged = (id, years, content, options) => ({
-    ...item(id, { nl: { title: "Item " + id, content } }, options), translated: { nl: start - years * 365 * 24 * hourMs }
-  });
   const kb = knowledgeBase([
     aged(1, 6, "Printer papier"), aged(2, 0.1, "Printer papier"), aged(3, 2, "Printer papier"),
     aged(4, 9, "Printer fout ERR-1042"), ...Array.from({ length: 12 }, (_, index) => aged(10 + index, 0, "Printer papier vast"))
@@ -442,7 +460,7 @@ test("admins see old items that are found often, and with zero data retention no
   const day = 24 * hourMs;
   const old = [1, 2, 3].map(id => ({ ...page(id, "woord"), translated: { nl: start - 500 * day } }));
   const kb = knowledgeBase([...old, page(4, "woord")]);
-  const { index, pass } = localIndex(t, kb);
+  const { index, pass, counted, organisation } = localIndex(t, kb);
   await index.startKnowledge("org", "env");
   await pass(0.5);
   const count = async (id, times) => {
@@ -459,10 +477,17 @@ test("admins see old items that are found often, and with zero data retention no
   old[0].translated.nl = Date.now();
   await pass(24);
   assert.deepEqual(await outdated(), [["KI 0003", 5]]);
-  await pass(30 * 24);
-  assert.deepEqual(await outdated(), []);
+  // Old counts are deleted, also when TOPdesk refuses the index's credentials.
+  assert.equal(counted(), 4);
+  kb.failure = () => 401;
+  await pass(31 * 24);
+  assert.equal(counted(), 0);
 
-  index.retention.on = true;
   await count(3, 9);
-  assert.deepEqual(await outdated(), []);
+  assert.equal(counted(), 1);
+  organisation.zeroRetention = true;
+  await count(1, 9);
+  assert.equal(counted(), 1);
+  await pass(25);
+  assert.equal(counted(), 0);
 });

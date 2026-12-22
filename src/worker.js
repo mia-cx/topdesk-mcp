@@ -38,12 +38,13 @@ class ConnectionObject extends DurableObject {
 
   /**
    * Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. Storage
-   * makes both changes or neither, because nothing is awaited in between.
+   * makes both changes or neither, because nothing is awaited in between. The counts of found items follow.
    */
   async changeZeroRetention(on) {
     const saved = this.retention.setZeroRetention(on);
     if (on) this.audit.clearAudit();
     await saved;
+    if (on) await this.store.forgetFoundItems();
   }
 
   async alarm() {
