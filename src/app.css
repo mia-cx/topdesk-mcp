@@ -106,4 +106,19 @@
   body {
     @apply bg-background text-foreground;
   }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* A button whose form is on its way, see lib/pending.ts. */
+button[aria-busy="true"] {
+  opacity: 0.8;
+  &::before {
+    content: "";
+    @apply size-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent;
+  }
+  & > svg {
+    display: none;
+  }
 }
