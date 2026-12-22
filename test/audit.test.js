@@ -129,3 +129,27 @@ test("entries are paged, and deleted after 90 days or the period the organisatio
   assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 0);
   assert.equal(alarm, null);
 });
+
+test("a script that's still running can't change TOPdesk once its organisation is deleted, with or without a log", async t => {
+  for (const retention of ["", "zero"]) {
+    const sent = [];
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    const { ada, org, post, addEnvironment, use } = await organisation(t, async (request, url) => {
+      if (url.pathname === "/oauth/token") return Response.json({ access_token: "app-token", expires_in: 3600 });
+      sent.push(request.method);
+      await held;
+      return Response.json([]);
+    });
+    const environment = await addEnvironment({ name: "Triage bot", everyone: "on" });
+    await post(org + "/settings?/zeroRetention", ada, { retention });
+    const running = use({ "X-Topdesk-Connection-Token": environment.token }, "execute", { code: `
+      await call({ operation: "GET /tas/api/operatorChanges" });
+      return call({ operation: "POST /tas/api/operatorChanges", body: {} });` });
+    while (!sent.length) await new Promise(resolve => setTimeout(resolve, 20));
+    await post(org + "/settings?/delete", ada, {});
+    release();
+    assert.equal((await running).isError, true);
+    assert.deepEqual(sent, ["GET"]);
+  }
+});

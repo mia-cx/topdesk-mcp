@@ -36,11 +36,20 @@ class ConnectionObject extends DurableObject {
     ctx.blockConcurrencyWhile(() => this.retention.loadZeroRetention());
   }
 
-  /** Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. */
+  /**
+   * Turns zero data retention on or off for this organisation. Turning it on deletes the audit log, but only
+   * once it's on everywhere. If that fails, nothing changes.
+   */
   async changeZeroRetention(on) {
+    const previous = this.retention.on;
     await this.retention.setZeroRetention(on);
+    try {
+      await this.store.setIndexRetention(on);
+    } catch (error) {
+      await this.retention.setZeroRetention(previous);
+      throw error;
+    }
     if (on) this.audit.clearAudit();
-    await this.store.setIndexRetention(on);
   }
 
   async alarm() {
@@ -70,13 +79,17 @@ function tenantReads(env, config) {
   return config && env.TOPDESK_CONNECTIONS?.getByName("reads:" + new URL(config.TOPDESK_URL).host);
 }
 
-/** The organisation's audit log for one MCP request, see `audited`. `flush` stores the entries passed to `add`. */
-function auditLog(env, { orgId, envId, ...who }) {
+/**
+ * The organisation's audit log for one MCP request, see `audited`. `flush` stores the entries passed to `add`.
+ * With `zeroRetention`, `add` drops them right away, so that they stay out of a log that an admin turns on
+ * before the request ends. `start` still asks the organisation, which refuses changes while it's being deleted.
+ */
+function auditLog(env, { orgId, envId, ...who }, zeroRetention) {
   const store = orgStore(env, orgId);
   const added = [];
   const report = error => console.error("Audit log failed: " + error.message);
   return {
-    add: entry => added.push({ ...who, ...entry, at: Date.now() }),
+    add: entry => zeroRetention || added.push({ ...who, ...entry, at: Date.now() }),
     async start(entry) {
       const ids = await store.recordAudit([{ ...who, ...entry }]).catch(report);
       if (!ids) throw new Error("Couldn't write to the audit log, so nothing was changed. Try again later.");
@@ -173,8 +186,7 @@ async function route(request, env, ctx) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
-  // Decided now, so that a request made without a log stays out of it when an admin turns the log on meanwhile.
-  const log = actor && !zeroRetention && auditLog(env, actor);
+  const log = actor && auditLog(env, actor, zeroRetention);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
     cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
     searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
