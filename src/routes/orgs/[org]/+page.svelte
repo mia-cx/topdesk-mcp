@@ -201,7 +201,7 @@
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Content align="end" class="w-max">
                         {#if environment.connected && environment.usable}
-                          <DropdownMenu.Item>
+                          <DropdownMenu.Item class="w-full">
                             {#snippet child({ props })}
                               <button
                                 {...props}
@@ -214,7 +214,7 @@
                           </DropdownMenu.Item>
                         {/if}
                         {#if environment.connected}
-                          <DropdownMenu.Item>
+                          <DropdownMenu.Item class="w-full">
                             {#snippet child({ props })}
                               <button
                                 {...props}
@@ -234,7 +234,7 @@
                               Replace API token
                             </DropdownMenu.Item>
                           {/if}
-                          <DropdownMenu.Item>
+                          <DropdownMenu.Item class="w-full">
                             {#snippet child({ props })}
                               <button
                                 {...props}
