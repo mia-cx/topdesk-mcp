@@ -32,8 +32,8 @@
     <li>
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client
       IDs or API login names, and the matching secrets. Secrets are encrypted
-      before they're stored. Also the names and descriptions of the custom
-      settings your admins add.
+      before they're stored. Also the custom settings your admins add, with
+      their names, descriptions and fixed values.
     </li>
     <li>
       Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are

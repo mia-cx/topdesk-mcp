@@ -5,6 +5,7 @@ import {
   audit,
   formActor,
   signedIn,
+  typedValue,
   type CustomSetting,
   type Method,
 } from "$lib/server/dashboard";
@@ -78,12 +79,17 @@ export const load: PageServerLoad = async (event) => {
   );
   return {
     host: event.params.tenant,
-    settings: settings.map(({ id, name, description, type }) => ({
-      id,
-      name,
-      description,
-      records: types.find((option) => option.type === type)?.label ?? type,
-    })),
+    settings: settings.map((setting) => {
+      const { id, name, description, type, kind, value } = setting;
+      const fixed =
+        kind === "boolean" ? (value ? "Yes" : "No") : typedValue(setting);
+      return {
+        id,
+        name,
+        description: description ?? "Always filled in with: " + fixed,
+        records: types.find((option) => option.type === type)?.label ?? type,
+      };
+    }),
     methods: methods.map(({ envId, label, mode, everyone, members }) => {
       const chosen = Object.values(members);
       const some = chosen.filter((scopes) => scopes.length).length;

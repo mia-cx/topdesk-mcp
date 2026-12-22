@@ -1,4 +1,4 @@
-import { kinds, knownFields, settingTypes } from "./settings.js";
+import { fixedValue, kinds, knownFields, settingTypes } from "./settings.js";
 import { closedKey, settingsKey } from "./worker-connections.js";
 
 const maxDescriptionLength = 500;
@@ -13,8 +13,9 @@ const fieldOf = ({ type, field, tab, kind, number }) => [type, field ?? [tab, ki
  * hands them to MCP with the credentials, and deletes them with the environment. A setting is `{ id, name,
  * description, type, kind, tab, number, field, behaviour, choose, fields }`: an asset has a `field` ID, any other
  * record type a `tab` and `number`. `behaviour` is "keep" for a value that stays, "change" for one that's put
- * back after the change, and "block" for a field that keeps agents from changing the record while it's ticked.
- * `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
+ * back after the change, "block" for a field that keeps agents from changing the record while it's ticked, and
+ * "fill" for one that gets the same `value` in every change. Agents don't hear of the last, so it has no
+ * description. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
  */
 export class SettingsStore {
   constructor(ctx) {
@@ -28,7 +29,7 @@ export class SettingsStore {
 
   /**
    * Adds a setting, or changes the one with this `id`. Returns the names of the properties that changed as
-   * `changed`, or what's wrong with it as `error`, for the admin.
+   * `changed`, or what's wrong with it as `error`, for the admin. `setting.value` is as the admin typed it.
    */
   saveSetting(host, id, setting) {
     const saved = { ...this.#cleaned(setting), id: id ?? "set_" + crypto.randomUUID().replaceAll("-", "") };
@@ -63,19 +64,22 @@ export class SettingsStore {
   }
 
   /** Only the properties that apply to this record type and choice. */
-  #cleaned({ name, description, type, kind, tab, number, field, behaviour, choose, fields }) {
+  #cleaned({ name, description, type, kind, tab, number, field, behaviour, value, choose, fields }) {
+    const asks = behaviour === "keep" || behaviour === "change";
     return {
-      name, description, type, kind, ...(type === "asset" ? { field } : { tab, number }),
-      behaviour, ...(behaviour !== "block" && { choose, ...(choose === "fields" && { fields }) })
+      name, type, kind, ...(type === "asset" ? { field } : { tab, number }),
+      behaviour, ...(behaviour === "fill" ? { value: fixedValue({ type, kind, tab, number }, value) } : { description }),
+      ...(asks && { choose, ...(choose === "fields" && { fields }) })
     };
   }
 
-  #problem({ name, description, type, kind, tab, number, field, behaviour, choose, fields }) {
-    if (!["keep", "change", "block"].includes(behaviour)) return "Choose what the setting does.";
-    // The name of a parameter goes into JSON and code. The name of a block is only read.
-    if (behaviour === "block" ? !name || name.length > maxNameLength : !settingName.test(name)) return behaviour === "block"
+  #problem({ name, description, type, kind, tab, number, field, behaviour, value, choose, fields }) {
+    if (!["keep", "change", "block", "fill"].includes(behaviour)) return "Choose what the setting does.";
+    // The name of a parameter goes into JSON and code. The other names are only read.
+    const isParameter = behaviour === "keep" || behaviour === "change";
+    if (isParameter ? !settingName.test(name) : !name || name.length > maxNameLength) return !isParameter
       ? "Enter a name of up to " + maxNameLength + " characters." : "Enter a name of letters, digits and underscores that starts with a letter, such as suppressMail.";
-    if (!description || description.length > maxDescriptionLength) return "Enter a description of up to " + maxDescriptionLength + " characters.";
+    if (behaviour !== "fill" && (!description || description.length > maxDescriptionLength)) return "Enter a description of up to " + maxDescriptionLength + " characters.";
     const known = settingTypes.find(option => option.type === type);
     if (!known) return "Choose a record type.";
     if (!known.kinds.includes(kind)) return kinds.includes(kind) ? "TOPdesk's API can't change this kind of field for " + known.label + "." : "Choose a kind of field.";
@@ -83,7 +87,10 @@ export class SettingsStore {
     if (type === "asset") {
       if (!/^[\w.-]{1,100}$/.test(field)) return "Enter the ID of the asset field.";
     } else if (![1, 2].includes(tab) || ![1, 2, 3, 4, 5].includes(number)) return "Choose a tab and a number.";
-    if (behaviour === "block") return null;
+    if (behaviour === "fill" && value === undefined) {
+      return kind === "searchlist" && !known.byName ? "Enter the choice by its ID, because TOPdesk's API doesn't take a name for " + known.label + "." : "Enter a value that fits the field.";
+    }
+    if (!isParameter) return null;
     if (!["no", "always", "fields"].includes(choose)) return "Choose when agents have to give a value.";
     if (choose !== "fields") return null;
     if (!fields.length || fields.some(name => !/^@?\w{1,100}$/.test(name))) return "Enter the names of the fields, separated by commas.";

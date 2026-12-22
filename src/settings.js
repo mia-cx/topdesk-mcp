@@ -64,10 +64,13 @@ function withValues(write, body, chosen) {
   if (!chosen.length) return body;
   const entries = chosen.map(([setting, value]) => [setting, sent(write, setting, value)]);
   if (write.patch) {
-    return [...(body ?? []), ...entries.map(([setting, value]) => {
+    const steps = entries.map(([setting, value]) => {
       const path = "/" + tabName(write, setting) + "/" + fieldName(setting);
       return value === null ? { op: "remove", path } : { op: "replace", path, value };
-    })];
+    });
+    // TOPdesk doesn't say which of two steps for one field wins, so there's only one.
+    const others = (body ?? []).filter(step => step?.op === "test" || !steps.some(({ path }) => step?.path === path));
+    return [...others, ...steps];
   }
   const result = { ...body };
   for (const [setting, value] of entries) {
@@ -140,18 +143,20 @@ const requirement = ({ choose, fields }) =>
 /**
  * The custom settings of one environment, for one MCP request. `defined` are the ones its admins made, see
  * `SettingsStore`. Most are parameters for agents. A setting that blocks isn't: while its field is ticked,
- * agents can't change the record at all.
+ * agents can't change the record at all. Nor is one that fills in: it adds its own value to every change that
+ * can carry it, without a word to the agent.
  *
  * A change with a value that TOPdesk only gets for the moment goes on when the client is gone, so that the
  * record gets its own value back. The hosted server keeps the request alive for it with `keepAlive`.
  */
 export function customSettings(defined = [], keepAlive = () => {}) {
-  const parameters = defined.filter(({ behaviour }) => behaviour !== "block");
+  const parameters = defined.filter(({ behaviour }) => behaviour === "keep" || behaviour === "change");
+  const fixed = defined.filter(({ behaviour }) => behaviour === "fill");
   const blocks = defined.filter(({ behaviour }) => behaviour === "block");
   const isTemporary = ({ behaviour }) => behaviour === "change";
-  const of = operation => {
+  const of = (operation, some = parameters) => {
     const write = writes.get(operation);
-    return write ? parameters.filter(setting => carries(write, setting)) : [];
+    return write ? some.filter(setting => carries(write, setting)) : [];
   };
   const describe = (write, setting) =>
     setting.name + " (" + values[setting.kind].words(write, setting) + "): " + JSON.stringify(setting.description);
@@ -200,15 +205,15 @@ export function customSettings(defined = [], keepAlive = () => {}) {
     const refuse = message => { throw refusal("setting", message); };
     const write = writes.get(operation);
     const here = of(operation);
+    if (write && (here.length || of(operation, fixed).length) && (!isJson(body, contentType) || (body !== undefined && Array.isArray(body) !== write.patch))) {
+      refuse("Pass the body as " + (write.patch ? "a JSON Patch array" : "a JSON object") + ", because this environment has settings for it.");
+    }
     if (!here.length) {
       if (given !== undefined) refuse(operation + " has no settings." + (parameters.length ? " There are settings for " + summary(() => true) + "." : ""));
       return;
     }
     const available = "The settings here are: " + here.map(setting => describe(write, setting)).join("; ") + ".";
     if (given !== undefined && (!given || typeof given !== "object" || Array.isArray(given))) refuse("Pass settings as an object. " + available);
-    if (!isJson(body, contentType) || (body !== undefined && Array.isArray(body) !== write.patch)) {
-      refuse("Pass the body as " + (write.patch ? "a JSON Patch array" : "a JSON object") + ", because this environment has settings for it. " + available);
-    }
     for (const [name, value] of Object.entries(given ?? {})) {
       const setting = here.find(setting => setting.name === name);
       if (!setting) refuse("There's no setting " + JSON.stringify(name) + " for " + operation + ". " + available);
@@ -364,10 +369,11 @@ export function customSettings(defined = [], keepAlive = () => {}) {
       const { settings: given, ...change } = args;
       const { operation } = change;
       const here = of(operation);
+      const filled = of(operation, fixed).map(setting => [setting, setting.value]);
       const records = changedRecords(change);
       const guarded = records.filter(({ type }) => blocks.some(block => block.type === type));
       const guards = guarded.length > 0 || (blocks.length > 0 && namesInBody(operation));
-      if (!defined.length || (!here.length && !guards && given === undefined)) return call(args, signal);
+      if (!defined.length || (!here.length && !filled.length && !guards && given === undefined)) return call(args, signal);
       // Outside the scopes nothing may be sent, so the client's refusal comes first.
       if (!change.dryRun && !access.allows(operation, lookup(operation, change.family).family)) return call(change, signal);
       if (guards && namesInBody(operation) && !isJson(change.body, change.contentType)) {
@@ -384,7 +390,7 @@ export function customSettings(defined = [], keepAlive = () => {}) {
         // Without its ID in the path the client refuses it.
         if (named && !record) return call(change, signal);
         // TOPdesk doesn't say whether a PUT empties what it leaves out, so that one repeats the temporary values.
-        const inBody = record && !operation.startsWith("PUT ") ? chosen.filter(([setting]) => !isTemporary(setting)) : chosen;
+        const inBody = [...(record && !operation.startsWith("PUT ") ? chosen.filter(([setting]) => !isTemporary(setting)) : chosen), ...filled];
         const main = inBody.length ? { ...change, body: withValues(writes.get(operation), change.body, inBody) } : change;
         if (change.dryRun) return preview(main, record, temporary, signal);
         if (!temporary.length) return call(main, signal);
@@ -398,11 +404,33 @@ export function customSettings(defined = [], keepAlive = () => {}) {
   return { schema, summary, instructions, finishing, apply };
 }
 
-/** The record types an admin can choose from, with the kinds of fields each can have. */
+const writesOf = type => [...writes.values()].filter(write => write.type === type);
+
+/** The record types an admin can choose from, with the kinds of fields each can have, and whether a choice can go `byName`. */
 export const settingTypes = Object.entries(recordTypes).map(([type, { label }]) => {
-  const own = [...writes.values()].filter(write => write.type === type);
-  return { type, label, kinds: kinds.filter(kind => own.some(write => carries(write, { type, tab: 1, kind }))) };
+  const own = writesOf(type);
+  const choices = { type, tab: 1, kind: "searchlist" };
+  return {
+    type, label, kinds: kinds.filter(kind => own.some(write => carries(write, { type, tab: 1, kind }))),
+    byName: own.filter(write => carries(write, choices)).every(write => byName(write, choices))
+  };
 });
+
+const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** The value of a setting that fills in, from what an admin typed, or undefined if the setting's records can't take it. */
+export function fixedValue(setting, typed) {
+  if (!typed) return undefined;
+  const value = {
+    boolean: () => typed === "true" ? true : typed === "false" ? false : undefined,
+    number: () => Number(typed),
+    // Noon, so that it's the same day in every European and American time zone.
+    date: () => typed + "T12:00:00Z",
+    searchlist: () => uuid.test(typed) ? { id: typed } : { name: typed }
+  }[setting.kind]?.() ?? (["text", "memo"].includes(setting.kind) ? typed : undefined);
+  const usable = writesOf(setting.type).filter(write => carries(write, setting));
+  return usable.every(write => values[setting.kind].valid(value, write, setting)) ? value : undefined;
+}
 
 /** The names a body for this record type can have at its top level, or null when TOPdesk doesn't list them all. */
 export function knownFields(type) {

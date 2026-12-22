@@ -46,7 +46,7 @@ function fakeTopdesk() {
     }
     const { method } = request;
     const path = decodeURIComponent(url.pathname).replace("/tas/api/", "");
-    const body = method === "GET" ? undefined : await request.json();
+    const body = method === "GET" || path.endsWith("/attachments") ? undefined : await request.json();
     const line = { method, path, ...(body && { body }), authorization: request.headers.get("authorization") };
     sent.push(line);
     const answer = await on.answer?.(line);
@@ -440,6 +440,72 @@ test("agents can't change a record that an admin's field blocks, whichever way t
   await run("call", { ...change, body: { optionalFields1: { boolean2: true } }, settings: { suppressMail: false } });
   assert.equal(incident.optionalFields1.boolean2, true);
   assert.equal((await run("call", { operation: "POST /tas/api/incidents", body: { optionalFields1: { boolean2: true } }, settings: { suppressMail: false } })).ok, true);
+});
+
+test("a fixed value goes along with every change that can carry it, without agents hearing of it", async t => {
+  const byAi = { name: "Changed by AI", type: "incident", kind: "boolean", tab: 1, number: 4, behaviour: "fill", value: "true" };
+  const { run, told, requests, incident, page, environment, ada, save } = await fixture(t, [
+    byAi, { ...byAi, type: "change", kind: "searchlist", value: "AI agent" }, { ...byAi, type: "asset", field: "source", kind: "text", value: "AI" }, mail, byHand
+  ]);
+  incident.optionalFields1.boolean2 = false;
+  const mark = { optionalFields1: { boolean4: true } };
+  assert.doesNotMatch(JSON.stringify([await told(), await run("search", { operation: update })]), /Changed by AI/);
+  assert.match(visible((await page(environment.tenantPath, ada)).html), /Changed by AI Always filled in with: Yes/);
+
+  const change = { operation: update, path: { id: incidentId }, body: done };
+  for (const [tool, args] of [
+    ["update_incident", { id: incidentId, body: done }], ["call", change], ["execute", { code: "return call(" + JSON.stringify(change) + ")" }],
+    // It wins over the agent's own value.
+    ["call", { ...change, body: { ...done, optionalFields1: { boolean4: false } } }]
+  ]) {
+    assert.equal((await run(tool, args)).ok, true);
+    assert.deepEqual(requests(), [["GET", byId], ["PATCH", byId, { ...done, ...mark }]]);
+  }
+  const created = { briefDescription: "Printer" };
+  for (const [tool, args] of [
+    ["create_incident", { body: created }], ["call", { operation: "POST /tas/api/incidents", body: created }],
+    ["execute", { code: "return call(" + JSON.stringify({ operation: "POST /tas/api/incidents", body: created }) + ")" }]
+  ]) {
+    await run(tool, args);
+    assert.deepEqual(requests(), [["POST", "incidents", { ...created, ...mark }]]);
+  }
+  // Only the change itself has it, not what goes around it.
+  await run("update_incident", { id: incidentId, body: done, settings: { suppressMail: true } });
+  assert.deepEqual(requests().map(([, , body]) => body), [undefined, checkbox(true), { ...done, ...mark }, checkbox(false)]);
+  assert.deepEqual((await run("call", { ...change, dryRun: true })).preview.fields, ["processingStatus", "optionalFields1"]);
+
+  const path = "/optionalFields1/searchlist4";
+  const status = { op: "replace", path: "/status", value: "closed" };
+  await run("call", { operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "C 1" }, body: [{ op: "add", path, value: "Me" }, status] });
+  assert.deepEqual(requests(), [["PATCH", "operatorChanges/C 1", [status, { op: "replace", path, value: "AI agent" }]]]);
+  await run("call", { operation: "POST /tas/api/assetmgmt/assets", body: { type_id: "t" } });
+  assert.deepEqual(requests(), [["POST", "assetmgmt/assets", { type_id: "t", source: "AI" }]]);
+  assert.match(await run("call", { ...change, contentType: "text/plain", body: '{"closed":true}' }), /Pass the body as a JSON object/);
+
+  // An archive can't carry it, and a blocked record gets nothing.
+  await run("call", { operation: "PUT /tas/api/incidents/id/{id}/archive", path: { id: incidentId }, body: {} });
+  assert.deepEqual(requests(), [["GET", byId], ["PUT", byId + "/archive", {}]]);
+  incident.optionalFields1.boolean2 = true;
+  assert.match(await run("call", change), /"Handle by hand" is ticked/);
+  assert.deepEqual(requests(), [["GET", byId]]);
+
+  // The value has to fit the field, also where TOPdesk only takes a choice by its ID.
+  for (const [fields, message] of [
+    [{ type: "operator", kind: "searchlist", value: "AI" }, /by its ID/], [{ type: "change", kind: "number", number: 2, value: "1.5" }, /fits the field/],
+    [{ type: "person", kind: "text", value: "" }, /fits the field/]
+  ]) {
+    const refused = await save({ ...byAi, ...fields });
+    assert.equal(refused.status, 400);
+    assert.match(visible(await refused.text()), message);
+  }
+});
+
+test("an attachment goes out as it is when every update gets a fixed value", async t => {
+  const { run, sent, on } = await fixture(t, [{ name: "Changed by AI", type: "incident", kind: "boolean", tab: 1, number: 4, behaviour: "fill", value: "true" }]);
+  on.answer = () => Response.json({});
+  const file = { filename: "a.txt", base64: "SGk=" };
+  assert.equal((await run("call", { operation: "POST /tas/api/incidents/id/{incidentId}/attachments", path: { incidentId }, body: { file } })).ok, true);
+  assert.deepEqual(sent.map(({ method, path }) => [method, path]), [["POST", byId + "/attachments"]]);
 });
 
 test("a record that can't be checked can't be changed", async t => {

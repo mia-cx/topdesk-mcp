@@ -4,6 +4,7 @@ import {
   audit,
   formActor,
   signedIn,
+  typedValue,
   type CustomSetting,
 } from "$lib/server/dashboard";
 import { orgStore } from "../../../../../../../worker-connections.js";
@@ -37,8 +38,13 @@ export const load: PageServerLoad = async (event) => {
   if (!setting && id !== "new") error(404, "Setting not found.");
   return {
     host: tenant,
-    setting,
-    types: types as { type: string; label: string; kinds: string[] }[],
+    setting: setting && { ...setting, value: typedValue(setting) },
+    types: types as {
+      type: string;
+      label: string;
+      kinds: string[];
+      byName: boolean;
+    }[],
   };
 };
 
@@ -56,6 +62,7 @@ export const actions = {
       number: Number(field("number")),
       field: field("field"),
       behaviour: field("behaviour"),
+      value: field("value"),
       choose: field("choose"),
       fields: field("fields")
         .split(/[\s,]+/)

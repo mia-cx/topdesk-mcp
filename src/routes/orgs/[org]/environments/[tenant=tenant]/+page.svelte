@@ -77,7 +77,8 @@
       <Card.Title>Custom settings</Card.Title>
       <Card.Description>
         Let agents fill in custom fields, choose whether TOPdesk sends an
-        e-mail, or keep them from changing some records.
+        e-mail, or keep them from changing some records. Or mark everything they
+        change.
       </Card.Description>
     </Card.Header>
     {#if data.settings.length}

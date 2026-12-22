@@ -68,6 +68,11 @@
       label: "Block changes when ticked",
       note: "Agents can read the record, but not change it.",
     },
+    {
+      value: "fill",
+      label: "Always fill in",
+      note: "Every change by an agent gets the same value.",
+    },
   ];
   // Only a yes or no field can be ticked.
   let behaviours = $derived(
@@ -79,6 +84,8 @@
     behaviours.some(({ value }) => value === behaviour) ? behaviour : "keep",
   );
   let blocks = $derived(chosenBehaviour === "block");
+  let fills = $derived(chosenBehaviour === "fill");
+  let value = $derived(saved?.value || "true");
 </script>
 
 {#snippet select(
@@ -180,40 +187,95 @@
             {/each}
           </RadioGroup.Root>
         </div>
+        {#if fills}
+          {#if chosenKind === "boolean"}
+            {@render select(
+              "value",
+              "Value",
+              value === "false" ? "false" : "true",
+              [
+                { value: "true", label: "Yes" },
+                { value: "false", label: "No" },
+              ],
+              (chosen) => {
+                value = chosen;
+              },
+            )}
+          {:else}
+            <div class="grid gap-2">
+              <Label for="setting-value">
+                {chosenKind !== "searchlist"
+                  ? "Value"
+                  : data.types.find((option) => option.type === type)?.byName
+                    ? "Value, by name or ID"
+                    : "Value, by ID"}
+              </Label>
+              {#if chosenKind === "memo"}
+                <Textarea
+                  id="setting-value"
+                  name="value"
+                  value={saved?.value ?? ""}
+                  required
+                />
+              {:else}
+                {#key chosenKind}
+                  <Input
+                    id="setting-value"
+                    name="value"
+                    type={chosenKind === "number" || chosenKind === "date"
+                      ? chosenKind
+                      : "text"}
+                    step={chosenKind === "number" ? "any" : undefined}
+                    value={saved?.kind === chosenKind
+                      ? (saved.value ?? "")
+                      : ""}
+                    required
+                  />
+                {/key}
+              {/if}
+            </div>
+          {/if}
+        {/if}
         <div class="grid gap-2">
           <Label for="setting-name">Name</Label>
           <Input
             id="setting-name"
             name="name"
-            placeholder={blocks ? "Handle by hand" : "suppressMail"}
+            placeholder={blocks
+              ? "Handle by hand"
+              : fills
+                ? "Changed by AI"
+                : "suppressMail"}
             value={saved?.name ?? ""}
             maxlength={64}
             required
           />
         </div>
-        <div class="grid gap-2">
-          <Label for="setting-description">Description</Label>
-          <Textarea
-            id="setting-description"
-            name="description"
-            placeholder={blocks
-              ? "Personal matters, such as a report to HR. A colleague handles these."
-              : "True means the caller gets no e-mail about this change. Use it for bulk changes and corrections."}
-            value={saved?.description ?? ""}
-            maxlength={500}
-            aria-describedby="setting-description-note"
-            required
-          />
-          <p
-            id="setting-description-note"
-            class="text-sm text-muted-foreground"
-          >
-            {blocks
-              ? "Agents read this when they can't change a record."
-              : "Agents read this to decide on a value."}
-          </p>
-        </div>
-        {#if !blocks}
+        {#if !fills}
+          <div class="grid gap-2">
+            <Label for="setting-description">Description</Label>
+            <Textarea
+              id="setting-description"
+              name="description"
+              placeholder={blocks
+                ? "Personal matters, such as a report to HR. A colleague handles these."
+                : "True means the caller gets no e-mail about this change. Use it for bulk changes and corrections."}
+              value={saved?.description ?? ""}
+              maxlength={500}
+              aria-describedby="setting-description-note"
+              required
+            />
+            <p
+              id="setting-description-note"
+              class="text-sm text-muted-foreground"
+            >
+              {blocks
+                ? "Agents read this when they can't change a record."
+                : "Agents read this to decide on a value."}
+            </p>
+          </div>
+        {/if}
+        {#if !blocks && !fills}
           <div class="grid gap-3">
             <Label id="setting-choose">Must agents give a value?</Label>
             <RadioGroup.Root
@@ -260,7 +322,7 @@
       <Card.Header>
         <Card.Title>Delete setting</Card.Title>
         <Card.Description>
-          MCP clients can't use it anymore. The field in TOPdesk stays.
+          MCP stops using it. The field in TOPdesk stays.
         </Card.Description>
       </Card.Header>
       <Card.Footer>

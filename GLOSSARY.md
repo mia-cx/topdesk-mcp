@@ -28,7 +28,7 @@
 
 **Access**: The **scopes** of a **sign-in method** that one member may use. Members get the method's default, all or none, unless an admin chose theirs.
 
-**Custom setting**: A custom field of one kind of record that an admin offers to agents in an **environment**, with a name and a description. It keeps the value an agent gives, or has it only during the change. An admin can also make it a **block**.
+**Custom setting**: A custom field of one kind of record that an admin offers to agents in an **environment**, with a name and a description. It keeps the value an agent gives, or has it only during the change. An admin can also make it a **block**, or give it a fixed value that's added to every creation and update without agents seeing it.
 
 **Block**: A **custom setting** that agents can't set, for a yes or no field. While the field is ticked on a record, agents can read the record but not change it.
 
