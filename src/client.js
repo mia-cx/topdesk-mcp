@@ -2,6 +2,7 @@ import { z } from "zod";
 import { lookup } from "./catalog.js";
 import { encode, decode } from "./body.js";
 import { incidentList, incidentLookup, incidentRead, unlinkedIncident, writtenIncident } from "./incidents.js";
+import { connectionAccess, isRead, sessions } from "./scopes.js";
 
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 export const callInput = z.strictObject({
@@ -16,12 +17,10 @@ export const callInput = z.strictObject({
   body: z.unknown().optional().describe("JSON, text, or form fields. File values use {filename,base64,type?}.")
 });
 
-const sessions = new Set(["GET /tas/api/login/operator", "GET /tas/api/login/person", "GET /tas/api/logout",
-  "GET /services/oauth/authorize", "POST /oauth/token"]);
-const isRead = ({ operation }, { family }) =>
-  operation.startsWith("GET ") && !sessions.has(operation) || family === "knowledgebase-graphql";
 // Longer lists are exports, where few of the incidents are looked up again.
 const maxListedIncidents = 100;
+const forbiddenNote = "TOPdesk refused this because the connected login lacks the permission or can't see this record. " +
+  "Don't retry it. A TOPdesk administrator can change what the login may do.";
 const allowedHeaders = new Set(["accept", "accept-language", "if-match", "if-none-match"]);
 const responseHeaders = ["content-type", "content-disposition", "content-range", "etag", "last-modified",
   "link", "location", "retry-after", "x-next-page-url", "x-total-count"];
@@ -116,6 +115,7 @@ async function readKey(env, { operation, path, query, headers, contentType, bina
  * read can't use the cache. A cache failure never fails a request.
  */
 export function createClient(env, send = fetch, cache = null) {
+  const access = connectionAccess(env);
   const initialAuth = credentials(env);
   let authorization = initialAuth;
   let refreshToken = env.TOPDESK_REFRESH_TOKEN;
@@ -230,6 +230,7 @@ export function createClient(env, send = fetch, cache = null) {
       }
     } else {
       result.data = await decode(response, input.binary);
+      if (response.status === 403) result.note = forbiddenNote;
     }
     return result;
   }
@@ -305,9 +306,9 @@ export function createClient(env, send = fetch, cache = null) {
     const input = callInput.parse(args);
     const detail = lookup(input.operation, input.family);
     const session = sessions.has(input.operation);
-    const reads = isRead(input, detail);
+    const reads = isRead(input.operation, detail.family);
     if (input.dryRun && !reads) return request(input, detail, signal, true);
-    if (!reads && env.TOPDESK_ALLOW_WRITES !== "true") throw new Error("Read-only mode. Set TOPDESK_ALLOW_WRITES=true to enable this operation.");
+    if (!access.allows(input.operation, detail.family)) throw new Error("Can't use " + input.operation + ". " + access.refusal);
     if (changingSession || (session && pendingGrant)) throw new Error("Wait for the authentication request to finish");
     if (!session) return reads ? read(input, detail, signal) : write(input, detail, signal);
     changingSession = true;
@@ -323,7 +324,7 @@ export function createClient(env, send = fetch, cache = null) {
     async recall(args) {
       const input = callInput.parse(args);
       const detail = lookup(input.operation, input.family);
-      const known = isRead(input, detail) ? await lookUpRead(input, detail) : undefined;
+      const known = isRead(input.operation, detail.family) ? await lookUpRead(input, detail) : undefined;
       return known && (known.result ?? null);
     }
   });

@@ -32,16 +32,22 @@ for (const [table, fields] of Object.entries(tables)) {
   register(feed + "/" + entity, "odata", { summary: "Report on " + table, fields });
 }
 
+/** The operations a workflow tool can use. Some pick one by ID or number, or by the kind of person. */
+const toolOperations = tool =>
+  [...new Set([{ id: "" }, { id: "x" }, { kind: "operator", id: "x" }].map(args => tool.request(args).operation))];
+
+/** The workflow tools that can do something with the operations `allows(operation, family)` accepts. */
+export const allowedTools = allows =>
+  workflows.filter(tool => toolOperations(tool).some(operation => allows(operation, lookup(operation).family)));
+
 export function lookup(operation, family) {
   const variants = routes.get(operation);
   if (!variants) {
     // Clients sometimes pass the name of a workflow tool, which search lists next to the operations.
     const tool = workflows.find(({ name }) => name === operation);
     if (tool) {
-      // Some tools pick their operation by whether they get an ID or a number, or by the kind of person.
-      const operations = new Set([{ id: "" }, { id: "x" }, { kind: "operator", id: "x" }].map(args => tool.request(args).operation));
       throw new Error(operation + " is a separate tool, not an operation. Use that tool, or in call and execute use " +
-        [...operations].map(name => JSON.stringify(name)).join(" or ") + ".");
+        toolOperations(tool).map(name => JSON.stringify(name)).join(" or ") + ".");
     }
     throw new Error("Unknown operation. Use search and copy the exact operation, including placeholders.");
   }
@@ -95,23 +101,31 @@ for (const [operation, variants] of routes) {
   }
 }
 
-export function search(input) {
+/** Searches the operations that `allows(operation, family)` accepts, by default all of them. */
+export function search(input, allows = () => true) {
   const { operation, family, ref, query, offset, limit } = searchInput.parse(input);
   if (operation) {
     const detail = lookup(operation, family);
+    if (!allows(operation, detail.family)) throw new Error("This connection can't use " + operation + ".");
     if (ref) return schema(detail.family, ref);
-    const hints = familyHints(detail.family, operation);
+    const hints = familyHints(detail.family, allows, operation);
     return { operation, ...detail, source: files[detail.family] ?? "odata_ui", ...(hints && { hints }) };
   }
   if (ref) throw new Error("Supply the operation that returned this $ref");
   if (!query && !family) {
-    return { families: [...Object.keys(modules), "odata"], operations: routes.size, fiql, workflowTools: workflows.map(tool => tool.name) };
+    const usable = index.map(entry => entry.result).filter(({ operation, family }) => allows(operation, family));
+    return {
+      families: [...new Set(usable.map(result => result.family))],
+      operations: new Set(usable.map(result => result.operation)).size,
+      fiql, workflowTools: allowedTools(allows).map(tool => tool.name)
+    };
   }
 
   const terms = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const matches = [];
   for (const { result, title, keywords, primary } of index) {
     if (family ? family !== result.family : !primary) continue;
+    if (!allows(result.operation, result.family)) continue;
     if (!terms.every(term => keywords.includes(term))) continue;
     const route = result.operation.toLowerCase();
     const score = terms.filter(term => title.includes(term)).length +
@@ -121,6 +135,6 @@ export function search(input) {
   matches.sort((a, b) => b.score - a.score || a.result.operation.length - b.result.operation.length);
   const results = matches.slice(offset, offset + limit).map(m => m.result);
   const families = family ? [family] : [...new Set(results.map(result => result.family))];
-  const hints = families.map(family => familyHints(family)).filter(Boolean);
+  const hints = families.map(family => familyHints(family, allows)).filter(Boolean);
   return { total: matches.length, results, ...(hints.length && { hints }) };
 }

@@ -20,4 +20,6 @@
 
 **API account**: A shared **mode** in which every member works as one TOPdesk API account, signed in with its login name and application password.
 
+**Scope**: A kind of access an admin turns on for an **environment**, such as reading incidents. Named after TOPdesk's scopes for a user-delegated integration, its permissions for an application integration, and its modules for an API account.
+
 **Shared**: Describes a **mode** where every member acts as the same TOPdesk identity. Shared environments also get a header token for MCP clients without OAuth.

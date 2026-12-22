@@ -93,9 +93,11 @@ const hints = new Map(Object.entries({
   }
 }));
 
-export function familyHints(family, operation) {
+/** Notes and examples for a family, limited to the examples `allows(operation, family)` accepts. */
+export function familyHints(family, allows, operation) {
   const hint = hints.get(family);
   if (!hint) return;
-  const examples = operation ? hint.examples.filter(example => example.operation === operation) : [];
-  return { family, quirks: hint.quirks, examples: examples.length ? examples : hint.examples };
+  const usable = hint.examples.filter(example => allows(example.operation, family));
+  const examples = usable.filter(example => example.operation === operation);
+  return { family, quirks: hint.quirks, examples: examples.length ? examples : usable };
 }

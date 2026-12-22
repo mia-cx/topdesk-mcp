@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
+import { readScopes, scopeSetting } from "./scopes.js";
 import { orgId } from "./workos.js";
 
 /**
@@ -37,12 +38,15 @@ export async function storedConnection(env, token) {
 /**
  * Maps stored environment credentials to the TOPdesk client config. An API account signs in with
  * Basic auth. The other modes store an OAuth client: an application integration gets its own token
- * by client credentials, and a user-delegated integration exchanges each member's TOPdesk sign-in.
+ * by client credentials, and a user-delegated integration works with a member's TOPdesk session,
+ * passed as `userToken`.
  */
-export function clientConfig(credentials) {
-  return credentials.mode === "account"
-    ? { TOPDESK_URL: credentials.url, TOPDESK_USERNAME: credentials.id, TOPDESK_API_KEY: credentials.secret }
-    : { TOPDESK_URL: credentials.url, TOPDESK_CLIENT_ID: credentials.id, TOPDESK_CLIENT_SECRET: credentials.secret };
+export function clientConfig({ mode, url, id, secret, scopes }, userToken = null) {
+  const config = { TOPDESK_URL: url, TOPDESK_SCOPES: scopeSetting(mode, scopes, userToken?.scope) };
+  if (userToken) return { ...config, TOPDESK_BEARER_TOKEN: userToken.accessToken };
+  return mode === "account"
+    ? { ...config, TOPDESK_USERNAME: id, TOPDESK_API_KEY: secret }
+    : { ...config, TOPDESK_CLIENT_ID: id, TOPDESK_CLIENT_SECRET: secret };
 }
 
 /** What members see for an environment: its name, or the tenant's host when it has none. */
@@ -55,8 +59,8 @@ const envKey = envId => "env:" + envId;
 const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
 
 /**
- * Storage for one organisation. Each environment record keeps its sealed secret, a `version` that
- * changes on every save (revoking MCP tokens issued against it) and, in a shared mode, the hash
+ * Storage for one organisation. Each environment record keeps its scopes, its sealed secret, a `version` that
+ * changes with every new secret (revoking MCP tokens issued against it) and, in a shared mode, the hash
  * of its header token. Delegated environments also keep one TOPdesk session per member.
  */
 export class TopdeskConnectionStore {
@@ -68,8 +72,8 @@ export class TopdeskConnectionStore {
   /** Every environment, with `label`: its name, or the tenant's host when it has none. */
   async listEnvironments() {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    return [...records.values()].map(({ envId, name = "", url, mode, id, version }) => ({
-      envId, name, label: environmentLabel({ name, url }), url, mode, id, version
+    return [...records.values()].map(({ envId, name = "", url, mode, id, version, scopes = readScopes(mode) }) => ({
+      envId, name, label: environmentLabel({ name, url }), url, mode, id, version, scopes
     }));
   }
 
@@ -96,14 +100,15 @@ export class TopdeskConnectionStore {
       const sameAccount = previous && ["url", "id", "mode"].every(key => previous[key] === config[key]);
       if (!secret) {
         if (!sameAccount) return { error: "secret" };
-        await storage.put(envKey(id), { ...previous, name: config.name });
+        await storage.put(envKey(id), { ...previous, name: config.name, scopes: config.scopes });
         return { envId: id, token };
       }
       if (previous && !sameAccount) {
         await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
       }
       await storage.put(envKey(id), {
-        envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, secret, tokenHash, version: randomToken()
+        envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, scopes: config.scopes,
+        secret, tokenHash, version: randomToken()
       });
       return { envId: id, token };
     });
@@ -134,7 +139,7 @@ export class TopdeskConnectionStore {
     await this.ctx.storage.put(closedKey, true);
   }
 
-  /** Full credentials for server-side use: `{ envId, url, mode, id, secret, version }`. */
+  /** Full credentials for server-side use: `{ envId, url, mode, id, secret, version, scopes }`. */
   async credentials(envId) {
     const [record, closed] = await Promise.all([
       this.ctx.storage.get(envKey(envId)),
@@ -143,8 +148,8 @@ export class TopdeskConnectionStore {
     if (!record || closed) return null;
     const secret = await open(this.env.TOPDESK_STORAGE_PASSWORD, envKey(envId), record.secret);
     if (typeof secret !== "string") return null;
-    const { url, mode, id, version } = record;
-    return { envId, url, mode, id, secret, version };
+    const { url, mode, id, version, scopes = readScopes(mode) } = record;
+    return { envId, url, mode, id, secret, version, scopes };
   }
 
   async resolveToken(envId, token) {

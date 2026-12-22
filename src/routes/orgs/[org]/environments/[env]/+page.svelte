@@ -6,10 +6,12 @@
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import { Checkbox } from "$lib/components/ui/checkbox/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
   import { clientConfig } from "$lib/config";
+  import { readScopes, scopeGroups } from "../../../../../scopes.js";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -23,6 +25,15 @@
     data.environment?.mode === mode &&
       data.environment.url === url.trim().replace(/\/$/, "") &&
       data.environment.id === id.trim(),
+  );
+  let groups = $derived(scopeGroups[mode as keyof typeof scopeGroups]);
+  // Each mode has its own scopes. A mode picked just now starts with reading only.
+  let scopes: string[] = $derived(
+    fields?.mode === mode
+      ? fields.scopes
+      : data.environment?.mode === mode
+        ? data.environment.scopes
+        : readScopes(mode),
   );
   const modes = [
     {
@@ -185,6 +196,39 @@
               </p>
             {/if}
           </div>
+          <fieldset class="grid gap-3" aria-describedby="env-scopes-note">
+            <legend class="mb-3 text-sm leading-none font-medium">
+              Scopes
+            </legend>
+            {#key mode}
+              <div class="grid gap-4 rounded-lg border p-3 sm:gap-3">
+                {#each groups as group (group.label)}
+                  <div
+                    role="group"
+                    aria-label={group.label}
+                    class="grid gap-2 text-sm sm:grid-cols-[11rem_1fr]"
+                  >
+                    <span class="text-muted-foreground">{group.label}</span>
+                    <div class="flex flex-wrap gap-x-5 gap-y-3">
+                      {#each group.scopes as scope (scope.id)}
+                        <Label class="font-normal">
+                          <Checkbox
+                            name="scopes"
+                            value={scope.id}
+                            checked={scopes.includes(scope.id)}
+                          />
+                          {scope.label}
+                        </Label>
+                      {/each}
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/key}
+            <p id="env-scopes-note" class="text-sm text-muted-foreground">
+              MCP can use the scopes you tick here, if TOPdesk allows them too.
+            </p>
+          </fieldset>
           <div class="flex gap-2">
             <Button type="submit">
               {data.environment ? "Save changes" : "Add environment"}

@@ -71,7 +71,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
         topdeskVerifiers.push(params.get("code_verifier"));
         return Response.json({
           access_token: "td-access-1", refresh_token: "td-refresh-1", token_type: "Bearer",
-          expires_in: nextTopdeskTokenExpiresIn
+          expires_in: nextTopdeskTokenExpiresIn, scope: "incidents.read knowledge-items.read"
         });
       }
       assert.equal(params.get("grant_type"), "refresh_token");
@@ -123,11 +123,12 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   const { session: adminSession } = await workosLogin("admin");
   const orgPath = (await post("/orgs", adminSession, { name: "Acme" })).headers.get("location");
   const orgId = orgPath.slice("/orgs/".length);
+  assert.equal((await post(orgPath + "/environments/new?/save", adminSession, [
+    ...Object.entries({ url: "https://acme.topdesk.net", mode: "delegated", id: "acme-client-id", secret: "acme-client-secret" }),
+    ["scopes", "incidents.read"], ["scopes", "incidents.write"], ["scopes", "services.read"]
+  ])).status, 303);
   assert.equal((await post(orgPath + "/environments/new?/save", adminSession, {
-    url: "https://acme.topdesk.net", mode: "delegated", id: "acme-client-id", secret: "acme-client-secret"
-  })).status, 303);
-  assert.equal((await post(orgPath + "/environments/new?/save", adminSession, {
-    url: "https://beta.topdesk.net", mode: "application", id: "beta-client-id", secret: "beta-client-secret"
+    url: "https://beta.topdesk.net", mode: "application", id: "beta-client-id", secret: "beta-client-secret", scopes: "tasks.read"
   })).status, 200);
   // Environments are listed by URL: acme, then beta.
   const [acmeId, betaId] = Array.from((await page(orgPath, adminSession)).html
@@ -288,7 +289,10 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   assert.equal(readResult.isError, false, readResult.content[0].text);
   assert.match(readResult.content[0].text, /I2612-0001/);
 
-  // Writes stay blocked on OAuth-authenticated calls
+  // MCP gets only what both the admin and TOPdesk allow: the admin turned on incidents.write and services.read
+  // too, but TOPdesk granted this member just incidents.read and knowledge-items.read.
+  assert.deepEqual((await mcpClient.listTools()).tools.map(tool => tool.name),
+    ["search", "call", "execute", "list_incidents", "get_incident"]);
   const writeResult = await mcpClient.callTool({ name: "call", arguments: { operation: "POST /tas/api/incidents", body: {} } });
   assert.equal(writeResult.isError, true);
 
@@ -533,7 +537,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   const adminNonce = adminHtml.match(/name="nonce" value="([^"]+)"/)?.[1];
   const shownBetaKey = Array.from(adminHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1])[1];
   await post(orgPath + "/environments/" + envIds.beta + "?/save", adminSession, {
-    url: "https://beta.topdesk.net", mode: "application", id: "other-api", secret: "other-password"
+    url: "https://beta.topdesk.net", mode: "application", id: "other-api", secret: "other-password", scopes: "tasks.read"
   });
   const staleChoice = await req("/oauth/authorize", {
     method: "POST",

@@ -23,11 +23,13 @@ Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection ins
 - **Application integration.** Every member works through one integration client, with the permissions a TOPdesk administrator ticks for it. Create it under **Connected applications → Application integrations** and enter its client ID and secret. MCP gets its token with the OAuth client credentials flow, so it needs no redirect URI.
 - **API account.** Every member works as one TOPdesk API account. A TOPdesk administrator creates the account under Supporting Files and an application password for it; enter its login name and application password.
 
-Saving or deleting an environment signs out every MCP client connected to it, and removing a member revokes their access at once. Saving does not test credentials; TOPdesk checks them on the first live request.
+**Choose scopes.** Each environment has scopes that decide what MCP may do in it, named as TOPdesk names them: `incidents.write` for a user-delegated integration, **Write tasks** for an application integration, and read, write and archive per module for an API account. Environments start with reading only. MCP clients see only the tools and operations their scopes allow. A change applies to the next request, though a connected client may need to reconnect to list new tools. A scope works only if TOPdesk allows it too.
+
+Entering a new secret or deleting an environment signs out every MCP client connected to it. Saving without a secret keeps the saved one and everyone connected. Removing a member revokes their access at once. Saving does not test credentials; TOPdesk checks them on the first live request.
 
 **Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For a user-delegated environment, connect your TOPdesk account on the dashboard first.
 
-**Connect with a header token.** Adding or saving an application integration or API account environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
+**Connect with a header token.** Entering the secret of an application integration or API account environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
 
 **Connect with your own headers.** This option does not require WorkOS.
 
@@ -77,7 +79,7 @@ Each HTTP request runs independently. A separate MCP cancellation notification c
 
 3. Restart your client and ask it to **find the incident list operation and show the numbers of five incidents**. Discovery also works offline with an empty environment.
 
-The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. All tools use the same permissions. TOPdesk enforces the configured account's access rights.
+The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. Until then, tools that write aren't listed and `search` leaves write operations out. A dry run can still preview one. TOPdesk enforces the configured account's access rights.
 
 ## Choose a tool
 

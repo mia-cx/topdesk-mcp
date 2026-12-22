@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { search } from "../src/catalog.js";
 import { createClient } from "../src/client.js";
 import { execute } from "../src/execute.js";
+import { connectionAccess, scopeGroups, scopeSetting } from "../src/scopes.js";
 
 const env = {
   TOPDESK_URL: "https://example.invalid",
@@ -134,6 +135,51 @@ test("only configured operations, headers and write permissions reach the tenant
   await assert.rejects(call({ operation, headers: { authorization: "other" }, path: { id: "x" } }), /Unsupported header/);
   await assert.rejects(call({ operation: "GET /tas/api/logout" }), /Read-only/);
   await assert.rejects(execute('return await call({operation:"POST /tas/api/incidents",body:{}})', call), /Read-only/);
+});
+
+test("a client is offered only what its connection can use", async t => {
+  const connect = async settings => {
+    const client = new Client({ name: "fixture", version: "1" });
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: ["src/server.js"], env: { ...env, ...settings }
+    }));
+    t.after(() => client.close());
+    const search = async args => JSON.parse((await client.callTool({ name: "search", arguments: args })).content[0].text);
+    return { client, search, tools: (await client.listTools()).tools.map(tool => tool.name).slice(3) };
+  };
+  const readOnly = await connect({});
+  assert.match(readOnly.client.getInstructions(), /read-only/);
+  assert.deepEqual(readOnly.tools.filter(name => !/^(list|get)_/.test(name)), []);
+  const { results, hints } = await readOnly.search({ query: "incidents", limit: 30 });
+  for (const { operation } of [...results, ...hints.flatMap(hint => hint.examples)]) assert.match(operation, /^GET /);
+
+  const scoped = await connect({ TOPDESK_SCOPES: "incidents.read incidents.write" });
+  assert.match(scoped.client.getInstructions(), /can use incidents\.read, incidents\.write\./);
+  assert.deepEqual(scoped.tools, ["list_incidents", "get_incident", "create_incident", "update_incident"]);
+  const overview = await scoped.search({});
+  assert.deepEqual([overview.families, overview.workflowTools], [["incident"], scoped.tools]);
+  assert.equal((await scoped.search({ query: "archive" })).total, 0);
+  const refused = await scoped.client.callTool({ name: "call", arguments: { operation: "GET /tas/api/operatorChanges" } });
+  assert.match(refused.content[0].text, /scopes don't include it/);
+});
+
+test("every scope an admin can tick unlocks something, and an API account's scopes together unlock everything", () => {
+  const usable = (mode, ids) => {
+    const { allows } = connectionAccess({ TOPDESK_SCOPES: scopeSetting(mode, ids) });
+    return search({}, allows).operations;
+  };
+  for (const [mode, groups] of Object.entries(scopeGroups)) {
+    for (const { id } of groups.flatMap(group => group.scopes)) assert.ok(usable(mode, [id]) > 0, mode + " " + id);
+  }
+  // Only the five sign-in operations stay out of reach.
+  const all = scopeGroups.account.flatMap(group => group.scopes.map(scope => scope.id));
+  assert.equal(usable("account", all), search({}).operations - 5);
+});
+
+test("a refusal by TOPdesk tells the client not to retry", async () => {
+  const answer = status => createClient(env, async () => Response.json({}, { status }))({ operation: "GET /tas/api/incidents" });
+  assert.match((await answer(403)).note, /lacks the permission.*Don't retry/);
+  assert.equal((await answer(500)).note, undefined);
 });
 
 test("a call that names another tool is told every operation that tool uses", async () => {
@@ -335,7 +381,7 @@ test("a stdio client discovers typed tools and can combine calls into one small 
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: ["--import", "data:text/javascript," + encodeURIComponent(fixture), "src/server.js"],
-    env: { ...env, TOPDESK_OUTPUT_BYTES: "1024" }
+    env: { ...env, TOPDESK_ALLOW_WRITES: "true", TOPDESK_OUTPUT_BYTES: "1024" }
   }));
   t.after(() => client.close());
   // TOPdesk asks for low API traffic, so the server steers clients toward bulk requests.
@@ -376,9 +422,6 @@ test("a stdio client discovers typed tools and can combine calls into one small 
   assert.equal(largeList.isError, true);
   assert.match(largeList.content[0].text, /HTTP 200.*output budget/);
   const body = { briefDescription: "Preview only" };
-  const rejected = await run("create_incident", { body });
-  assert.equal(rejected.isError, true);
-  assert.match(rejected.content[0].text, /Read-only mode/);
   const mainIncident = { number: "I 001" };
   for (const body of [{ status: "partial" }, { status: "firstLine", mainIncident }, { mainIncident }]) {
     const invalid = await run("create_incident", { body, dryRun: true });
