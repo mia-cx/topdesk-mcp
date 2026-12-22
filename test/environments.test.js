@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Response } from "miniflare";
+import { seal } from "../src/sealed.js";
+import { TopdeskConnectionStore } from "../src/worker-connections.js";
 import { organisation } from "./organisation-fixture.js";
 import { origin } from "./worker-fixture.js";
 
-const text = html => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<wbr\/?>|<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const text = html => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<wbr\/?>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 /** One environment where members work as themselves, next to a shared integration that nobody has yet. */
 async function fixture(t) {
@@ -191,4 +193,23 @@ test("a client acts as a shared integration only where the member allowed it and
   assert.match(await both.call("call", { operation: "POST /tas/api/incidents", as: "Robot", body: {} }), /^Error/);
   assert.doesNotMatch(text((await page(org + "/clients", bo)).html), /Also as Robot/);
   assert.deepEqual(authorization, []);
+});
+
+test("methods that had the same name before environments were combined can be told apart", async () => {
+  const password = "storage-password-of-at-least-32-characters";
+  const record = async (envId, fields) => ["env:" + envId, {
+    envId, url: "https://acme.topdesk.net", mode: "application", id: "app", version: "1",
+    secret: await seal(password, "env:" + envId, "secret"), ...fields
+  }];
+  const records = new Map(await Promise.all([
+    record("env_00000000000000000000aaaa", {}),
+    record("env_00000000000000000000bbbb", { name: "application integration" }),
+    record("env_00000000000000000000cccc", { url: "https://other.topdesk.net" })
+  ]));
+  const store = new TopdeskConnectionStore({ storage: { list: async () => records, get: async key => records.get(key) } },
+    { TOPDESK_STORAGE_PASSWORD: password }, { on: false });
+  const names = ["Application integration (aaaa)", "application integration (bbbb)", "Application integration"];
+  assert.deepEqual((await store.listMethods()).map(({ label }) => label), names);
+  const credentials = await Promise.all([...records.values()].map(({ envId }) => store.credentials(envId)));
+  assert.deepEqual(credentials.map(({ name }) => name), names);
 });
