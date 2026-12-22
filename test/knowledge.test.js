@@ -217,12 +217,14 @@ function localIndex(t, kb) {
   const stored = new Map();
   const embedded = [];
   let alarm = null;
+  let running = null;
   const plain = value => value instanceof Uint8Array ? value.slice().buffer : value;
   const index = new KnowledgeIndex({ storage: {
     get: async key => structuredClone(stored.get(key)),
     put: async (key, value) => { stored.set(key, structuredClone(value)); },
     getAlarm: async () => alarm,
-    setAlarm: async time => { alarm = time; },
+    // Like the real one: an alarm for the very time of the one that's running never goes off.
+    setAlarm: async time => { alarm = time === running ? null : time; },
     sql: {
       exec(query, ...values) {
         const rows = database.prepare(query).all(...values.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value));
@@ -246,8 +248,9 @@ function localIndex(t, kb) {
       kb.sent.length = embedded.length = 0;
       while (alarm !== null && alarm <= until) {
         t.mock.timers.setTime(Math.max(alarm, Date.now()));
-        alarm = null;
+        [running, alarm] = [alarm, null];
         await index.continueKnowledge();
+        running = null;
       }
       t.mock.timers.setTime(until);
       return [...kb.sent];

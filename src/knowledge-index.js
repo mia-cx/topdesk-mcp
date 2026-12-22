@@ -37,6 +37,12 @@ const maxQueryWords = 32;
 
 const stateKey = "knowledge";
 
+/**
+ * When to set the alarm for. Never this very moment, because the alarm that's running now may have been set
+ * for it, and Cloudflare drops a new alarm for the same time.
+ */
+const alarmTime = (delay = 0) => Date.now() + Math.max(delay, 1);
+
 const refusedCredentials = "TOPdesk refused this environment's credentials.";
 
 /** An error with a message for admins. `refused` ones won't pass by themselves. */
@@ -119,7 +125,7 @@ export class KnowledgeIndex {
     await this.ctx.storage.put(stateKey, {
       ...state, orgId, envId, failure: null, failures: 0, stopped: false, pass: this.#pass("full")
     });
-    await this.ctx.storage.setAlarm(Date.now());
+    await this.ctx.storage.setAlarm(alarmTime());
   }
 
   async eraseKnowledge() {
@@ -185,7 +191,7 @@ export class KnowledgeIndex {
     }
     // A restart in the meantime has its own state and alarm. Nothing can come between these two writes.
     if (!current()) return true;
-    await Promise.all([this.ctx.storage.put(stateKey, state), this.ctx.storage.setAlarm(Date.now() + delay)]);
+    await Promise.all([this.ctx.storage.put(stateKey, state), this.ctx.storage.setAlarm(alarmTime(delay))]);
     return true;
   }
 
