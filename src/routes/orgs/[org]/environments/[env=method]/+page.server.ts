@@ -6,13 +6,12 @@ import {
   formActor,
   signedIn,
   type Membership,
+  type Method,
 } from "$lib/server/dashboard";
-import { knowledgeScope, knownScopes } from "../../../../../scopes.js";
+import { knownScopes } from "../../../../../scopes.js";
 import {
   environmentId,
-  isShared,
-  knowledgeIndex,
-  knowledgeName,
+  methodName,
   modes,
   orgStore,
   tenantName,
@@ -20,62 +19,43 @@ import {
 import { getUser, listOrgMemberships } from "../../../../../workos.js";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
-type Environment = {
-  envId: string;
-  name: string;
-  label: string;
-  url: string;
-  mode: string;
-  id: string;
-  scopes: string[];
-  /** Whether members without an entry in `members` get every scope or none. */
-  everyone: boolean;
-  /** Scopes an admin chose for a member, by user ID. */
-  members: Record<string, string[]>;
-  /** Whether semantic search for this tenant reads with this environment. */
-  knowledge: boolean;
-  /** The label of the environment that semantic search for this tenant reads with, if it's on. */
-  knowledgeSource: string | null;
-};
-
-type KnowledgeStatus = {
-  items: number;
-  updatedAt: number | null;
-  updating: boolean;
-  failure: string | null;
-  retryAt: number | null;
-  outdated: {
-    number: string;
-    url: string | null;
-    updatedAt: number;
-    found: number;
-  }[];
-};
-
 const maxCredentialLength = 1024;
 const maxNameLength = 100;
 
-/** The environment this route edits, or null for `/environments/new`. */
+/** The sign-in method this route edits, or null for a new one, and the others of its environment. */
 async function existing(
   env: Record<string, any>,
-  { params }: Pick<RequestEvent, "params">,
+  { params, url }: Pick<RequestEvent, "params" | "url">,
 ) {
   const { org, env: envId } = params;
-  if (envId === "new") return null;
-  const environments: Environment[] = environmentId.test(envId)
-    ? await orgStore(env, org).listEnvironments()
-    : [];
-  const environment = environments.find((item) => item.envId === envId);
-  if (!environment) error(404, "Environment not found.");
-  return environment;
+  const methods: Method[] = await orgStore(env, org).listMethods();
+  const method =
+    envId !== "new" && environmentId.test(envId)
+      ? methods.find((item) => item.envId === envId)
+      : null;
+  if (method === undefined || (envId !== "new" && !method))
+    error(404, "Sign-in method not found.");
+  // A new one can be for an environment that's already there.
+  const host = method?.host ?? url.searchParams.get("environment");
+  const others = methods.filter(
+    (item) => item.host === host && item.envId !== envId,
+  );
+  return { method: method ?? null, others };
 }
 
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
   const { env } = await signedIn(event);
-  const environment = await existing(env, event);
-  if (!environment) return { environment, members: [], knowledge: null };
+  const { method, others } = await existing(env, event);
+  const environment = method ?? others[0];
+  const place = {
+    environment: environment
+      ? { url: environment.url, host: environment.host }
+      : null,
+    others: others.map(({ mode }) => mode),
+  };
+  if (!method) return { ...place, method, members: [] };
   const memberships: Membership[] = await listOrgMemberships(
     env,
     event.params.org,
@@ -86,29 +66,14 @@ export const load: PageServerLoad = async (event) => {
       email:
         ((await getUser(env, userId))?.email as string | undefined) ?? userId,
       scopes:
-        environment.members[userId]?.filter((id) =>
-          environment.scopes.includes(id),
-        ) ?? null,
+        method.members[userId]?.filter((id) => method.scopes.includes(id)) ??
+        null,
     })),
   );
-  const status: KnowledgeStatus | null = environment.knowledge
-    ? await knowledgeIndex(
-        env,
-        knowledgeName(event.params.org, environment.url),
-      ).knowledgeStatus()
-    : null;
   return {
-    environment,
+    ...place,
+    method,
     members: members.sort((a, b) => a.email.localeCompare(b.email)),
-    /** Null where semantic search can't be turned on. */
-    knowledge:
-      isShared(environment.mode) && environment.scopes.includes(knowledgeScope)
-        ? {
-            on: environment.knowledge,
-            source: environment.knowledgeSource,
-            status,
-          }
-        : null,
   };
 };
 
@@ -117,7 +82,7 @@ export const actions = {
     const { env, user } = await actor(event);
     const orgId = event.params.org;
     await adminMembership(env, user, orgId);
-    const environment = await existing(env, event);
+    const { method } = await existing(env, event);
     const form = await event.request.formData();
     const text = (name: string) => {
       const value = form.get(name);
@@ -153,7 +118,7 @@ export const actions = {
       return fail(400, { fields, message: "Choose at least one scope." });
     if (
       !fields.id.trim() ||
-      (!secret && !environment) ||
+      (!secret && !method) ||
       fields.id.length > maxCredentialLength ||
       secret.length > maxCredentialLength
     )
@@ -173,15 +138,20 @@ export const actions = {
       mode: fields.mode,
       id: fields.id.trim(),
     };
-    const result = await orgStore(env, orgId).saveEnvironment(
-      environment?.envId ?? null,
+    const result = await orgStore(env, orgId).saveMethod(
+      method?.envId ?? null,
       { ...saved, scopes, everyone: fields.everyone, secret },
     );
     if (result.error === "duplicate")
       return fail(409, {
         fields,
         message:
-          "Another environment already goes by that name. Give this one a name of its own.",
+          "This environment already has a sign-in method by that name. Give this one a name of its own.",
+      });
+    if (result.error === "delegated")
+      return fail(409, {
+        fields,
+        message: "This environment already has a user-delegated integration.",
       });
     if (result.error === "secret")
       return fail(400, {
@@ -189,16 +159,16 @@ export const actions = {
         message:
           "Enter the secret or password again, because the URL, mode or ID changed.",
       });
-    if (result.error === "missing") error(404, "Environment not found.");
+    if (result.error === "missing") error(404, "Sign-in method not found.");
     // The index may have stopped because of the old secret.
-    if (environment?.knowledge && secret && !result.knowledgeOff)
-      await orgStore(env, orgId).turnOnKnowledge(orgId, environment.envId);
+    if (method?.knowledge && secret && !result.knowledgeOff)
+      await orgStore(env, orgId).turnOnKnowledge(orgId, method.envId);
     const changed = [
       ...(["name", "url", "mode", "id"] as const).filter(
-        (key) => environment && saved[key] !== environment[key],
+        (key) => method && saved[key] !== method[key],
       ),
-      ...(environment && secret ? ["secret"] : []),
-      ...(!environment || scopes.join() !== environment.scopes.join()
+      ...(method && secret ? ["secret"] : []),
+      ...(!method || scopes.join() !== method.scopes.join()
         ? ["scopes: " + scopes.join(", ")]
         : []),
       ...(result.knowledgeOff ? ["semantic search turned off"] : []),
@@ -208,39 +178,44 @@ export const actions = {
         env,
         orgId,
         user,
-        environment ? "Changed an environment" : "Added an environment",
+        method ? "Changed a sign-in method" : "Added a sign-in method",
         {
-          environment: saved.name || url.host,
+          environment: url.host,
+          target: methodName(saved),
           detail: changed.join("; "),
         },
       );
-    if (!result.token) redirect(303, "/orgs/" + orgId);
+    if (!result.token)
+      redirect(303, "/orgs/" + orgId + "/environments/" + url.host);
     return {
       token: orgId + "." + result.envId + "." + result.token,
-      label: saved.name || url.host,
+      label: methodName(saved),
+      host: url.host,
     };
   },
   access: async (event) => {
     const { env, user, orgId, form, field } = await formActor(event);
     await adminMembership(env, user, orgId);
-    const environment = await existing(env, event);
-    if (!environment) error(404, "Environment not found.");
+    const { method } = await existing(env, event);
+    if (!method) error(404, "Sign-in method not found.");
+    const about = { environment: method.host };
     const store = orgStore(env, orgId);
     const userId = field("userId");
     const access = field("access");
     if (!userId) {
       if (access !== "all" && access !== "none")
         return fail(400, { message: "Choose the default access." });
-      await store.setDefaultAccess(environment.envId, access === "all");
+      await store.setDefaultAccess(method.envId, access === "all");
       await audit(env, orgId, user, "Changed the default access", {
-        environment: environment.label,
+        ...about,
+        target: method.label,
         detail: access === "all" ? "all scopes" : "no access",
       });
     } else {
       const memberships: Membership[] = await listOrgMemberships(env, orgId);
       if (!memberships.some(({ user_id }) => user_id === userId))
         return fail(404, { message: "This person is no longer a member." });
-      const scopes = environment.scopes.filter((id) =>
+      const scopes = method.scopes.filter((id) =>
         form.getAll("scopes").includes(id),
       );
       if (access === "custom" && !scopes.length)
@@ -250,14 +225,17 @@ export const actions = {
       if (!["default", "none", "custom"].includes(access))
         return fail(400, { message: "Choose their access." });
       await store.setMemberAccess(
-        environment.envId,
+        method.envId,
         userId,
         access === "default" ? null : access === "none" ? [] : scopes,
       );
       await audit(env, orgId, user, "Changed a member's access", {
-        environment: environment.label,
+        ...about,
         target:
-          ((await getUser(env, userId))?.email as string | undefined) ?? userId,
+          (((await getUser(env, userId))?.email as string | undefined) ??
+            userId) +
+          " for " +
+          method.label,
         detail:
           access === "default"
             ? "default"
@@ -268,37 +246,23 @@ export const actions = {
     }
     redirect(303, event.url.pathname);
   },
-  knowledge: async (event) => {
-    const { env, user, orgId, field } = await formActor(event);
-    await adminMembership(env, user, orgId);
-    const environment = await existing(env, event);
-    if (!environment) error(404, "Environment not found.");
-    const store = orgStore(env, orgId);
-    const about = { environment: environment.label };
-    if (field("search") === "off") {
-      if (await store.turnOffKnowledge(environment.envId))
-        await audit(env, orgId, user, "Turned off semantic search", about);
-    } else {
-      if (!(await store.turnOnKnowledge(orgId, environment.envId)))
-        return fail(409, {
-          message: "Semantic search can't be turned on for this environment.",
-        });
-      if (!environment.knowledge)
-        await audit(env, orgId, user, "Turned on semantic search", about);
-    }
-    redirect(303, event.url.pathname);
-  },
   delete: async (event) => {
     const { env, user } = await actor(event);
     const orgId = event.params.org;
     await adminMembership(env, user, orgId);
-    const environment = await existing(env, event);
-    if (environment) {
-      await orgStore(env, orgId).removeEnvironment(environment.envId);
-      await audit(env, orgId, user, "Deleted an environment", {
-        environment: environment.label,
+    const { method, others } = await existing(env, event);
+    if (method) {
+      await orgStore(env, orgId).removeMethod(method.envId);
+      await audit(env, orgId, user, "Deleted a sign-in method", {
+        environment: method.host,
+        target: method.label,
       });
     }
-    redirect(303, "/orgs/" + orgId);
+    redirect(
+      303,
+      "/orgs/" +
+        orgId +
+        (method && others.length ? "/environments/" + method.host : ""),
+    );
   },
 } satisfies Actions;

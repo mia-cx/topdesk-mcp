@@ -13,31 +13,39 @@
   import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
   import { clientConfig } from "$lib/config";
   import { readScopes } from "../../../../../scopes.js";
-  import EnvironmentAccess from "./EnvironmentAccess.svelte";
-  import SemanticSearch from "./SemanticSearch.svelte";
+  import MethodAccess from "./MethodAccess.svelte";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
   let base = $derived("/orgs/" + data.organisation.id);
+  let back = $derived(
+    data.environment ? base + "/environments/" + data.environment.host : base,
+  );
   let fields = $derived(form?.fields);
-  let mode = $derived(fields?.mode ?? data.environment?.mode ?? "delegated");
+  // An environment has one user-delegated integration at most.
+  let hasDelegated = $derived(data.others.includes("delegated"));
+  let mode = $derived(
+    fields?.mode ??
+      data.method?.mode ??
+      (hasDelegated ? "application" : "delegated"),
+  );
   let url = $derived(fields?.url ?? data.environment?.url ?? "");
-  let id = $derived(fields?.id ?? data.environment?.id ?? "");
+  let id = $derived(fields?.id ?? data.method?.id ?? "");
   // A saved secret only works for the URL, mode and ID it was entered with.
   let saved = $derived(
-    data.environment?.mode === mode &&
-      data.environment.url === url.trim().replace(/\/$/, "") &&
-      data.environment.id === id.trim(),
+    data.method?.mode === mode &&
+      data.method.url === url.trim().replace(/\/$/, "") &&
+      data.method.id === id.trim(),
   );
   // Each mode has its own scopes. A mode picked just now starts with reading only.
   let scopes: string[] = $derived(
     fields?.mode === mode
       ? fields.scopes
-      : data.environment?.mode === mode
-        ? data.environment.scopes
+      : data.method?.mode === mode
+        ? data.method.scopes
         : readScopes(mode),
   );
-  const modes = [
+  const allModes = [
     {
       value: "delegated",
       label: "User-delegated integration",
@@ -52,7 +60,7 @@
       value: "application",
       label: "Application integration",
       description:
-        "Every member works through one integration client with the permissions a TOPdesk administrator gives it.",
+        "Members with access share one integration client with the permissions a TOPdesk administrator gives it. For background work, or for people without a TOPdesk account of their own.",
       setup:
         "In TOPdesk, create one under Connected applications → Application integrations and tick the permissions MCP may use. Nobody signs in: MCP connects with the client ID and secret alone.",
       id: "Client ID",
@@ -62,20 +70,32 @@
       value: "account",
       label: "API account",
       description:
-        "Every member works as one TOPdesk API account that a TOPdesk administrator creates.",
+        "The same with one TOPdesk API account, which a TOPdesk administrator creates.",
       setup:
         "In TOPdesk, create an API account under Supporting Files, then an application password for it.",
       id: "Login name",
       secret: "Application password",
     },
   ];
+  let modes = $derived(
+    allModes.filter(
+      ({ value }) =>
+        value !== "delegated" ||
+        !hasDelegated ||
+        data.method?.mode === "delegated",
+    ),
+  );
   let selected = $derived(
     modes.find(({ value }) => value === mode) ?? modes[0],
   );
 </script>
 
 <PageHeader
-  title={data.environment ? data.environment.label : "Add environment"}
+  title={data.method
+    ? data.method.label
+    : data.environment
+      ? "Add sign-in method"
+      : "Add environment"}
 />
 
 <div class="grid max-w-2xl gap-4 p-4 sm:p-6">
@@ -92,7 +112,7 @@
         <ConfigBlock config={clientConfig(page.url.origin, form.token)} />
       </Card.Content>
       <Card.Footer>
-        <Button href={base}>Done</Button>
+        <Button href={base + "/environments/" + form.host}>Done</Button>
       </Card.Footer>
     </Card.Root>
   {:else}
@@ -109,30 +129,28 @@
           autocomplete="off"
           class="grid gap-6"
         >
-          <div class="grid gap-2">
-            <Label for="env-name">Name</Label>
-            <Input
-              id="env-name"
-              name="name"
-              placeholder="Optional, such as Triage bot"
-              value={fields?.name ?? data.environment?.name ?? ""}
-              maxlength={100}
-            />
-          </div>
-          <div class="grid gap-2">
-            <Label for="env-url">TOPdesk URL</Label>
-            <Input
-              id="env-url"
-              type="url"
-              name="url"
-              placeholder="https://example.topdesk.net"
-              bind:value={url}
-              maxlength={128}
-              required
-            />
-          </div>
+          {#if data.environment}
+            <input type="hidden" name="url" value={data.environment.url} />
+            <p class="text-sm">
+              For
+              <span class="font-medium break-all">{data.environment.host}</span>
+            </p>
+          {:else}
+            <div class="grid gap-2">
+              <Label for="env-url">TOPdesk URL</Label>
+              <Input
+                id="env-url"
+                type="url"
+                name="url"
+                placeholder="https://example.topdesk.net"
+                bind:value={url}
+                maxlength={128}
+                required
+              />
+            </div>
+          {/if}
           <div class="grid gap-3">
-            <Label id="env-mode">Mode</Label>
+            <Label id="env-mode">Sign-in method</Label>
             <RadioGroup.Root
               name="mode"
               bind:value={mode}
@@ -167,6 +185,18 @@
               {/if}
             </p>
           </div>
+          {#if selected.value !== "delegated" || data.method?.name}
+            <div class="grid gap-2">
+              <Label for="env-name">Name</Label>
+              <Input
+                id="env-name"
+                name="name"
+                placeholder="Optional, such as Triage bot"
+                value={fields?.name ?? data.method?.name ?? ""}
+                maxlength={100}
+              />
+            </div>
+          {/if}
           <div class="grid gap-2">
             <Label for="env-id">{selected.id}</Label>
             <Input
@@ -188,13 +218,13 @@
               data-lpignore="true"
               maxlength={1024}
               placeholder={saved ? "Leave empty to keep the saved one" : null}
-              aria-describedby={data.environment ? "env-secret-note" : null}
+              aria-describedby={data.method ? "env-secret-note" : null}
               required={!saved}
             />
-            {#if data.environment}
+            {#if data.method}
               <p id="env-secret-note" class="text-sm text-muted-foreground">
-                Entering a new one signs out MCP clients connected to this
-                environment.
+                Entering a new one signs out MCP clients connected with this
+                method.
               </p>
             {/if}
           </div>
@@ -207,36 +237,47 @@
               MCP can use the scopes you tick here, if TOPdesk allows them too.
             </p>
           </fieldset>
-          {#if !data.environment}
-            <Label class="font-normal">
-              <Checkbox name="everyone" checked={fields?.everyone ?? true} />
-              Give all members access
-            </Label>
+          {#if !data.method}
+            <!-- Next to another method, a shared account is usually for a few people or for background work. -->
+            {#key mode}
+              <Label class="font-normal">
+                <Checkbox
+                  name="everyone"
+                  checked={fields?.everyone ??
+                    (mode === "delegated" || !data.others.length)}
+                />
+                Give all members access
+              </Label>
+            {/key}
           {/if}
           <div class="flex gap-2">
             <Button type="submit">
-              {data.environment ? "Save changes" : "Add environment"}
+              {data.method
+                ? "Save changes"
+                : data.environment
+                  ? "Add sign-in method"
+                  : "Add environment"}
             </Button>
-            <Button href={base} variant="outline">Cancel</Button>
+            <Button href={back} variant="outline">Cancel</Button>
           </div>
         </form>
       </Card.Content>
     </Card.Root>
 
-    {#if data.environment}
-      <EnvironmentAccess
-        environment={data.environment}
-        members={data.members}
-      />
-      {#if data.knowledge}
-        <SemanticSearch {...data.knowledge} />
-      {/if}
+    {#if data.method}
+      <MethodAccess method={data.method} members={data.members} />
       <Card.Root>
         <Card.Header>
-          <Card.Title>Delete environment</Card.Title>
+          <Card.Title>Delete sign-in method</Card.Title>
           <Card.Description>
-            Removes its credentials, disconnects every member's TOPdesk account,
-            deletes their API tokens and revokes its MCP tokens.
+            {#if data.method.mode === "delegated"}
+              Removes its credentials, disconnects every member's TOPdesk
+              account, deletes their API tokens and signs out their MCP clients.
+            {:else}
+              Removes its credentials, revokes its MCP tokens and signs out the
+              MCP clients connected with it.
+            {/if}
+            {#if data.method.knowledge}Semantic search is turned off.{/if}
           </Card.Description>
         </Card.Header>
         <Card.Footer>
@@ -244,12 +285,12 @@
             <AlertDialog.Trigger
               class={buttonVariants({ variant: "destructive" })}
             >
-              Delete environment
+              Delete sign-in method
             </AlertDialog.Trigger>
             <AlertDialog.Content>
               <AlertDialog.Header>
                 <AlertDialog.Title>
-                  Delete {data.environment.label}?
+                  Delete {data.method.label}?
                 </AlertDialog.Title>
                 <AlertDialog.Description>
                   This can't be undone.

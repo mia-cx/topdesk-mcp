@@ -392,8 +392,11 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
   return code;
 }
 
-/** Starts a member's TOPdesk sign-in for a delegated environment they have access to. */
-export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
+/**
+ * Starts a member's TOPdesk sign-in for a delegated method they have access to. With `approving`, it ends at
+ * the approval screen of the MCP client they were connecting, instead of the dashboard.
+ */
+export async function startTopdeskConnect(env, userId, orgId, envId, origin, approving = false) {
   const credentials = await orgStore(env, orgId).credentials(envId, userId);
   if (credentials?.mode !== "delegated") return null;
   const state = randomToken();
@@ -404,6 +407,7 @@ export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
     orgId,
     envId,
     version: credentials.version,
+    approving,
     state,
     codeVerifier,
     expires: Date.now() + flowMaxAge * 1000
@@ -454,7 +458,7 @@ export async function handleOAuthCallback(request, env, url) {
   const back = (query) => new Response(null, {
     status: 303,
     headers: {
-      Location: (validFlow ? "/orgs/" + flow.orgId : "/orgs") + query,
+      Location: (validFlow && flow.approving ? "/oauth/authorize" : validFlow ? "/orgs/" + flow.orgId : "/orgs") + query,
       "Set-Cookie": formatCookie(topdeskConnectCookie, "", 0),
       "Cache-Control": "no-store",
       "Referrer-Policy": "same-origin"

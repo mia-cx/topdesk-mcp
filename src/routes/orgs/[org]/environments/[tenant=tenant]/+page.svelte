@@ -1,0 +1,107 @@
+<script lang="ts">
+  import { Plus } from "@lucide/svelte";
+  import PageHeader from "$lib/components/PageHeader.svelte";
+  import * as Alert from "$lib/components/ui/alert/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
+  import * as Card from "$lib/components/ui/card/index.js";
+  import * as Table from "$lib/components/ui/table/index.js";
+  import { modeLabels } from "$lib/modes";
+  import SemanticSearch from "./SemanticSearch.svelte";
+  import type { PageProps } from "./$types";
+
+  let { data, form }: PageProps = $props();
+  let base = $derived("/orgs/" + data.organisation.id + "/environments/");
+  let add = $derived(base + "new?environment=" + data.host);
+</script>
+
+<PageHeader title={data.host} />
+
+<div class="grid max-w-2xl gap-4 p-4 sm:p-6">
+  {#if form?.message}
+    <Alert.Root variant="destructive" role="alert">
+      <Alert.Title>{form.message}</Alert.Title>
+    </Alert.Root>
+  {/if}
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>Sign-in methods</Card.Title>
+      <Card.Description>
+        How MCP signs in to this TOPdesk. With a user-delegated integration,
+        members work as themselves.
+      </Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <div class="rounded-lg border">
+        <Table.Root>
+          <Table.Header>
+            <Table.Row>
+              <Table.Head>Method</Table.Head>
+              <Table.Head>Access</Table.Head>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {#each data.methods as method (method.envId)}
+              <Table.Row>
+                <Table.Cell class="font-medium break-words whitespace-normal">
+                  <a
+                    href={base + method.envId}
+                    class="underline underline-offset-4"
+                  >
+                    {method.label}
+                  </a>
+                  {#if !method.label.startsWith(modeLabels[method.mode])}
+                    <span class="block font-normal text-muted-foreground">
+                      {modeLabels[method.mode]}
+                    </span>
+                  {/if}
+                </Table.Cell>
+                <Table.Cell class="whitespace-normal text-muted-foreground">
+                  {method.access}
+                </Table.Cell>
+              </Table.Row>
+            {/each}
+          </Table.Body>
+        </Table.Root>
+      </div>
+    </Card.Content>
+    <Card.Footer>
+      <Button href={add} variant="outline"><Plus /> Add sign-in method</Button>
+    </Card.Footer>
+  </Card.Root>
+
+  <SemanticSearch {...data.search} {add} />
+
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>Delete environment</Card.Title>
+      <Card.Description>
+        Deletes all its sign-in methods, disconnects every member's TOPdesk
+        account, deletes their API tokens and signs out all MCP clients.
+      </Card.Description>
+    </Card.Header>
+    <Card.Footer>
+      <AlertDialog.Root>
+        <AlertDialog.Trigger class={buttonVariants({ variant: "destructive" })}>
+          Delete environment
+        </AlertDialog.Trigger>
+        <AlertDialog.Content>
+          <AlertDialog.Header>
+            <AlertDialog.Title class="break-all">
+              Delete {data.host}?
+            </AlertDialog.Title>
+            <AlertDialog.Description>
+              This can't be undone. Nothing is deleted in TOPdesk itself.
+            </AlertDialog.Description>
+          </AlertDialog.Header>
+          <form method="POST" action="?/delete">
+            <AlertDialog.Footer>
+              <AlertDialog.Cancel type="button">Cancel</AlertDialog.Cancel>
+              <Button type="submit" variant="destructive">Delete</Button>
+            </AlertDialog.Footer>
+          </form>
+        </AlertDialog.Content>
+      </AlertDialog.Root>
+    </Card.Footer>
+  </Card.Root>
+</div>

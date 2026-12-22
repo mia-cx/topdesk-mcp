@@ -14,10 +14,10 @@
     scopes: string[] | null;
   };
   let {
-    environment,
+    method,
     members,
   }: {
-    environment: { mode: string; scopes: string[]; everyone: boolean };
+    method: { mode: string; scopes: string[]; everyone: boolean };
     members: Member[];
   } = $props();
 
@@ -30,17 +30,15 @@
     !member.scopes ? "default" : member.scopes.length ? "custom" : "none";
   function edit(member: Member | null) {
     editing = member;
-    access = member ? accessOf(member) : environment.everyone ? "all" : "none";
+    access = member ? accessOf(member) : method.everyone ? "all" : "none";
     open = true;
   }
-  let defaultLabel = $derived(
-    environment.everyone ? "All scopes" : "No access",
-  );
+  let defaultLabel = $derived(method.everyone ? "All scopes" : "No access");
   const summary = (member: Member) =>
     !member.scopes
       ? "Default"
       : member.scopes.length
-        ? `${member.scopes.length} of ${environment.scopes.length} scopes`
+        ? `${member.scopes.length} of ${method.scopes.length} scopes`
         : "No access";
   let options = $derived(
     editing
@@ -82,9 +80,9 @@
   <Card.Header>
     <Card.Title>Access</Card.Title>
     <Card.Description>
-      Which members can use this environment through MCP, and with which of its
-      scopes. New members get the default.
-      {#if environment.mode !== "delegated"}
+      Which members can use this through MCP, and with which of its scopes. New
+      members get the default.
+      {#if method.mode !== "delegated"}
         Anyone with the header token gets all its scopes.
       {/if}
     </Card.Description>
@@ -138,9 +136,9 @@
       </RadioGroup.Root>
       {#if editing && access === "custom"}
         <ScopeFields
-          mode={environment.mode}
-          offered={environment.scopes}
-          checked={editing.scopes?.length ? editing.scopes : environment.scopes}
+          mode={method.mode}
+          offered={method.scopes}
+          checked={editing.scopes?.length ? editing.scopes : method.scopes}
         />
       {/if}
       <Dialog.Footer>

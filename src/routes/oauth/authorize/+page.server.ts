@@ -5,6 +5,8 @@ import {
   readOAuthFlowCookie,
   redirectWithParams,
   sealOAuthFlow,
+  startTopdeskConnect,
+  topdeskConnectCookieName,
   validateAuthorizeRequest,
 } from "../../../oauth.js";
 import type { Membership } from "$lib/server/dashboard";
@@ -30,46 +32,52 @@ const flowCookieOptions = {
   maxAge: 600,
 };
 
+type OwnMethod = {
+  envId: string;
+  label: string;
+  url: string;
+  host: string;
+  mode: string;
+  version: string;
+  scopes: string[];
+};
+
 /**
- * Every environment the user has access to in their organisations. `ready` means MCP can act right away:
- * shared environments always, delegated ones once the user connected TOPdesk.
+ * Every environment the user has access to in their organisations, and how MCP would sign in to it: as
+ * themselves if they can, or else with each shared method they may use, which `as` names. Someone who
+ * hasn't connected their TOPdesk account yet isn't `ready`, and connects it before approving.
  * `key` includes the credential version, so approving after an admin changed the
- * environment fails instead of granting access to credentials the user never saw.
+ * method fails instead of granting access to credentials the user never saw.
  */
-async function environmentsForUser(env: Record<string, unknown>, user: string) {
+async function choicesForUser(env: Record<string, unknown>, user: string) {
   const memberships: Membership[] = await listUserMemberships(env, user);
   const perOrg = await Promise.all(
     memberships.map(async ({ organization_id: orgId, organization_name }) => {
       const store = orgStore(env, orgId);
       if (await store.zeroRetention()) stopReports();
-      const [environments, connected]: [
-        {
-          envId: string;
-          label: string;
-          url: string;
-          mode: string;
-          version: string;
-          scopes: string[];
-        }[],
-        string[],
-      ] = await Promise.all([
-        store.listEnvironments(user),
+      const [all, connected]: [OwnMethod[], string[]] = await Promise.all([
+        store.listMethods(user),
         store.connectedEnvironments(user),
       ]);
-      return environments
-        .filter(({ scopes }) => scopes.length)
-        .map(({ envId, label, url, mode, version, scopes }) => ({
-          key: [orgId, envId, version].join("/"),
+      const methods = all.filter(({ scopes }) => scopes.length);
+      return [...new Set(methods.map(({ host }) => host))].flatMap((host) => {
+        const here = methods.filter((method) => method.host === host);
+        const own = here.filter(({ mode }) => !isShared(mode));
+        const ownChoice =
+          own.find(({ envId }) => connected.includes(envId)) ?? own[0];
+        return (ownChoice ? [ownChoice] : here).map((method) => ({
+          key: [orgId, method.envId, method.version].join("/"),
           orgId,
-          envId,
-          mode,
-          version,
+          envId: method.envId,
+          mode: method.mode,
+          version: method.version,
           organisation: organization_name,
-          label,
-          url,
-          writes: canWrite(scopes),
-          ready: isShared(mode) || connected.includes(envId),
+          host,
+          as: isShared(method.mode) ? method.label : null,
+          writes: canWrite(method.scopes),
+          ready: isShared(method.mode) || connected.includes(method.envId),
         }));
+      });
     }),
   );
   return perOrg
@@ -77,7 +85,8 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
     .sort(
       (a, b) =>
         a.organisation.localeCompare(b.organisation) ||
-        a.label.localeCompare(b.label),
+        a.host.localeCompare(b.host) ||
+        (a.as ?? "").localeCompare(b.as ?? ""),
     );
 }
 
@@ -118,14 +127,25 @@ export const load: PageServerLoad = async (event) => {
     redirect(303, "/auth/login?next=/oauth/authorize");
   }
 
-  const environments = await environmentsForUser(env, session.user);
+  const environments = await choicesForUser(env, session.user);
+  const query = event.url.searchParams;
+  const justConnected = environments.find(
+    ({ envId, ready }) => ready && envId === query.get("connected"),
+  );
 
   return {
     clientName: flow.clientName as string,
     nonce: flow.nonce as string,
     email: (session.email as string | null) ?? null,
     environments,
-    selected: environments.find((item) => item.ready)?.key ?? "",
+    selected:
+      (
+        justConnected ??
+        environments.find(({ ready }) => ready) ??
+        environments[0]
+      )?.key ?? "",
+    /** How connecting a TOPdesk account from here ended: "denied", "error" or null. */
+    topdeskStatus: query.get("topdesk"),
   };
 };
 
@@ -164,7 +184,7 @@ export const actions = {
       );
     }
     const checkedAt = Date.now();
-    const environments = await environmentsForUser(env, session.user);
+    const environments = await choicesForUser(env, session.user);
     const match = environments.find(
       (item) => item.key === form.get("environment"),
     );
@@ -182,10 +202,25 @@ export const actions = {
           )
         : null;
     if (match.mode === "delegated" && !topdeskSession) {
-      return fail(400, {
-        message:
-          "Connect your TOPdesk account for this environment on the dashboard first.",
-      });
+      const started = await startTopdeskConnect(
+        env,
+        session.user,
+        match.orgId,
+        match.envId,
+        event.url.origin,
+        true,
+      );
+      if (!started)
+        return fail(409, {
+          message:
+            "That TOPdesk environment changed or isn’t available. Choose again.",
+        });
+      event.cookies.set(
+        topdeskConnectCookieName,
+        started.cookieValue,
+        flowCookieOptions,
+      );
+      redirect(303, started.location);
     }
     const code = await issueAuthorizationCode(env, flow, session.user, {
       orgId: match.orgId,

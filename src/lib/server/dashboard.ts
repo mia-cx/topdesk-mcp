@@ -12,6 +12,26 @@ export type Membership = {
   organization_name: string;
 };
 
+/** One way to sign in to an environment, as an admin sees it. See `TopdeskConnectionStore`. */
+export type Method = {
+  envId: string;
+  name: string;
+  label: string;
+  url: string;
+  /** The TOPdesk host, which says which environment it belongs to. */
+  host: string;
+  mode: string;
+  id: string;
+  version: string;
+  scopes: string[];
+  /** Whether members without an entry in `members` get every scope or none. */
+  everyone: boolean;
+  /** Scopes an admin chose for a member, by user ID. */
+  members: Record<string, string[]>;
+  /** Whether semantic search for its environment reads with this method. */
+  knowledge: boolean;
+};
+
 /** The platform env when WorkOS sign-in and storage are configured, else null. */
 export function dashboardEnv(event: RequestEvent): Env | null {
   const env = event.platform?.env ?? {};

@@ -1,5 +1,11 @@
 import { fail, redirect } from "@sveltejs/kit";
-import { audit, formActor, membership, signedIn } from "$lib/server/dashboard";
+import {
+  audit,
+  formActor,
+  membership,
+  signedIn,
+  type Method,
+} from "$lib/server/dashboard";
 import {
   startTopdeskConnect,
   topdeskConnectCookieName,
@@ -8,52 +14,52 @@ import { apiTokenProblem } from "../../../api-token.js";
 import { apiTokenScopes } from "../../../scopes.js";
 import {
   environmentId,
+  isShared,
   knowledgeIndex,
   knowledgeName,
   orgStore,
 } from "../../../worker-connections.js";
 import type { Actions, PageServerLoad } from "./$types";
 
-type Environment = {
+/** A sign-in method as one member sees it. */
+type OwnMethod = {
   envId: string;
-  name: string;
   label: string;
   url: string;
+  host: string;
   mode: string;
-  id: string;
   version: string;
   /** The scopes this member may use; none without access. */
   scopes: string[];
 };
 
-const takesApiToken = ({ mode, scopes }: Environment) =>
+const takesApiToken = ({ mode, scopes }: OwnMethod) =>
   apiTokenScopes(mode, scopes).length > 0;
 
-/** The environment as this member sees it, if it exists. */
-async function ownEnvironment(
+/** The method as this member sees it, if it exists. */
+async function ownMethod(
   store: ReturnType<typeof orgStore>,
   user: string,
   envId: string,
 ) {
-  const environments: Environment[] = await store.listEnvironments(user);
-  return environments.find((item) => item.envId === envId);
+  const methods: OwnMethod[] = await store.listMethods(user);
+  return methods.find((item) => item.envId === envId);
 }
 
-/** How many knowledge items an admin should check, by the ID of the environment that semantic search uses. */
+/** How many knowledge items an admin should check, by the host of the environment. */
 async function outdatedItems(
   env: Record<string, any>,
   orgId: string,
 ): Promise<Map<string, number>> {
-  const environments: { envId: string; url: string; knowledge: boolean }[] =
-    await orgStore(env, orgId).listEnvironments();
+  const methods: Method[] = await orgStore(env, orgId).listMethods();
   return new Map(
     await Promise.all(
-      environments
+      methods
         .filter(({ knowledge }) => knowledge)
-        .map(async ({ envId, url }) => {
+        .map(async ({ host, url }) => {
           const index = knowledgeIndex(env, knowledgeName(orgId, url));
           const status = await index.knowledgeStatus();
-          return [envId, status?.outdated.length ?? 0] as const;
+          return [host, status?.outdated.length ?? 0] as const;
         }),
     ),
   );
@@ -63,40 +69,57 @@ export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   const { env, user } = await signedIn(event);
   const store = orgStore(env, event.params.org);
-  const [environments, connected, withToken, outdated]: [
-    Environment[],
+  const [methods, connected, withToken, outdated]: [
+    OwnMethod[],
     string[],
     string[],
     Map<string, number>,
   ] = await Promise.all([
-    store.listEnvironments(user),
+    store.listMethods(user),
     store.connectedEnvironments(user),
     store.apiTokenEnvironments(user),
     isAdmin ? outdatedItems(env, event.params.org) : new Map(),
   ]);
   const flash = event.url.searchParams;
-  // Admins also see environments they can manage but not use, and members the ones where a TOPdesk
-  // sign-in or API token of theirs is still stored, so they can remove it.
-  const visible = environments.filter(
-    ({ envId, scopes }) =>
-      isAdmin ||
-      scopes.length ||
-      connected.includes(envId) ||
-      withToken.includes(envId),
-  );
+  // Admins also see what they can manage but not use, and members the methods where a TOPdesk sign-in or
+  // API token of theirs is still stored, so they can remove it.
+  const visible = methods
+    .filter(
+      ({ envId, scopes }) =>
+        isAdmin ||
+        scopes.length ||
+        connected.includes(envId) ||
+        withToken.includes(envId),
+    )
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const hosts = [...new Set(visible.map(({ host }) => host))].sort();
   return {
-    environments: visible
-      .map(({ scopes, version, ...item }) => ({
-        ...item,
-        usable: scopes.length > 0,
-        connected: connected.includes(item.envId),
-        takesApiToken: takesApiToken({ ...item, scopes, version }),
-        hasApiToken: withToken.includes(item.envId),
-        outdated: outdated.get(item.envId) ?? 0,
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label)),
-    connectedLabel:
-      visible.find((item) => item.envId === flash.get("connected"))?.label ??
+    environments: hosts.map((host) => {
+      const here = visible.filter((method) => method.host === host);
+      return {
+        host,
+        modes: [...new Set(here.map(({ mode }) => mode))],
+        outdated: outdated.get(host) ?? 0,
+        /** The methods with which this member works as themselves, normally one. */
+        own: here
+          .filter(({ mode }) => !isShared(mode))
+          .map((method) => ({
+            envId: method.envId,
+            label: host,
+            url: method.url,
+            usable: method.scopes.length > 0,
+            connected: connected.includes(method.envId),
+            takesApiToken: takesApiToken(method),
+            hasApiToken: withToken.includes(method.envId),
+          })),
+        /** The shared methods this member may use. */
+        shared: here
+          .filter(({ mode, scopes }) => isShared(mode) && scopes.length)
+          .map(({ label }) => label),
+      };
+    }),
+    connectedHost:
+      visible.find((item) => item.envId === flash.get("connected"))?.host ??
       null,
     topdeskStatus: flash.get("topdesk"),
   };
@@ -125,10 +148,10 @@ export const actions = {
     const { env, user, orgId, field } = await formActor(event);
     await membership(env, user, orgId);
     const store = orgStore(env, orgId);
-    const environment = await ownEnvironment(store, user, field("envId"));
+    const environment = await ownMethod(store, user, field("envId"));
     if (environment && (await store.deleteUserToken(environment.envId, user)))
       await audit(env, orgId, user, "Disconnected their TOPdesk account", {
-        environment: environment.label,
+        environment: environment.host,
       });
     redirect(303, "/orgs/" + orgId);
   },
@@ -137,12 +160,12 @@ export const actions = {
     const checkedAt = Date.now();
     await membership(env, user, orgId);
     const store = orgStore(env, orgId);
-    const environment = await ownEnvironment(store, user, field("envId"));
+    const environment = await ownMethod(store, user, field("envId"));
     if (!environment || !takesApiToken(environment))
       return fail(404, {
         message: "This environment doesn't use personal API tokens anymore.",
       });
-    const { envId, url, version, label } = environment;
+    const { envId, url, version, host } = environment;
     // Never send a token to another tenant than the form named.
     if (field("url") !== url)
       return fail(409, {
@@ -173,7 +196,7 @@ export const actions = {
       saved === "added"
         ? "Added their personal API token"
         : "Replaced their personal API token",
-      { environment: label },
+      { environment: host },
     );
     redirect(303, "/orgs/" + orgId);
   },
@@ -181,10 +204,10 @@ export const actions = {
     const { env, user, orgId, field } = await formActor(event);
     await membership(env, user, orgId);
     const store = orgStore(env, orgId);
-    const environment = await ownEnvironment(store, user, field("envId"));
+    const environment = await ownMethod(store, user, field("envId"));
     if (environment && (await store.deleteApiToken(environment.envId, user)))
       await audit(env, orgId, user, "Removed their personal API token", {
-        environment: environment.label,
+        environment: environment.host,
       });
     redirect(303, "/orgs/" + orgId);
   },

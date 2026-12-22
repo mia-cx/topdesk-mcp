@@ -143,7 +143,7 @@ test("with zero data retention an organisation has no audit log and nothing reac
     return url.pathname.includes("knowledge") ? Response.json({ item: [] }) : new Response("{", { headers: { "Content-Type": "application/json" } });
   }, { PUBLIC_SENTRY_DSN: "https://key@o1.ingest.de.sentry.io/1", PUBLIC_SENTRY_ENVIRONMENT: "staging" });
   const environment = await addEnvironment({ name: "Triage bot", everyone: "on", scopes: ["assets.read", "tasks.write", "knowledge-items.read"] });
-  await post(environment.path + "?/knowledge", ada, { search: "on" });
+  await post(environment.tenantPath + "?/knowledge", ada, { search: "on" });
   const token = { "X-Topdesk-Connection-Token": environment.token };
   /** Uses MCP and the dashboard in every way that reports something, and returns what reached Sentry. */
   async function session() {
@@ -157,7 +157,7 @@ test("with zero data retention an organisation has no audit log and nothing reac
       await use(headers, "find_knowledge_items", { query: "break the model" });
       await use(headers, "call", { operation: "POST /tas/api/operatorChanges", body: {} });
     }
-    await post(environment.path + "?/knowledge", ada, { search: "on" });
+    await post(environment.tenantPath + "?/knowledge", ada, { search: "on" });
     workos.failing = true;
     const { status, html } = await page(org + "/members", ada);
     workos.failing = false;
@@ -172,6 +172,8 @@ test("with zero data retention an organisation has no audit log and nothing reac
   for (const text of ["WorkOS request failed", "Embedding failed", "The model is broken", "Invalid JSON", "POST /mcp", "alarm", "/orgs/:org/members"]) {
     assert.ok(reported.sent.includes(text), text);
   }
+  assert.ok(reported.sent.includes("/orgs/:org/environments/:tenant"));
+  assert.ok(!reported.sent.includes("acme.topdesk.net"));
   assert.match((await page(org + "/log?show=all", ada)).html, /Connected an MCP client/);
 
   await post(org + "/settings?/zeroRetention", bo, { retention: "zero" });

@@ -63,11 +63,12 @@ test("anyone can run organisations with members, roles and shared environments",
   const token = savedHtml.match(/org_\w+\.env_[a-f0-9]{24}\.[\w-]{43}/)?.[0];
   assert.ok(token);
   const envPath = acme + "/environments/" + token.split(".")[1];
-  // An organisation can hold several environments for one tenant, told apart by name.
+  // An environment can have several sign-in methods, told apart by name.
+  const tenantPath = acme + "/environments/acme.topdesk.net";
   assert.equal(await status(post(acme + "/environments/new?/save", ada, environment)), 409);
   assert.match(await (await post(acme + "/environments/new?/save", ada, { ...environment, name: "Triage bot" })).text(),
     /MCP token for Triage bot/);
-  assert.match((await page(acme, ada)).html, />\s*Triage bot\s*</);
+  assert.match((await page(tenantPath, ada)).html, />\s*Triage bot\s*</);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, name: "x".repeat(101) })), 400);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, url: "https://evil.invalid" })), 400);
   assert.doesNotMatch((await page(acme, ada)).html, /app-secret|env_[a-f0-9]{24}\.[\w-]{43}/);
@@ -115,10 +116,10 @@ test("anyone can run organisations with members, roles and shared environments",
   const memberView = (await page(acme, bo)).html;
   assert.match(memberView, /Application integration/);
   assert.match(memberView, />\s*Shared, no sign-in needed\s*</);
-  assert.doesNotMatch(memberView, /Add environment|\/environments\/env_|\/settings"/);
+  assert.doesNotMatch(memberView, /Add environment|\/environments\/|\/settings"/);
   assert.doesNotMatch((await page(acme + "/members", bo)).html, /Invite/);
   assert.equal((await page(acme + "/settings", bo)).status, 403);
-  assert.equal((await page(envPath, bo)).status, 403);
+  for (const path of [envPath, tenantPath]) assert.equal((await page(path, bo)).status, 403);
   assert.equal(await status(post(envPath + "?/save", bo, environment)), 403);
   assert.equal(await status(post(acme + "/members?/invite", bo, { email: "x@example.com", role: "member" })), 403);
 
@@ -134,7 +135,7 @@ test("anyone can run organisations with members, roles and shared environments",
   // Saving without a secret keeps the saved one and its token, unless it would go to another account.
   const renamed = { ...environment, name: "Service desk", secret: "" };
   assert.equal(await status(post(envPath + "?/save", ada, renamed)), 303);
-  assert.match((await page(acme, ada)).html, />\s*Service desk\s*</);
+  assert.match((await page(tenantPath, ada)).html, />\s*Service desk\s*</);
   assert.equal((await mcp(token)).isError, false);
   for (const change of [{ url: "https://other.topdesk.net" }, { id: "other-client" }, { mode: "account" }]) {
     assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, ...change })), 400);

@@ -5,13 +5,18 @@ import { apiTokenScopes, knowledgeScope, readScopes, scopeSetting } from "./scop
 import { orgId } from "./workos.js";
 
 /**
- * How an environment signs in to TOPdesk: as each member through a user-delegated integration
- * (`delegated`), or as one identity every member shares, either an application integration
- * (`application`) or an API account with an application password (`account`).
+ * An environment is one TOPdesk, known by its URL, with one or more methods to sign in to it. Each method
+ * has a mode: as each member through a user-delegated integration (`delegated`), or as one identity that
+ * members share, either an application integration (`application`) or an API account with an application
+ * password (`account`). `modeNames` is what a method without a name of its own is called.
  */
-export const modes = ["delegated", "application", "account"];
-/** Shared environments act as one TOPdesk identity and get a header token for clients without OAuth. */
+const modeNames = {
+  delegated: "User-delegated integration", application: "Application integration", account: "API account"
+};
+export const modes = Object.keys(modeNames);
+/** Shared methods act as one TOPdesk identity and get a header token for clients without OAuth. */
 export const isShared = mode => mode !== "delegated";
+/** The ID of a method. It says `env` because every method used to be an environment. */
 export const environmentId = /^env_[a-f0-9]{24}$/;
 
 export function tenantName(name) {
@@ -84,8 +89,11 @@ function memberScopes({ mode, scopes = readScopes(mode), everyone = true, member
   return scopes.filter(id => chosen.includes(id));
 }
 
-/** What members see for an environment: its name, or the tenant's host when it has none. */
-const environmentLabel = ({ name, url }) => name || new URL(url).host;
+const hostOf = ({ url }) => new URL(url).host;
+/** What people see for a method. */
+export const methodName = ({ name, mode }) => name || modeNames[mode];
+/** Where an MCP client works, and as whom if that isn't the member. */
+const connectionLabel = method => hostOf(method) + (isShared(method.mode) ? " as " + methodName(method) : "");
 
 // Durable Object storage deletes at most 128 keys per call.
 const maxDeleteBatch = 128;
@@ -100,12 +108,12 @@ const grantKey = (userId, grantId) => "grant:" + userId + ":" + grantId;
 const usedAtPrecisionMs = 3600_000;
 
 /**
- * Storage for one organisation. Each environment record keeps its scopes and who may use them, its sealed secret, a `version` that
- * changes with every new secret (revoking MCP tokens issued against it) and, in a shared mode, the hash
- * of its header token. Delegated environments also keep one TOPdesk session per member, and their
- * personal API token if they added one. `knowledge` names the search index an environment is the source
- * of. A grant record per connected MCP client lets members see and
- * revoke theirs.
+ * Storage for one organisation. There's a record per sign-in method, under `env:`, and those with the same
+ * `url` together are an environment. It keeps the method's scopes and who may use them, its sealed secret, a
+ * `version` that changes with every new secret (revoking MCP tokens issued against it) and, in a shared
+ * mode, the hash of its header token. Delegated methods also have one TOPdesk session per member, and their
+ * personal API token if they added one. `knowledge` names the search index a method is the source of. A
+ * grant record per connected MCP client lets members see and revoke theirs.
  */
 export class TopdeskConnectionStore {
   /** `retention` says whether the organisation has zero data retention, see `ZeroRetention`. */
@@ -116,24 +124,20 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Every environment, with `label`: its name, or the tenant's host when it has none. With a `userId`,
-   * `scopes` are the ones that member may use, which is none without access. Without one, `knowledgeSource`
-   * is the label of the environment that semantic search for the same tenant is turned on for, if any.
+   * Every sign-in method, with the `host` of its environment and its `label`. With a `userId`, `scopes` are
+   * the ones that member may use, which is none without access.
    */
-  async listEnvironments(userId = null) {
+  async listMethods(userId = null) {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    const all = [...records.values()];
-    const sources = new Map(all.filter(({ knowledge }) => knowledge).map(record => [record.url, environmentLabel(record)]));
-    return all.map(record => {
+    return [...records.values()].map(record => {
       const { envId, name = "", url, mode, id, version, scopes = readScopes(mode), everyone = true, members = {} } = record;
-      const shown = { envId, name, label: environmentLabel({ name, url }), url, mode, id, version };
-      return userId ? { ...shown, scopes: memberScopes(record, userId) } : {
-        ...shown, scopes, everyone, members, knowledge: Boolean(record.knowledge), knowledgeSource: sources.get(url) ?? null
-      };
+      const shown = { envId, name, label: methodName(record), url, host: hostOf(record), mode, id, version };
+      return userId ? { ...shown, scopes: memberScopes(record, userId) }
+        : { ...shown, scopes, everyone, members, knowledge: Boolean(record.knowledge) };
     });
   }
 
-  /** Whether members without scopes of their own may use the environment. */
+  /** Whether members without scopes of their own may use the method. */
   setDefaultAccess(envId, everyone) {
     return this.#updateEnvironment(envId, record => ({ ...record, everyone }));
   }
@@ -154,12 +158,13 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Creates or changes an environment. `config.everyone` sets the default access of a new one. Without `config.secret` it keeps the saved secret, version and
-   * header token, so nobody is signed out. A saved secret only works for the URL, mode and ID it was
-   * entered with, which also keeps it from being sent to another tenant. Semantic search stays on as long
-   * as the environment is shared, has its scope and keeps its URL; `knowledgeOff` says it was turned off.
+   * Creates or changes a sign-in method. `config.everyone` sets the default access of a new one. Without
+   * `config.secret` it keeps the saved secret, version and header token, so nobody is signed out. A saved
+   * secret only works for the URL, mode and ID it was entered with, which also keeps it from being sent to
+   * another tenant. Semantic search stays on as long as the method is shared, has its scope and keeps its
+   * URL; `knowledgeOff` says it was turned off. An environment has one user-delegated method at most.
    */
-  async saveEnvironment(envId, config) {
+  async saveMethod(envId, config) {
     const id = envId ?? "env_" + Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString("hex");
     const token = config.secret && isShared(config.mode) ? randomToken() : null;
     const secret = config.secret && await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
@@ -168,12 +173,13 @@ export class TopdeskConnectionStore {
       if (await storage.get(closedKey)) return { error: "missing" };
       const previous = await storage.get(envKey(id));
       if (envId && !previous) return { error: "missing" };
-      // Members pick environments by label, so two can't share one.
-      const label = environmentLabel(config).toLowerCase();
-      const others = await storage.list({ prefix: "env:" });
-      if ([...others.values()].some(record => record.envId !== id && environmentLabel(record).toLowerCase() === label)) {
-        return { error: "duplicate" };
-      }
+      const siblings = [...(await storage.list({ prefix: "env:" })).values()]
+        .filter(record => record.envId !== id && record.url === config.url);
+      const moved = !previous || previous.url !== config.url || previous.mode !== config.mode;
+      if (moved && !isShared(config.mode) && siblings.some(({ mode }) => mode === config.mode)) return { error: "delegated" };
+      // Members and admins tell methods apart by label, so two in one environment can't share one.
+      const label = methodName(config).toLowerCase();
+      if (siblings.some(record => methodName(record).toLowerCase() === label)) return { error: "duplicate" };
       const keepsKnowledge = previous?.knowledge && isShared(config.mode) && previous.url === config.url &&
         config.scopes.includes(knowledgeScope);
       const kept = { knowledge: keepsKnowledge ? previous.knowledge : undefined };
@@ -198,7 +204,7 @@ export class TopdeskConnectionStore {
     return result;
   }
 
-  async removeEnvironment(envId) {
+  async removeMethod(envId) {
     const knowledge = await this.ctx.storage.transaction(async storage => {
       const record = await storage.get(envKey(envId));
       await storage.delete(envKey(envId));
@@ -209,9 +215,9 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Turns semantic search on for the environment's tenant, with this shared environment as the source.
-   * When it's on already, this updates the whole index now. Returns whether it's possible: it needs the
-   * scope, and only one environment per tenant can be the source.
+   * Turns semantic search on for the method's environment, with this shared method as the source. When it's
+   * on already, this updates the whole index now. Returns whether it's possible: it needs the scope, and
+   * only one method per environment can be the source.
    */
   async turnOnKnowledge(organizationId, envId) {
     const name = await this.ctx.storage.transaction(async storage => {
@@ -246,7 +252,7 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * For the index: the `credentials` of the environment it reads with, which are null while the organisation
+   * For the index: the `credentials` of the method it reads with, which are null while the organisation
    * is closed, and whether the organisation has `zeroRetention`. Returns null once semantic search is off, and the index then deletes itself.
    */
   async knowledgeSource(envId) {
@@ -284,9 +290,9 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge, zeroRetention }`.
-   * With a `userId`, only what that member may use, and null when that is nothing. `knowledge` names the
-   * tenant's semantic search index when it's on and in scope.
+   * A method's full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge,
+   * zeroRetention }`, where `label` says where MCP works and as whom. With a `userId`, only what that member
+   * may use, and null when that is nothing. `knowledge` names the environment's semantic search index when it's on and in scope.
    */
   async credentials(envId, userId = null) {
     const [record, closed] = await Promise.all([
@@ -301,7 +307,7 @@ export class TopdeskConnectionStore {
     const { url, mode, id, version } = record;
     const others = scopes.includes(knowledgeScope) ? [...(await this.ctx.storage.list({ prefix: "env:" })).values()] : [];
     const knowledge = others.find(other => other.knowledge && other.url === url)?.knowledge ?? null;
-    return { envId, label: environmentLabel(record), url, mode, id, secret, version, scopes, knowledge, zeroRetention: this.retention.on };
+    return { envId, label: connectionLabel(record), url, mode, id, secret, version, scopes, knowledge, zeroRetention: this.retention.on };
   }
 
   async resolveToken(envId, token) {
@@ -351,12 +357,12 @@ export class TopdeskConnectionStore {
     return data && data.tenantUrl === record.url ? data : null;
   }
 
-  /** IDs of the delegated environments where this user has a TOPdesk session. */
+  /** IDs of the delegated methods where this user has a TOPdesk session. */
   connectedEnvironments(userId) {
     return this.#environmentsWithToken(userTokenPrefix, userId);
   }
 
-  /** IDs of the delegated environments where this user saved a personal API token. */
+  /** IDs of the delegated methods where this user saved a personal API token. */
   apiTokenEnvironments(userId) {
     return this.#environmentsWithToken(apiTokenPrefix, userId);
   }
@@ -442,36 +448,36 @@ export class TopdeskConnectionStore {
     return this.#updateGrant(userId, grantId, grant => ({ ...grant, expiresAt }));
   }
 
-  /** Returns the revoked client's name and its environment's label, or null when there was none. */
+  /** Returns the revoked client's name and where it worked, or null when there was none. */
   async revokeGrant(userId, grantId) {
     const grant = await this.ctx.storage.get(grantKey(userId, grantId));
     if (!grant) return null;
     await this.ctx.storage.delete(grantKey(userId, grantId));
     const record = await this.ctx.storage.get(envKey(grant.envId));
-    return { clientName: grant.clientName, environment: record ? environmentLabel(record) : grant.envId };
+    return { clientName: grant.clientName, environment: record ? connectionLabel(record) : grant.envId };
   }
 
   /**
-   * A member's connected MCP clients, with the environment's label and the scopes the member has there.
+   * A member's connected MCP clients, with where they work and the scopes the member has there.
    * Forgets the ones that expired or whose environment, credentials or TOPdesk session are gone.
    */
   async listGrants(userId) {
-    const [environments, grants, revokedAt] = await Promise.all([
-      this.listEnvironments(userId),
+    const [methods, grants, revokedAt] = await Promise.all([
+      this.listMethods(userId),
       this.ctx.storage.list({ prefix: grantKey(userId, "") }),
       this.ctx.storage.get("revoked:" + userId)
     ]);
     const live = [];
     for (const [key, grant] of grants) {
-      const environment = environments.find(({ envId }) => envId === grant.envId);
+      const method = methods.find(({ envId }) => envId === grant.envId);
       const session = grant.sessionId && await this.ctx.storage.get(userTokenKey(grant.envId, userId));
-      if (grant.expiresAt <= Date.now() || grant.issuedAt <= (revokedAt ?? 0) || environment?.version !== grant.version ||
+      if (grant.expiresAt <= Date.now() || grant.issuedAt <= (revokedAt ?? 0) || method?.version !== grant.version ||
           (grant.sessionId && session?.sessionId !== grant.sessionId)) {
         await this.ctx.storage.delete(key);
         continue;
       }
       const { grantId, clientId, clientName, connectedAt, usedAt } = grant;
-      live.push({ grantId, clientId, clientName, connectedAt, usedAt, label: environment.label, scopes: environment.scopes });
+      live.push({ grantId, clientId, clientName, connectedAt, usedAt, label: connectionLabel(method), scopes: method.scopes });
     }
     return live;
   }
