@@ -34,7 +34,17 @@ for (const [table, fields] of Object.entries(tables)) {
 
 export function lookup(operation, family) {
   const variants = routes.get(operation);
-  if (!variants) throw new Error("Unknown operation. Use search and copy the exact operation, including placeholders.");
+  if (!variants) {
+    // Clients sometimes pass the name of a workflow tool, which search lists next to the operations.
+    const tool = workflows.find(({ name }) => name === operation);
+    if (tool) {
+      // Some tools pick their operation by whether they get an ID or a number, or by the kind of person.
+      const operations = new Set([{ id: "" }, { id: "x" }, { kind: "operator", id: "x" }].map(args => tool.request(args).operation));
+      throw new Error(operation + " is a separate tool, not an operation. Use that tool, or in call and execute use " +
+        [...operations].map(name => JSON.stringify(name)).join(" or ") + ".");
+    }
+    throw new Error("Unknown operation. Use search and copy the exact operation, including placeholders.");
+  }
   const selected = family ?? [...variants.keys()].at(-1);
   const detail = variants.get(selected);
   if (!detail) throw new Error("Choose a family from " + [...variants.keys()].join(", "));
