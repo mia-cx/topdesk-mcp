@@ -1,6 +1,7 @@
-import { auditDays } from "./lib/audit.js";
+import { defaultAuditDays } from "./lib/audit.js";
 import { closedKey } from "./worker-connections.js";
 
+const daysKey = "auditDays";
 const dayMs = 24 * 3600_000;
 const pageSize = 50;
 const columns = ["at", "userId", "client", "environment", "action", "operation", "target", "detail", "outcome", "read"];
@@ -9,7 +10,8 @@ const columns = ["at", "userId", "client", "environment", "action", "operation",
  * One organisation's audit log, in its Durable Object. An entry says who (`userId`, and the MCP `client`
  * or none) did what (`action`, for TOPdesk also the `operation`) to which `target` in which
  * `environment`, and how it ended (`outcome`). `detail` names what changed, never its contents.
- * `read` entries changed nothing. An alarm deletes entries after `auditDays`.
+ * `read` entries changed nothing. An alarm deletes entries after the number of days
+ * the organisation chose.
  */
 export class AuditLog {
   constructor(ctx) {
@@ -34,17 +36,28 @@ export class AuditLog {
     this.#sql("UPDATE audit SET outcome = ?, target = COALESCE(target, ?) WHERE id = ?", outcome, target, id);
   }
 
+  async auditDays() {
+    return await this.ctx.storage.get(daysKey) ?? defaultAuditDays;
+  }
+
+  /** Changes how many days entries are kept, and at once deletes the ones that are older. */
+  async setAuditDays(days) {
+    await this.ctx.storage.put(daysKey, days);
+    await this.purgeAudit();
+  }
+
   /** A page of entries, newest first, older than the entry `before`. `older` is the next page's `before`, if any. */
-  listAudit({ before = null, reads = false } = {}) {
+  async listAudit({ before = null, reads = false } = {}) {
+    const days = await this.auditDays();
     const rows = this.#sql("SELECT * FROM audit WHERE at > ? AND id < ? AND read <= ? ORDER BY id DESC LIMIT ?",
-      Date.now() - auditDays * dayMs, before ?? Number.MAX_SAFE_INTEGER, reads ? 1 : 0, pageSize + 1);
+      Date.now() - days * dayMs, before ?? Number.MAX_SAFE_INTEGER, reads ? 1 : 0, pageSize + 1);
     const entries = rows.slice(0, pageSize);
-    return { entries, older: rows.length > pageSize ? entries.at(-1).id : null };
+    return { entries, days, older: rows.length > pageSize ? entries.at(-1).id : null };
   }
 
   /** Runs daily while there are entries. */
   async purgeAudit() {
-    this.#sql("DELETE FROM audit WHERE at <= ?", Date.now() - auditDays * dayMs);
+    this.#sql("DELETE FROM audit WHERE at <= ?", Date.now() - await this.auditDays() * dayMs);
     if (this.#sql("SELECT id FROM audit LIMIT 1").length) await this.ctx.storage.setAlarm(Date.now() + dayMs);
   }
 

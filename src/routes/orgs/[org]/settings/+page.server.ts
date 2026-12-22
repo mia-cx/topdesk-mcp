@@ -1,14 +1,23 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { adminMembership, audit, formActor } from "$lib/server/dashboard";
+import { auditDayOptions } from "$lib/audit.js";
+import {
+  adminMembership,
+  audit,
+  formActor,
+  signedIn,
+} from "$lib/server/dashboard";
 import { orgStore } from "../../../../worker-connections.js";
 import { deleteOrganization, renameOrganization } from "../../../../workos.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const maxNameLength = 100;
 
-export const load: PageServerLoad = async ({ parent }) => {
-  const { isAdmin } = await parent();
+export const load: PageServerLoad = async (event) => {
+  const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
+  const { env } = await signedIn(event);
+  const auditDays: number = await orgStore(env, event.params.org).auditDays();
+  return { auditDays };
 };
 
 export const actions = {
@@ -22,6 +31,22 @@ export const actions = {
       });
     await renameOrganization(env, orgId, name);
     await audit(env, orgId, user, "Renamed the organisation", { target: name });
+    redirect(303, "/orgs/" + orgId + "/settings");
+  },
+  auditDays: async (event) => {
+    const { env, user, orgId, field } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    const days = Number(field("days"));
+    if (!auditDayOptions.includes(days))
+      return fail(400, { auditMessage: "Choose one of the periods." });
+    const store = orgStore(env, orgId);
+    const previous: number = await store.auditDays();
+    if (days !== previous) {
+      await store.setAuditDays(days);
+      await audit(env, orgId, user, "Changed how long the audit log is kept", {
+        detail: `${previous} days to ${days} days`,
+      });
+    }
     redirect(303, "/orgs/" + orgId + "/settings");
   },
   delete: async (event) => {

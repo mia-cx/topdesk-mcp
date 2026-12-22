@@ -45,7 +45,8 @@
       in TOPdesk through MCP or changed settings on the dashboard, when, with
       which client, and the record's number and changed fields. It never
       includes what a ticket says or what you searched for. Entries are deleted
-      after 90 days.
+      after 90 days, unless your organisation's admins chose another period,
+      from 30 days to 2 years.
     </li>
   </ul>
 

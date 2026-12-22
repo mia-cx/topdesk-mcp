@@ -2,7 +2,6 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
-  import { auditDays } from "$lib/audit.js";
   import type { PageProps } from "./$types";
 
   let { data }: PageProps = $props();
@@ -34,7 +33,7 @@
     <div
       class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground sm:p-10"
     >
-      Nothing logged in the last {auditDays} days.
+      Nothing logged in the last {data.days} days.
     </div>
   {:else}
     <div class="rounded-lg border">

@@ -45,8 +45,13 @@ test("admins read who did what through MCP and on the dashboard, without ticket 
   assert.match(access, /ada@example\.com .*Changed a member's access bo@example\.com no access.*Triage bot/);
 });
 
-test("only admins can open the audit log", async t => {
-  const { bo, org, page } = await organisation(t);
+test("only admins can open the audit log or change how long it's kept", async t => {
+  const { ada, bo, org, post, page } = await organisation(t);
+  const keep = async (session, days) => (await post(org + "/settings?/auditDays", session, { days })).status;
+  assert.equal(await keep(bo, 30), 403);
+  assert.equal(await keep(ada, 1), 400);
+  assert.equal(await keep(ada, 365), 303);
+  assert.match(rows((await page(org + "/log", ada)).html)[0], /Changed how long the audit log is kept 90 days to 365 days/);
   assert.equal((await page(org + "/log", bo)).status, 403);
   assert.doesNotMatch((await page(org, bo)).html, /Audit log/);
 });
@@ -61,12 +66,14 @@ test("a change that can't be logged isn't sent", async () => {
   assert.deepEqual(sent, ["GET /tas/api/incidents"]);
 });
 
-test("entries are paged, and deleted after 90 days", async t => {
+test("entries are paged, and deleted after 90 days or the period the organisation chose", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   const database = new DatabaseSync(":memory:");
   let alarm = null;
+  const stored = new Map();
   const log = new AuditLog({ storage: {
-    get: async () => undefined,
+    get: async key => stored.get(key),
+    put: async (key, value) => { stored.set(key, value); },
     getAlarm: async () => alarm,
     setAlarm: async time => { alarm = time; },
     sql: {
@@ -78,21 +85,25 @@ test("entries are paged, and deleted after 90 days", async t => {
   } });
   await log.recordAudit(Array.from({ length: 60 }, (_, index) => ({ action: "Old " + index })));
   assert.equal(alarm, Date.now() + dayMs);
-  const first = log.listAudit();
+  const first = await log.listAudit();
   assert.deepEqual([first.entries.length, first.entries[0].action], [50, "Old 59"]);
-  const second = log.listAudit({ before: first.older });
+  const second = await log.listAudit({ before: first.older });
   assert.deepEqual([second.entries.length, second.entries.at(-1).action, second.older], [10, "Old 0", null]);
 
   t.mock.timers.tick(60 * dayMs);
   await log.recordAudit([{ action: "New" }]);
   t.mock.timers.tick(30 * dayMs);
-  assert.deepEqual(log.listAudit().entries.map(entry => entry.action), ["New"]);
+  assert.deepEqual((await log.listAudit()).entries.map(entry => entry.action), ["New"]);
   await log.purgeAudit();
   assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 1);
   assert.equal(alarm, Date.now() + dayMs);
+  // A longer period keeps the entry; a shorter one deletes it at once.
+  await log.setAuditDays(180);
   t.mock.timers.tick(60 * dayMs);
-  alarm = null;
   await log.purgeAudit();
+  assert.deepEqual((await log.listAudit()).entries.map(entry => entry.action), ["New"]);
+  alarm = null;
+  await log.setAuditDays(30);
   assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 0);
   assert.equal(alarm, null);
 });

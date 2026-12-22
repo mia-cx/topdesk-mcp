@@ -35,11 +35,17 @@ export const load: PageServerLoad = async (event) => {
   const params = event.url.searchParams;
   const reads = params.get("show") === "all";
   const before = Number(params.get("before"));
-  const { entries, older }: { entries: Entry[]; older: number | null } =
-    await orgStore(env, event.params.org).listAudit({
-      before: Number.isSafeInteger(before) && before > 0 ? before : null,
-      reads,
-    });
+  const {
+    entries,
+    older,
+    days,
+  }: { entries: Entry[]; older: number | null; days: number } = await orgStore(
+    env,
+    event.params.org,
+  ).listAudit({
+    before: Number.isSafeInteger(before) && before > 0 ? before : null,
+    reads,
+  });
   const userIds = [...new Set(entries.map(({ userId }) => userId))];
   const emails = new Map(
     await Promise.all(
@@ -52,6 +58,7 @@ export const load: PageServerLoad = async (event) => {
   return {
     reads,
     older,
+    days,
     paged: before > 0,
     entries: entries.map((entry) => ({
       ...entry,
