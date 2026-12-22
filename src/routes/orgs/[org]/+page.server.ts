@@ -48,8 +48,15 @@ export const load: PageServerLoad = async (event) => {
     store.apiTokenEnvironments(user),
   ]);
   const flash = event.url.searchParams;
-  // Admins also see environments they can manage but not use.
-  const visible = environments.filter(({ scopes }) => isAdmin || scopes.length);
+  // Admins also see environments they can manage but not use, and members the ones where a TOPdesk
+  // sign-in or API token of theirs is still stored, so they can remove it.
+  const visible = environments.filter(
+    ({ envId, scopes }) =>
+      isAdmin ||
+      scopes.length ||
+      connected.includes(envId) ||
+      withToken.includes(envId),
+  );
   return {
     environments: visible
       .map(({ scopes, version, ...item }) => ({
@@ -108,20 +115,28 @@ export const actions = {
         message: "This environment doesn't use personal API tokens anymore.",
       });
     const { envId, url, version, label } = environment;
+    // Never send a token to another tenant than the form named.
+    if (field("url") !== url)
+      return fail(409, {
+        message: "This environment's TOPdesk URL changed. Check it first.",
+      });
+    const withToken: string[] = await store.apiTokenEnvironments(user);
+    const replacing = withToken.includes(envId);
     const loginName = field("loginName");
     const token = field("token");
     const problem = await apiTokenProblem(url, loginName, token);
     if (problem)
       return fail(400, { apiToken: { envId, loginName, message: problem } });
-    const saved = await store.saveApiToken(envId, user, version, checkedAt, {
-      loginName,
-      token,
-      tenantUrl: url,
-    });
+    const saved = await store.saveApiToken(
+      envId,
+      user,
+      { version, checkedAt, replacing },
+      { loginName, token, tenantUrl: url },
+    );
     if (!saved)
       return fail(409, {
         message:
-          "This environment changed while the token was checked. Try again.",
+          "This environment or your token changed during the check. Try again.",
       });
     await audit(
       env,

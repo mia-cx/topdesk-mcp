@@ -76,6 +76,7 @@
         class="grid gap-4"
       >
         <input type="hidden" name="envId" value={environment.envId} />
+        <input type="hidden" name="url" value={environment.url} />
         {#if entered}
           <p role="alert" class="text-sm text-destructive">{entered.message}</p>
         {/if}

@@ -283,18 +283,18 @@ export class TopdeskConnectionStore {
 
   /**
    * Saves a member's personal API token, `{ loginName, token, tenantUrl }`, if the environment still has
-   * the credentials it had when the token was checked and the member wasn't removed since `checkedAt`.
-   * Returns "added", "replaced" or null.
+   * the `version` it had when the token was checked, the member wasn't removed since `checkedAt`, and a
+   * token they were `replacing` wasn't removed in the meantime. Returns "added", "replaced" or null.
    */
-  async saveApiToken(envId, userId, expectedVersion, checkedAt, apiToken) {
+  async saveApiToken(envId, userId, { version, checkedAt, replacing }, apiToken) {
     const key = apiTokenKey(envId, userId);
     const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, key, apiToken);
     return this.ctx.storage.transaction(async storage => {
       const [record, revokedAt, existing] = await Promise.all([
         storage.get(envKey(envId)), storage.get("revoked:" + userId), storage.get(key)
       ]);
-      if (record?.mode !== "delegated" || record.version !== expectedVersion || record.url !== apiToken.tenantUrl ||
-        checkedAt <= (revokedAt ?? 0)) return null;
+      if (record?.mode !== "delegated" || record.version !== version || record.url !== apiToken.tenantUrl ||
+        checkedAt <= (revokedAt ?? 0) || (replacing && !existing)) return null;
       await storage.put(key, { tenantUrl: apiToken.tenantUrl, sealed });
       return existing ? "replaced" : "added";
     });

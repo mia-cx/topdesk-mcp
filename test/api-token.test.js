@@ -7,10 +7,12 @@ const basic = (loginName, token) => "Basic " + Buffer.from(loginName + ":" + tok
 
 /**
  * An organisation with a user-delegated environment that also offers changes. TOPdesk grants everyone
- * `incidents.read` only, and accepts the API tokens in `valid`. `sent` lists its API requests.
+ * `incidents.read` only, and accepts the API tokens in `valid`. `sent` lists its API requests, and
+ * `during.check` runs while TOPdesk checks a token.
  */
 async function delegated(t) {
   const sent = [];
+  const during = { check: null };
   const valid = new Map([
     [basic("bo", "bo-token"), { id: "1" }],
     [basic("bo", "new-token"), { id: "1", apiAccount: false }],
@@ -23,6 +25,7 @@ async function delegated(t) {
     }
     const auth = request.headers.get("authorization");
     sent.push([url.href, auth]);
+    if (url.pathname === "/tas/api/operators/current") await during.check?.();
     if (auth === basic("moved", "moved-token")) return Response.redirect("https://other.example.com/", 302);
     if (auth.startsWith("Basic ") && !valid.has(auth)) return new Response(null, { status: 401 });
     return Response.json(url.pathname === "/tas/api/operators/current" ? valid.get(auth) : []);
@@ -43,7 +46,8 @@ async function delegated(t) {
       return isError ? text : JSON.parse(text);
     };
   };
-  const saveToken = (loginName, token, session = bo) => post(org + "?/saveToken", session, { envId, loginName, token });
+  const saveToken = (loginName, token, url = "https://acme.topdesk.net") =>
+    post(org + "?/saveToken", bo, { envId, url, loginName, token });
   /** Whether the dashboard shows Bo an API token, or offers to add one. */
   const hasToken = async () => {
     const { html } = await page(org, bo);
@@ -51,7 +55,7 @@ async function delegated(t) {
     assert.equal(html.includes("Add API token for"), !has);
     return has;
   };
-  return { ...fixture, sent, valid, envId, client, saveToken, hasToken, saveEnvironment: fields => save(envId, fields) };
+  return { ...fixture, sent, during, valid, envId, client, saveToken, hasToken, saveEnvironment: fields => save(envId, fields) };
 }
 
 test("a personal API token covers only what TOPdesk sign-in can't, and only for its owner", async t => {
@@ -119,6 +123,31 @@ test("a personal API token covers only what TOPdesk sign-in can't, and only for 
   const log = (await page(org + "/log", ada)).html;
   assert.match(log, /Removed their personal API token[^]*Replaced their personal API token[^]*Added their personal API token/);
   assert.doesNotMatch(log, /(bo|new|wrong|moved|robot)-token/);
+});
+
+test("a member keeps control of their API token while the environment changes around them", async t => {
+  const { ada, bo, org, envId, sent, during, post, page, saveToken, hasToken } = await delegated(t);
+  const removeToken = () => post(org + "?/removeToken", bo, { envId });
+
+  // The token only goes to the tenant the form named.
+  assert.equal((await saveToken("bo", "bo-token", "https://previous.topdesk.net")).status, 409);
+  assert.deepEqual(sent, []);
+
+  // Removing a token while TOPdesk checks its replacement wins.
+  await saveToken("bo", "bo-token");
+  during.check = removeToken;
+  assert.equal((await saveToken("bo", "new-token")).status, 409);
+  during.check = null;
+  assert.equal(await hasToken(), false);
+
+  // Without access they can still remove what's stored, and then the environment is gone for them.
+  await saveToken("bo", "bo-token");
+  await post(org + "/environments/" + envId + "?/access", ada, { userId: "user_BO", access: "none" });
+  const { html } = await page(org, bo);
+  assert.match(html, /No access[^]*API token added/);
+  assert.doesNotMatch(html, /Add API token for/);
+  await removeToken();
+  assert.doesNotMatch((await page(org, bo)).html, /acme\.topdesk\.net/);
 });
 
 test("a personal API token goes with the member, and with the tenant and client ID it was added for", async t => {
