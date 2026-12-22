@@ -25,6 +25,8 @@ Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection ins
 
 **Choose scopes.** Each environment has scopes that decide what MCP may do in it, named as TOPdesk names them: `incidents.write` for a user-delegated integration, **Write tasks** for an application integration, and read, write and archive per module for an API account. Environments start with reading only. MCP clients see only the tools and operations their scopes allow. A change applies to the next request, though a connected client may need to reconnect to list new tools. A scope works only if TOPdesk allows it too.
 
+**Choose who has access.** Each environment has a default for members, all of its scopes or no access, and an admin can give any member their own scopes or no access. This counts for admins too. Members only see environments they can use, and a change applies to their next request. A shared environment's header token isn't tied to a member, so whoever holds it gets all of the environment's scopes.
+
 Entering a new secret or deleting an environment signs out every MCP client connected to it. Saving without a secret keeps the saved one and everyone connected. Removing a member revokes their access at once. Saving does not test credentials; TOPdesk checks them on the first live request.
 
 **Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For a user-delegated environment, connect your TOPdesk account on the dashboard first.

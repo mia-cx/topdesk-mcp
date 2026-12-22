@@ -53,7 +53,7 @@
     >
       {data.isAdmin
         ? "Add a TOPdesk environment to give members MCP access."
-        : "An admin hasn't added a TOPdesk environment yet."}
+        : "No admin has given you access to a TOPdesk environment yet."}
     </div>
   {:else}
     <div class="rounded-lg border">
@@ -95,7 +95,9 @@
                 </Badge>
               </Table.Cell>
               <Table.Cell class="whitespace-normal text-muted-foreground">
-                {#if environment.mode === "account"}
+                {#if !environment.usable}
+                  No access
+                {:else if environment.mode === "account"}
                   {environment.id}
                 {:else if !delegated}
                   Shared, no sign-in needed
@@ -107,7 +109,7 @@
               </Table.Cell>
               <Table.Cell>
                 <div class="flex justify-end gap-1">
-                  {#if delegated && !environment.connected}
+                  {#if delegated && environment.usable && !environment.connected}
                     <form method="POST" action="?/connect">
                       <input
                         type="hidden"

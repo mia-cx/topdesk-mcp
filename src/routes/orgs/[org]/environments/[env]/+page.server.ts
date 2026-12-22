@@ -1,5 +1,11 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { actor, adminMembership, signedIn } from "$lib/server/dashboard";
+import {
+  actor,
+  adminMembership,
+  formActor,
+  signedIn,
+  type Membership,
+} from "$lib/server/dashboard";
 import { knownScopes } from "../../../../../scopes.js";
 import {
   environmentId,
@@ -7,6 +13,7 @@ import {
   orgStore,
   tenantName,
 } from "../../../../../worker-connections.js";
+import { getUser, listOrgMemberships } from "../../../../../workos.js";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
 type Environment = {
@@ -17,6 +24,10 @@ type Environment = {
   mode: string;
   id: string;
   scopes: string[];
+  /** Whether members without an entry in `members` get every scope or none. */
+  everyone: boolean;
+  /** Scopes an admin chose for a member, by user ID. */
+  members: Record<string, string[]>;
 };
 
 const maxCredentialLength = 1024;
@@ -41,7 +52,27 @@ export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
   const { env } = await signedIn(event);
-  return { environment: await existing(env, event) };
+  const environment = await existing(env, event);
+  if (!environment) return { environment, members: [] };
+  const memberships: Membership[] = await listOrgMemberships(
+    env,
+    event.params.org,
+  );
+  const members = await Promise.all(
+    memberships.map(async ({ user_id: userId }) => ({
+      userId,
+      email:
+        ((await getUser(env, userId))?.email as string | undefined) ?? userId,
+      scopes:
+        environment.members[userId]?.filter((id) =>
+          environment.scopes.includes(id),
+        ) ?? null,
+    })),
+  );
+  return {
+    environment,
+    members: members.sort((a, b) => a.email.localeCompare(b.email)),
+  };
 };
 
 export const actions = {
@@ -61,6 +92,7 @@ export const actions = {
       mode: text("mode"),
       id: text("id"),
       scopes: form.getAll("scopes").map(String),
+      everyone: form.has("everyone"),
     };
     // Pasted credentials often carry a trailing space or newline, which TOPdesk rejects.
     const secret = text("secret").trim();
@@ -106,6 +138,7 @@ export const actions = {
         mode: fields.mode,
         id: fields.id.trim(),
         scopes,
+        everyone: fields.everyone,
         secret,
       },
     );
@@ -127,6 +160,39 @@ export const actions = {
       token: orgId + "." + result.envId + "." + result.token,
       label: fields.name.trim() || url.host,
     };
+  },
+  access: async (event) => {
+    const { env, user, orgId, form, field } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    const environment = await existing(env, event);
+    if (!environment) error(404, "Environment not found.");
+    const store = orgStore(env, orgId);
+    const userId = field("userId");
+    const access = field("access");
+    if (!userId) {
+      if (access !== "all" && access !== "none")
+        return fail(400, { message: "Choose the default access." });
+      await store.setDefaultAccess(environment.envId, access === "all");
+    } else {
+      const memberships: Membership[] = await listOrgMemberships(env, orgId);
+      if (!memberships.some(({ user_id }) => user_id === userId))
+        return fail(404, { message: "This person is no longer a member." });
+      const scopes = environment.scopes.filter((id) =>
+        form.getAll("scopes").includes(id),
+      );
+      if (access === "custom" && !scopes.length)
+        return fail(400, {
+          message: "Choose at least one scope, or choose No access.",
+        });
+      if (!["default", "none", "custom"].includes(access))
+        return fail(400, { message: "Choose their access." });
+      await store.setMemberAccess(
+        environment.envId,
+        userId,
+        access === "default" ? null : access === "none" ? [] : scopes,
+      );
+    }
+    redirect(303, event.url.pathname);
   },
   delete: async (event) => {
     const { env, user } = await actor(event);
