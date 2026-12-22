@@ -14,13 +14,19 @@ const columns = ["at", "userId", "client", "environment", "action", "operation",
  * the organisation chose.
  */
 export class AuditLog {
-  constructor(ctx) {
+  /** With zero data retention, `retention.on`, entries are dropped. */
+  constructor(ctx, retention = { on: false }) {
     this.ctx = ctx;
+    this.retention = retention;
   }
 
-  /** Adds entries and returns their IDs, or null once the organisation is being deleted. */
+  /**
+   * Adds entries and returns their IDs, or null once the organisation is being deleted. The ID of a dropped
+   * entry is null.
+   */
   async recordAudit(entries) {
     if (await this.ctx.storage.get(closedKey)) return null;
+    if (this.retention.on) return entries.map(() => null);
     const ids = entries.map(entry => {
       const values = columns.map(name => entry[name] ?? null);
       values[0] ??= Date.now();
@@ -34,6 +40,10 @@ export class AuditLog {
   /** Completes an entry that was added before its outcome was known. */
   settleAudit(id, outcome, target = null) {
     this.#sql("UPDATE audit SET outcome = ?, target = COALESCE(target, ?) WHERE id = ?", outcome, target, id);
+  }
+
+  clearAudit() {
+    this.#sql("DELETE FROM audit");
   }
 
   async auditDays() {

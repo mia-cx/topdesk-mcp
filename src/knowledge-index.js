@@ -112,16 +112,28 @@ export class KnowledgeIndex {
   #client = null;
   // Changes when the index is started or erased, so a step that is still waiting doesn't write afterwards.
   #generation = 0;
+  // The organisation this index belongs to, or null while there is no index.
+  orgId = null;
 
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
   }
 
+  async loadKnowledge() {
+    this.orgId = (await this.ctx.storage.get(stateKey))?.orgId ?? null;
+  }
+
+  /** Whether the index's organisation has zero data retention. Also true when it can't say. */
+  organisationKeepsNothing() {
+    return orgStore(this.env, this.orgId).zeroRetention().catch(() => true);
+  }
+
   /** Builds or fully updates the index from now on with this environment, also after a failure stopped it. */
   async startKnowledge(orgId, envId) {
     this.#generation++;
     this.#client = null;
+    this.orgId = orgId;
     const state = await this.ctx.storage.get(stateKey);
     await this.ctx.storage.put(stateKey, {
       ...state, orgId, envId, failure: null, failures: 0, stopped: false, pass: this.#pass("full")
@@ -131,7 +143,7 @@ export class KnowledgeIndex {
 
   async eraseKnowledge() {
     this.#generation++;
-    this.#client = this.#items = null;
+    this.#client = this.#items = this.orgId = null;
     await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
   }
 

@@ -42,35 +42,82 @@
     </Card.Content>
   </Card.Root>
 
+  {#if !data.zeroRetention}
+    <Card.Root>
+      <Card.Header>
+        <Card.Title>Audit log</Card.Title>
+        <Card.Description>
+          How long entries are kept. Older ones are deleted when you save, and
+          can't be restored.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content>
+        <form method="POST" action="?/auditDays" class="flex gap-2">
+          <Label for="audit-days" class="sr-only">Keep entries for</Label>
+          <Select.Root type="single" name="days" bind:value={days}>
+            <Select.Trigger id="audit-days" class="w-full">
+              {period(Number(days))}
+            </Select.Trigger>
+            <Select.Content>
+              {#each auditDayOptions as option (option)}
+                <Select.Item value={String(option)} label={period(option)} />
+              {/each}
+            </Select.Content>
+          </Select.Root>
+          <Button type="submit" variant="outline">Save</Button>
+        </form>
+        {#if form?.auditMessage}
+          <p role="alert" class="mt-2 text-sm text-destructive">
+            {form.auditMessage}
+          </p>
+        {/if}
+      </Card.Content>
+    </Card.Root>
+  {/if}
+
   <Card.Root>
     <Card.Header>
-      <Card.Title>Audit log</Card.Title>
+      <Card.Title>Zero data retention</Card.Title>
       <Card.Description>
-        How long entries are kept. Older ones are deleted when you save, and
-        can't be restored.
+        Keeps no audit log of this organisation and sends nothing about it to
+        Sentry, which otherwise receives error reports and timings.
       </Card.Description>
     </Card.Header>
-    <Card.Content>
-      <form method="POST" action="?/auditDays" class="flex gap-2">
-        <Label for="audit-days" class="sr-only">Keep entries for</Label>
-        <Select.Root type="single" name="days" bind:value={days}>
-          <Select.Trigger id="audit-days" class="w-full">
-            {period(Number(days))}
-          </Select.Trigger>
-          <Select.Content>
-            {#each auditDayOptions as option (option)}
-              <Select.Item value={String(option)} label={period(option)} />
-            {/each}
-          </Select.Content>
-        </Select.Root>
-        <Button type="submit" variant="outline">Save</Button>
-      </form>
-      {#if form?.auditMessage}
-        <p role="alert" class="mt-2 text-sm text-destructive">
-          {form.auditMessage}
-        </p>
+    {#if data.zeroRetention}
+      <Card.Content class="text-sm">Turned on.</Card.Content>
+    {/if}
+    <Card.Footer>
+      {#if data.zeroRetention}
+        <form method="POST" action="?/zeroRetention">
+          <Button type="submit" variant="outline">Turn off</Button>
+        </form>
+      {:else}
+        <AlertDialog.Root>
+          <AlertDialog.Trigger class={buttonVariants({ variant: "outline" })}>
+            Turn on
+          </AlertDialog.Trigger>
+          <AlertDialog.Content>
+            <AlertDialog.Header>
+              <AlertDialog.Title>
+                Turn on zero data retention?
+              </AlertDialog.Title>
+              <AlertDialog.Description>
+                This deletes the audit log. It can't be restored.
+              </AlertDialog.Description>
+            </AlertDialog.Header>
+            <form method="POST" action="?/zeroRetention">
+              <input type="hidden" name="retention" value="zero" />
+              <AlertDialog.Footer>
+                <AlertDialog.Cancel type="button">Cancel</AlertDialog.Cancel>
+                <Button type="submit" variant="destructive">
+                  Delete log and turn on
+                </Button>
+              </AlertDialog.Footer>
+            </form>
+          </AlertDialog.Content>
+        </AlertDialog.Root>
       {/if}
-    </Card.Content>
+    </Card.Footer>
   </Card.Root>
 
   <Card.Root>

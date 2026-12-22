@@ -8,6 +8,7 @@ import {
   validateAuthorizeRequest,
 } from "../../../oauth.js";
 import type { Membership } from "$lib/server/dashboard";
+import { stopReports } from "../../../monitoring.js";
 import { canWrite } from "../../../scopes.js";
 import {
   isShared,
@@ -40,6 +41,7 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
   const perOrg = await Promise.all(
     memberships.map(async ({ organization_id: orgId, organization_name }) => {
       const store = orgStore(env, orgId);
+      if (await store.zeroRetention()) stopReports();
       const [environments, connected]: [
         {
           envId: string;

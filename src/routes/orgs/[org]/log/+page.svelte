@@ -17,23 +17,29 @@
 <PageHeader title="Audit log" />
 
 <div class="grid grid-cols-1 gap-4 p-4 sm:p-6">
-  <nav aria-label="Filter" class="flex gap-1">
-    {#each [["Changes", "?", !data.reads], ["Everything", "?show=all", data.reads]] as const as [label, href, current] (label)}
-      <Button
-        {href}
-        size="sm"
-        variant={current ? "secondary" : "ghost"}
-        aria-current={current ? "page" : undefined}
-      >
-        {label}
-      </Button>
-    {/each}
-  </nav>
+  {#if !data.zeroRetention}
+    <nav aria-label="Filter" class="flex gap-1">
+      {#each [["Changes", "?", !data.reads], ["Everything", "?show=all", data.reads]] as const as [label, href, current] (label)}
+        <Button
+          {href}
+          size="sm"
+          variant={current ? "secondary" : "ghost"}
+          aria-current={current ? "page" : undefined}
+        >
+          {label}
+        </Button>
+      {/each}
+    </nav>
+  {/if}
   {#if data.entries.length === 0}
     <div
       class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground sm:p-10"
     >
-      Nothing logged in the last {data.days} days.
+      {#if data.zeroRetention}
+        Zero data retention is on, so nothing is logged.
+      {:else}
+        Nothing logged in the last {data.days} days.
+      {/if}
     </div>
   {:else}
     <div class="rounded-lg border">

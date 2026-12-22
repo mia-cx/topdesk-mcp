@@ -4,6 +4,8 @@ import { dataCollection, scrubEvent, scrubName, scrubSpan } from "./lib/scrub.js
 // Without Dedupe, which drops a fault that happens twice in a row, although each one's code was shown to someone.
 const integrations = new Set(["EventFilters", "FunctionToString", "LinkedErrors", "HttpServer", "RequestData"]);
 
+const silentTag = "silent";
+
 /** Sentry's settings for the Worker and its Durable Objects. Without PUBLIC_SENTRY_DSN nothing is sent. */
 const options = env => ({
   dsn: env.PUBLIC_SENTRY_DSN,
@@ -20,7 +22,7 @@ const options = env => ({
   // TOPdesk and WorkOS don't get Sentry's trace headers.
   tracePropagationTargets: [],
   maxBreadcrumbs: 0,
-  beforeSend: scrubEvent,
+  beforeSend: event => event.tags?.[silentTag] ? null : scrubEvent(event),
   beforeSendSpan: scrubSpan
 });
 
@@ -34,11 +36,29 @@ export const monitorWorker = ({ fetch }) => Sentry.withSentry(options, {
 });
 export const monitorObject = Class => Sentry.instrumentDurableObjectWithSentry(options, Class);
 
+/**
+ * Keeps the request, call or alarm that's running now out of Sentry, for an organisation with zero data
+ * retention. All of them share one Sentry client, so it can't be turned off for just this one.
+ */
+export function stopReports() {
+  Sentry.getIsolationScope().setTag(silentTag, true);
+  const span = Sentry.getActiveSpan();
+  if (!span) return;
+  for (const timing of new Set([span, Sentry.getRootSpan(span)])) {
+    // Sentry sends what is sampled when it ends, and what starts inside it follows its parent.
+    const context = timing.spanContext();
+    timing.spanContext = () => ({ ...context, traceFlags: 0 });
+  }
+}
+
+/** Whether faults in what's running now reach Sentry, so that a code can be given for them. */
+export const isReporting = () => Sentry.isEnabled() && !Sentry.getIsolationScope().getScopeData().tags[silentTag];
+
 /** What `monitored` needs, for one MCP request. `actor` is null for direct TOPdesk credentials. */
 export function connectionMonitor(actor) {
   if (actor) Sentry.setTag("organisation", actor.orgId);
   return {
     time: (name, run) => Sentry.startSpan({ name, op: "topdesk" }, run),
-    report: error => Sentry.isEnabled() ? Sentry.captureException(error) : null
+    report: error => isReporting() ? Sentry.captureException(error) : null
   };
 }

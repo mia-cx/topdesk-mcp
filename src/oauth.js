@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
+import { stopReports } from "./monitoring.js";
 import { apiTokenScopes } from "./scopes.js";
 import { clientConfig, environmentId, isShared, orgStore, storageReady } from "./worker-connections.js";
 import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
@@ -459,6 +460,7 @@ export async function handleOAuthCallback(request, env, url) {
       "Referrer-Policy": "same-origin"
     }
   });
+  if (validFlow && await orgStore(env, flow.orgId).zeroRetention()) stopReports();
   // The dashboard shows one message for every failure; the log names the step. No secrets.
   const fail = (step, detail = "") => {
     console.error("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
@@ -564,16 +566,17 @@ async function issueMcpTokens(env, { clientId, scope, resource, includeRefresh, 
  * Checks that a grant still holds: the member hasn't revoked it, the environment exists with the same
  * credential version and, when delegated, the member's TOPdesk session is live (refreshing it if
  * needed). A code being exchanged has no `grantId` yet; every token must have one.
- * Returns the TOPdesk client config, the session the grant is bound to, the actor for the audit log and
- * the name of the knowledge index it may search, or null.
+ * Returns the TOPdesk client config, the session the grant is bound to, the actor for the audit log, the
+ * name of the knowledge index it may search and whether the organisation has zero data retention, or null.
  */
 async function liveGrant(env, { orgId, envId, userId, version, issuedAt, sessionId = null, grantId = null }) {
   if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
   const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt, grantId);
   if (!credentials || credentials.version !== version) return null;
-  const { knowledge } = credentials;
+  const { knowledge, zeroRetention } = credentials;
+  if (zeroRetention) stopReports();
   const actor = { orgId, envId, userId, environment: credentials.label, client: credentials.client };
-  if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor, knowledge };
+  if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor, knowledge, zeroRetention };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;
   const apiToken = apiTokenScopes(credentials.mode, credentials.scopes).length
@@ -583,7 +586,8 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
     config: clientConfig(credentials, userToken, apiToken),
     sessionId: userToken.sessionId,
     actor,
-    knowledge
+    knowledge,
+    zeroRetention
   };
 }
 
@@ -769,7 +773,7 @@ async function liveUserTopdeskToken(env, orgId, credentials, userId, expectedSes
   return refreshUserTopdeskToken(store, credentials, userId, userToken);
 }
 
-/** The TOPdesk client `config`, audit log `actor` and `knowledge` index name behind an MCP access token, or null. */
+/** The TOPdesk client `config`, audit log `actor`, `knowledge` index name and `zeroRetention` behind an MCP access token, or null. */
 export async function verifyAccessToken(env, authorizationHeader) {
   if (!storageReady(env) || typeof authorizationHeader !== "string") return null;
   const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());

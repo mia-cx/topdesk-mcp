@@ -14,11 +14,12 @@ import {
   unauthorizedResponse,
   verifyAccessToken
 } from "./oauth.js";
-import { connectionMonitor, monitorObject, monitorWorker } from "./monitoring.js";
+import { connectionMonitor, monitorObject, monitorWorker, stopReports } from "./monitoring.js";
 import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { ZeroRetention } from "./zero-retention.js";
 
 /**
  * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
@@ -27,22 +28,41 @@ import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, T
 class ConnectionObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.store = new TopdeskConnectionStore(ctx, env);
+    this.retention = new ZeroRetention(ctx);
+    this.store = new TopdeskConnectionStore(ctx, env, this.retention);
     this.reads = new ReadCache();
-    this.audit = new AuditLog(ctx);
+    this.audit = new AuditLog(ctx, this.retention);
     this.knowledge = new KnowledgeIndex(ctx, env);
+    ctx.blockConcurrencyWhile(() => Promise.all([this.retention.loadZeroRetention(), this.knowledge.loadKnowledge()]));
+  }
+
+  /**
+   * Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. Storage
+   * makes both changes or neither, because nothing is awaited in between.
+   */
+  async changeZeroRetention(on) {
+    const saved = this.retention.setZeroRetention(on);
+    if (on) this.audit.clearAudit();
+    await saved;
   }
 
   async alarm() {
+    if (this.knowledge.orgId ? await this.knowledge.organisationKeepsNothing() : this.retention.on) stopReports();
     if (!await this.knowledge.continueKnowledge()) await this.audit.purgeAudit();
   }
 }
 
-// Expose every store, cache, log and index method over Durable Object RPC.
-for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex })) {
+// Expose every method of these parts over Durable Object RPC.
+const parts = {
+  store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention
+};
+for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
-    ConnectionObject.prototype[name] = function (...args) { return this[part][name](...args); };
+    ConnectionObject.prototype[name] = async function (...args) {
+      if (this.knowledge.orgId ? await this.knowledge.organisationKeepsNothing() : this.retention.on) stopReports();
+      return this[part][name](...args);
+    };
   }
 }
 
@@ -53,13 +73,17 @@ function tenantReads(env, config) {
   return config && env.TOPDESK_CONNECTIONS?.getByName("reads:" + new URL(config.TOPDESK_URL).host);
 }
 
-/** The organisation's audit log for one MCP request, see `audited`. `flush` stores the entries passed to `add`. */
-function auditLog(env, { orgId, envId, ...who }) {
+/**
+ * The organisation's audit log for one MCP request, see `audited`. `flush` stores the entries passed to `add`.
+ * With `zeroRetention`, `add` drops them right away, so that they stay out of a log that an admin turns on
+ * before the request ends. `start` still asks the organisation, which refuses changes while it's being deleted.
+ */
+function auditLog(env, { orgId, envId, ...who }, zeroRetention) {
   const store = orgStore(env, orgId);
   const added = [];
   const report = error => console.error("Audit log failed: " + error.message);
   return {
-    add: entry => added.push({ ...who, ...entry, at: Date.now() }),
+    add: entry => zeroRetention || added.push({ ...who, ...entry, at: Date.now() }),
     async start(entry) {
       const ids = await store.recordAudit([{ ...who, ...entry }]).catch(report);
       if (!ids) throw new Error("Couldn't write to the audit log, so nothing was changed. Try again later.");
@@ -130,11 +154,13 @@ async function route(request, env, ctx) {
   // Direct credentials belong to no organisation, so there's no log for them.
   let actor = null;
   let knowledge = null;
+  let zeroRetention = false;
   if (authorization !== null) {
-    ({ config, actor, knowledge } = await verifyAccessToken(env, authorization) ?? {});
+    ({ config, actor, knowledge, zeroRetention } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    ({ config, actor, knowledge } = await storedConnection(env, token) ?? {});
+    ({ config, actor, knowledge, zeroRetention } = await storedConnection(env, token) ?? {});
+    if (zeroRetention) stopReports();
     if (!config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
@@ -154,7 +180,7 @@ async function route(request, env, ctx) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
-  const log = actor && auditLog(env, actor);
+  const log = actor && auditLog(env, actor, zeroRetention);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
     cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
     searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {

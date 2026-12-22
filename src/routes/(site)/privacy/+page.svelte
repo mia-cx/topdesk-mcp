@@ -51,7 +51,8 @@
       which client, and the record's number and changed fields. It never
       includes what a ticket says or what you searched for. Entries are deleted
       after 90 days, unless your organisation's admins chose another period,
-      from 30 days to 2 years.
+      from 30 days to 2 years. With zero data retention there is no log, and
+      turning it on deletes the existing one.
     </li>
     <li>
       A search index of your TOPdesk knowledge items, if an admin turns on
@@ -86,7 +87,8 @@
     <li>
       Sentry receives reports when something breaks, and how long requests take,
       in the EU. They name the page or kind of request and your organisation's
-      ID, never what a ticket says, what you searched for or who you are.
+      ID, never what a ticket says, what you searched for or who you are. An
+      organisation with zero data retention isn't in them.
     </li>
   </ul>
 

@@ -41,6 +41,8 @@ The index follows changes within an hour, and new translations and removed items
 
 **Read the audit log.** Admins see what members did through MCP and what changed on the dashboard: who, with which client, in which environment, the operation, the record's number or ID, the names of the fields that changed, and the result. It also shows requests that were refused because of scopes. Ticket contents, search terms and credentials are never logged. A change is logged before it's sent to TOPdesk, and isn't sent if that fails. Requests with a header token are logged as **Header token**, because they aren't tied to a member. Entries are deleted after 90 days, or after the period an admin chooses under **Settings**, from 30 days to 2 years.
 
+**Turn on zero data retention.** An admin turns it on under **Settings**. The organisation then has no audit log, the existing one is deleted, and nothing about the organisation goes to Sentry, so faults show no code either. Its environments, sign-ins and MCP clients stay stored, because MCP can't work without them, and so does the index of [knowledge search](#hosted-mcp) if an admin turned that on.
+
 **Connect with a header token.** Entering the secret of an application integration or API account environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
 
 **Connect with your own headers.** This option does not require WorkOS.
@@ -230,7 +232,7 @@ Run `npm run refresh` to regenerate the compressed snapshot from the public Expl
 
 The hosted server and its dashboard report faults and server timings to [Sentry](https://sentry.io), in its EU region. A report holds the stack trace, the page or TOPdesk operation without its IDs, and the organisation's ID. `src/lib/scrub.js` lists what may be sent; ticket contents, search terms, credentials, names, email addresses and IP addresses never are, and `test/monitoring.test.js` checks that. The error page and MCP answers show a code that finds the report in Sentry.
 
-`PUBLIC_SENTRY_DSN` and `PUBLIC_SENTRY_ENVIRONMENT` are set per environment in `wrangler.jsonc`. Every request is timed on staging and one in ten in production. Leave out the DSN to send nothing. In the Sentry project, keep **Prevent Storing of IP Addresses** on, with an advanced scrubbing rule that removes anything from `$user.geo.**`, because Sentry derives a location from the sender's IP address even when it doesn't store the address. The local server never reports anything.
+`PUBLIC_SENTRY_DSN` and `PUBLIC_SENTRY_ENVIRONMENT` are set per environment in `wrangler.jsonc`. Every request is timed on staging and one in ten in production. Leave out the DSN to send nothing. In the Sentry project, keep **Prevent Storing of IP Addresses** on, with an advanced scrubbing rule that removes anything from `$user.geo.**`, because Sentry derives a location from the sender's IP address even when it doesn't store the address. The local server never reports anything, and neither does an organisation with zero data retention.
 
 ### Configure hosted sign-in
 

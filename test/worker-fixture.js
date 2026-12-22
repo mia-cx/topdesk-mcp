@@ -131,6 +131,7 @@ const fakeAi = `
   export class Ai extends WorkerEntrypoint {
     run(model, { text }) {
       if (model !== "@cf/baai/bge-m3") throw new Error("Unexpected model " + model);
+      if (text.includes("break the model")) throw new Error("The model is broken");
       return { shape: [text.length, 1024], data: text.map(embed) };
     }
   }

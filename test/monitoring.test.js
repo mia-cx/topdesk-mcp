@@ -72,3 +72,72 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
   }
   assert.deepEqual(traced, []);
 });
+
+test("with zero data retention an organisation has no audit log and nothing reaches Sentry", async t => {
+  const envelopes = [];
+  let held;
+  const { ada, bo, org, workos, post, page, addEnvironment, connect, refresh, use } = await organisation(t, async (request, url) => {
+    if (url.hostname === "o1.ingest.de.sentry.io") {
+      envelopes.push(await request.text());
+      return Response.json({});
+    }
+    if (url.pathname === "/oauth/token") return Response.json({ access_token: "app-token", expires_in: 3600 });
+    await held;
+    return url.pathname.includes("knowledge") ? Response.json({ item: [] }) : new Response("{", { headers: { "Content-Type": "application/json" } });
+  }, { PUBLIC_SENTRY_DSN: "https://key@o1.ingest.de.sentry.io/1", PUBLIC_SENTRY_ENVIRONMENT: "staging" });
+  const environment = await addEnvironment({ name: "Triage bot", everyone: "on", scopes: ["assets.read", "tasks.write", "knowledge-items.read"] });
+  await post(environment.path + "?/knowledge", ada, { search: "on" });
+  const token = { "X-Topdesk-Connection-Token": environment.token };
+  /** Uses MCP and the dashboard in every way that reports something, and returns what reached Sentry. */
+  async function session() {
+    envelopes.length = 0;
+    const client = await connect(bo, environment);
+    assert.equal((await refresh(client.refresh_token)).status, 200);
+    const answers = [];
+    for (const headers of [{ Authorization: "Bearer " + client.access_token }, token]) {
+      answers.push((await use(headers, "list_assets", {})).content[0].text);
+      await use(headers, "find_knowledge_items", { query: "break the model" });
+      await use(headers, "call", { operation: "POST /tas/api/operatorChanges", body: {} });
+    }
+    await post(environment.path + "?/knowledge", ada, { search: "on" });
+    workos.failing = true;
+    const { status, html } = await page(org + "/members", ada);
+    workos.failing = false;
+    assert.equal(status, 500);
+    // Timings are sent half a second after a request.
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    return { answers, html, sent: envelopes.join("\n") };
+  }
+
+  const reported = await session();
+  assert.match(reported.answers[0], /Invalid JSON.*error code [0-9a-f]{32}/);
+  for (const text of ["WorkOS request failed", "Knowledge search by meaning failed", "Invalid JSON", "POST /mcp", "alarm", "/orgs/:org/members"]) {
+    assert.ok(reported.sent.includes(text), text);
+  }
+  assert.match((await page(org + "/log?show=all", ada)).html, /Connected an MCP client/);
+
+  await post(org + "/settings?/zeroRetention", bo, { retention: "zero" });
+  assert.match((await page(org + "/log?show=all", ada)).html, /Connected an MCP client/);
+  await post(org + "/settings?/zeroRetention", ada, { retention: "zero" });
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  const silent = await session();
+  assert.equal(silent.sent, "");
+  assert.match(silent.answers[0], /Invalid JSON/);
+  assert.ok(!/[0-9a-f]{32}/.test(silent.answers.join() + silent.html), "A code that finds nothing was shown");
+  assert.match((await page(org + "/log?show=all", ada)).html, /nothing is logged/);
+
+  // The old log is gone, and logging starts again from here, without a read that was still going on.
+  let release;
+  held = new Promise(resolve => { release = resolve; });
+  const reading = use(token, "list_assets", {});
+  await new Promise(resolve => setTimeout(resolve, 200));
+  await post(org + "/settings?/zeroRetention", ada, {});
+  release();
+  await reading;
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const { html } = await page(org + "/log?show=all", ada);
+  assert.match(html, /Turned off zero data retention/);
+  assert.doesNotMatch(html, /Header token/);
+  assert.doesNotMatch(html, /Connected an MCP client/);
+  assert.match((await session()).sent, /WorkOS request failed/);
+});
