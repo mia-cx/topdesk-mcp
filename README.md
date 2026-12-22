@@ -152,6 +152,18 @@ TOPdesk asks integrations to keep their traffic low, so the server saves request
 
 Requests with If-Match or If-None-Match always go to TOPdesk.
 
+### Rate limits
+
+The hosted server limits each connection, so a runaway client can't flood TOPdesk or slow down others:
+
+| Who | MCP requests per minute | TOPdesk requests per minute |
+| --- | --- | --- |
+| A member, per environment | 120 | 300 |
+| A header token, for integrations and other unattended work | 300 | 1,000 |
+| Direct TOPdesk credentials, per IP address | 120 | 300 |
+
+Answers from the cache don't count toward the TOPdesk limit. Over a limit, the server answers 429 and asks to wait a minute; a TOPdesk request over the limit isn't sent. Signing in and registering clients is limited to 30 requests per minute per IP address, and token requests to 300. Cloudflare counts per location and approximately, so treat these as safety limits rather than exact quotas. They are set in `wrangler.jsonc` and `src/rate-limits.js`. The local server has no limits.
+
 ### Request formats
 
 - **Paths and queries** use raw values. Keep placeholders in the operation and pass `"path":{"id":"..."}` separately. Use arrays for repeated query values. Named headers support Accept, Accept-Language, If-Match and If-None-Match. The server returns redirects to the caller without following them.
