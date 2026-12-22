@@ -99,7 +99,13 @@ export const load: PageServerLoad = async (event) => {
       const own = here.filter(({ mode }) => !isShared(mode));
       return {
         host,
-        modes: [...new Set(here.map(({ mode }) => mode))],
+        modes: [
+          ...new Set(
+            here
+              .filter(({ scopes }) => isAdmin || scopes.length)
+              .map(({ mode }) => mode),
+          ),
+        ],
         outdated: outdated.get(host) ?? 0,
         /** The methods with which this member works as themselves, normally one. */
         own: own.map((method) => ({
@@ -119,6 +125,10 @@ export const load: PageServerLoad = async (event) => {
           .map(({ label }) => label),
       };
     }),
+    /** Someone who only works as themselves has no use for knowing how others sign in. */
+    showModes:
+      isAdmin ||
+      visible.some(({ mode, scopes }) => isShared(mode) && scopes.length),
     connectedHost:
       visible.find((item) => item.envId === flash.get("connected"))?.host ??
       null,

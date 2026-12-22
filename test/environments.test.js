@@ -40,7 +40,12 @@ test("sign-in methods for the same TOPdesk are one environment", async t => {
   assert.equal((await page(org, ada)).html.split("<tr").length - 1, 2, await overview(ada));
   const { html } = await page(robot.tenantPath, ada);
   assert.match(text(html), /User-delegated integration Everyone .*Robot Application integration Nobody/);
-  assert.doesNotMatch(await overview(bo), /Robot/);
+  // Bo can only work with their own account, so other ways to sign in are left out until they may use one.
+  assert.match(await overview(ada), /Sign-in methods/);
+  assert.doesNotMatch(await overview(bo), /Robot|Sign-in methods|User-delegated/);
+  await post(robot.path + "?/access", ada, { userId: "user_BO", access: "custom", scopes: "tasks.read" });
+  assert.match(await overview(bo), /Sign-in methods .*Application integration/);
+  await post(robot.path + "?/access", ada, { userId: "user_BO", access: "none" });
   assert.equal((await approval(bo)).choices.length, 1);
 
   // Everyone works as themselves in one way, so there's no second user-delegated integration. Another TOPdesk can have its own.
