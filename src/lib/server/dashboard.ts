@@ -72,17 +72,20 @@ export function directory(event: RequestEvent): Promise<Directory> {
   );
 }
 
-/** The email address of someone who may have left the organisation, from the copy. */
+/**
+ * The email address of someone who may have left the organisation, from the copy. Their ID if WorkOS can't
+ * say, so that a change is still logged.
+ */
 export async function emailOf(
   event: RequestEvent,
   userId: string,
 ): Promise<string> {
-  const { email }: Account = await copiedAccount(
+  const known: Account | null = await copiedAccount(
     event.platform?.env,
     waitUntil(event),
     userId,
-  );
-  return email ?? userId;
+  ).catch(() => null);
+  return known?.email ?? userId;
 }
 
 /** Like `signedIn`, for form actions: rejects cross-site posts and expired sessions. */

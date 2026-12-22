@@ -26,6 +26,7 @@ test("pages open without asking WorkOS, and changes made here show at once", asy
   await post(org + "/members?/remove", ada, { membershipId: membership.id });
   assert.equal((await page(org, bo)).status, 404);
   assert.doesNotMatch((await page(org + "/members", ada)).html, /bo@example\.com/);
+  assert.match((await page(org + "/log", ada)).html, /Removed a member/);
   // Whoever joins gets in at once, whatever the copy says.
   await post(org + "/members?/invite", ada, { email: "bo@example.com", role: "member" });
   workos.accept("bo@example.com");
@@ -82,6 +83,10 @@ test("an old copy is used once more while a new one is made, unless something ch
   assert.equal(await roleShown(), "admin");
   await Promise.all(background);
   assert.equal(logged.mock.callCount(), 1);
+  // Without an answer the old copy doesn't count anymore.
+  await assert.rejects(roleShown(), /Down/);
+  answer = () => {};
+  await roleShown();
   assert.equal(await copy.expireWorkos(), true);
   assert.equal(await copy.expireWorkos(), false);
 });

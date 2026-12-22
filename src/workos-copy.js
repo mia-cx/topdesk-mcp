@@ -44,7 +44,8 @@ const copyOf = (env, id) => env.TOPDESK_CONNECTIONS.getByName("workos:" + id);
 /**
  * The copy of what `load` answers for `id`, or the answer itself when there's no copy yet. A copy older than
  * half a minute is still used, and refreshed after the response with `waitUntil`. So a change made in WorkOS
- * itself shows up one page later. The dashboard's own changes call `forget`.
+ * itself shows up one page later. If refreshing fails the copy is dropped, so that nobody keeps access they
+ * may have lost. The dashboard's own changes call `forget`.
  */
 async function copied(env, waitUntil, id, load) {
   const copy = copyOf(env, id);
@@ -56,7 +57,10 @@ async function copied(env, waitUntil, id, load) {
   };
   if (value === undefined) return refresh();
   if (Date.now() - at > freshMs) {
-    waitUntil(refresh().catch(error => console.error(new Fault("Refreshing the copy from WorkOS failed", { cause: error }))));
+    waitUntil(refresh().catch(async error => {
+      console.error(new Fault("Refreshing the copy from WorkOS failed", { cause: error }));
+      await copy.forgetWorkos();
+    }));
   }
   return value;
 }

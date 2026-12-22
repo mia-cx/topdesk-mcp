@@ -87,8 +87,8 @@ export const actions = {
       await store.reopen();
       throw cause;
     }
-    await forget(env, orgId, ...members);
     await store.removeAll();
+    await forget(env, orgId, ...members);
     redirect(303, "/orgs");
   },
 } satisfies Actions;
