@@ -136,6 +136,15 @@ test("only configured operations, headers and write permissions reach the tenant
   await assert.rejects(execute('return await call({operation:"POST /tas/api/incidents",body:{}})', call), /Read-only/);
 });
 
+test("a call that names another tool is told which operation to use", async () => {
+  const call = createClient(env, () => assert.fail("Unexpected HTTP request"));
+  for (const name of search({}).workflowTools) {
+    const { message } = await call({ operation: name }).catch(error => error);
+    assert.ok(message.startsWith(name + " is a separate tool"), message);
+    assert.ok(search({ operation: message.match(/"(.+)"/)[1] }).family);
+  }
+});
+
 test("dry runs validate writes and preview session changes without sending credentials or requests", async () => {
   const operation = "PATCH /tas/api/incidents/id/{id}";
   const update = { operation, dryRun: true, path: { id: "A B" }, body: { briefDescription: "example" } };
