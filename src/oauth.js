@@ -610,13 +610,15 @@ const issuedGrant = claims => ({ ...claims, grantId: claims.grantId ?? "" });
 const inactiveGrant = () => oauthError("invalid_grant", "TOPdesk connection is no longer active");
 
 /**
- * Before issuing tokens, confirms with WorkOS that the user is still a member, and checks the
+ * Before issuing tokens, confirms with WorkOS that the user is still a member, then checks the
  * grant itself. Returns `{ grant }` or `{ error }` with the OAuth error response.
  */
 async function memberGrant(env, record) {
-  const [member, grant] = await Promise.all([isMember(env, record.userId, record.orgId), liveGrant(env, record)]);
+  // First, because checking the grant can refresh the member's TOPdesk session.
+  const member = await isMember(env, record.userId, record.orgId);
   if (member === null) return { error: oauthError("server_error", "Failed to verify membership", 502) };
   if (!member) return { error: oauthError("invalid_grant", "User is no longer a member of this organisation") };
+  const grant = await liveGrant(env, record);
   return grant ? { grant } : { error: inactiveGrant() };
 }
 
