@@ -16,8 +16,14 @@
   let base = $derived("/orgs/" + data.organisation.id);
   let fields = $derived(form?.fields);
   let mode = $derived(fields?.mode ?? data.environment?.mode ?? "delegated");
-  // A saved secret belongs to the mode it was entered for.
-  let saved = $derived(data.environment?.mode === mode);
+  let url = $derived(fields?.url ?? data.environment?.url ?? "");
+  let id = $derived(fields?.id ?? data.environment?.id ?? "");
+  // A saved secret only works for the URL, mode and ID it was entered with.
+  let saved = $derived(
+    data.environment?.mode === mode &&
+      data.environment.url === URL.parse(url.trim())?.origin &&
+      data.environment.id === id.trim(),
+  );
   const modes = [
     {
       value: "delegated",
@@ -107,7 +113,7 @@
               type="url"
               name="url"
               placeholder="https://example.topdesk.net"
-              value={fields?.url ?? data.environment?.url ?? ""}
+              bind:value={url}
               maxlength={128}
               required
             />
@@ -153,7 +159,7 @@
             <Input
               id="env-id"
               name="id"
-              value={fields?.id ?? data.environment?.id ?? ""}
+              bind:value={id}
               maxlength={1024}
               required
             />
