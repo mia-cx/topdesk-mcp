@@ -373,3 +373,25 @@ test("pages that are too large are read in smaller ones, and an item that is too
   }, { query: "titel" });
   assert.deepEqual(results.map(({ number }) => number), ["KI 5", "KI 6", "KI 7"]);
 });
+
+test("items that are read one by one are at least a second apart", async t => {
+  const kb = knowledgeBase(Array.from({ length: 1000 }, (_, id) => page(id, "woord" + id)));
+  const { index, pass, finds } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(1);
+  // Only the translation's date changes, so the hourly check doesn't see it and the nightly one does.
+  for (const item of kb.items.slice(0, 10)) {
+    item.translations.nl.content = "Over nieuw" + Number(item.id.slice(-4));
+    item.translated.nl = Date.now();
+  }
+  const times = [];
+  const { answer } = kb;
+  kb.answer = (request, url) => {
+    if (url.pathname !== root) times.push(Date.now());
+    return answer(request, url);
+  };
+  await pass(24);
+  assert.equal(times.length, 10);
+  assert.ok(times.slice(1).every((time, index) => time - times[index] >= 1000), times.join());
+  assert.equal((await finds("nieuw7"))[0], 7);
+});

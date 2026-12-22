@@ -21,7 +21,8 @@ const maxBackoffMs = 6 * hourMs;
 // TOPdesk returns at most 1,000 items per page. With their text, 50 stay under the client's 8 MiB.
 const listPage = 1000;
 const contentPage = 50;
-const refreshBatch = 10;
+// Reading items one by one takes a request each, so those are spread out to go easy on TOPdesk.
+const singleReadGapMs = 1000;
 const modifiedFields = "modificationDate,translation.modificationDate,availableTranslations";
 
 // More than a search returns, because the caller may not be allowed to open the best ones.
@@ -104,7 +105,7 @@ function ranking(entries) {
  *   that are gone.
  * - `recent`, hourly: the items modified since the last pass, with their text.
  * - `content`, when a full pass finds many stale items, as the first one does: every item with its text.
- * Stale items that no pass covered are then read one by one.
+ * Stale items that no pass covered are then read one by one, at most one per second.
  */
 export class KnowledgeIndex {
   #items = null;
@@ -276,9 +277,10 @@ export class KnowledgeIndex {
       const lastNight = Math.floor((now - nightMs) / dayMs) * dayMs + nightMs;
       state.pass = this.#pass((state.fullAt ?? 0) < lastNight ? "full" : "recent", state.checkedAt);
     }
-    if (state.pass) await this.#readPage(state, call, embed);
-    else await this.#refresh(call, embed);
-    if (state.pass || this.#stale(1).length) return 0;
+    const single = !state.pass;
+    if (single) await this.#refresh(call, embed);
+    else await this.#readPage(state, call, embed);
+    if (state.pass || this.#stale(1).length) return single ? singleReadGapMs : 0;
     Object.assign(state, { updatedAt: Date.now(), failure: null, failures: 0 });
     return hourMs;
   }
@@ -370,28 +372,27 @@ export class KnowledgeIndex {
     if (this.#stale().length > Math.ceil(listed.size / contentPage)) state.pass = this.#pass("content");
   }
 
-  /** Reads a few stale items one by one. */
+  /** Reads one stale item. */
   async #refresh(call, embed) {
-    for (const { id, ki, language } of this.#stale(refreshBatch)) {
-      const answer = await call({
-        operation: knowledgeRead, path: { identifier: ki },
-        query: { fields: contentFields + "," + modifiedFields, ...(language && { language }) }
-      });
-      if (!answer) {
-        // The next full pass marks it as stale again, in case it got smaller.
-        this.#sql("UPDATE items SET stale = 0 WHERE id = ?", id);
-        continue;
-      }
-      if ([403, 404].includes(answer.status)) {
-        this.#remove(id);
-        continue;
-      }
-      checkAnswer(answer);
-      const item = { ...answer.data, id: ki };
-      await this.#index([{
-        item, language, modified: [item.modificationDate, item.translation?.modificationDate].join(" ")
-      }], embed);
+    const [{ id, ki, language }] = this.#stale(1);
+    const answer = await call({
+      operation: knowledgeRead, path: { identifier: ki },
+      query: { fields: contentFields + "," + modifiedFields, ...(language && { language }) }
+    });
+    if (!answer) {
+      // The next full pass marks it as stale again, in case it got smaller.
+      this.#sql("UPDATE items SET stale = 0 WHERE id = ?", id);
+      return;
     }
+    if ([403, 404].includes(answer.status)) {
+      this.#remove(id);
+      return;
+    }
+    checkAnswer(answer);
+    const item = { ...answer.data, id: ki };
+    await this.#index([{
+      item, language, modified: [item.modificationDate, item.translation?.modificationDate].join(" ")
+    }], embed);
   }
 
   /** Stores the embeddings and words of these items, unless their text is what it was. */
