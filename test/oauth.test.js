@@ -124,11 +124,11 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   const orgPath = (await post("/orgs", adminSession, { name: "Acme" })).headers.get("location");
   const orgId = orgPath.slice("/orgs/".length);
   assert.equal((await post(orgPath + "/environments/new?/save", adminSession, [
-    ...Object.entries({ url: "https://acme.topdesk.net", mode: "delegated", id: "acme-client-id", secret: "acme-client-secret" }),
+    ...Object.entries({ url: "https://acme.topdesk.net", mode: "delegated", id: "acme-client-id", secret: "acme-client-secret", everyone: "on" }),
     ["scopes", "incidents.read"], ["scopes", "incidents.write"], ["scopes", "services.read"]
   ])).status, 303);
   assert.equal((await post(orgPath + "/environments/new?/save", adminSession, {
-    url: "https://beta.topdesk.net", mode: "application", id: "beta-client-id", secret: "beta-client-secret", scopes: "tasks.read"
+    url: "https://beta.topdesk.net", mode: "application", id: "beta-client-id", secret: "beta-client-secret", scopes: "tasks.read", everyone: "on"
   })).status, 200);
   // Environments are listed by URL: acme, then beta.
   const [acmeId, betaId] = Array.from((await page(orgPath, adminSession)).html

@@ -390,9 +390,9 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
   return code;
 }
 
-/** Starts a member's TOPdesk sign-in for a delegated environment. */
+/** Starts a member's TOPdesk sign-in for a delegated environment they have access to. */
 export async function startTopdeskConnect(env, userId, orgId, envId, origin) {
-  const credentials = await orgStore(env, orgId).credentials(envId);
+  const credentials = await orgStore(env, orgId).credentials(envId, userId);
   if (credentials?.mode !== "delegated") return null;
   const state = randomToken();
   // PKCE binds the code TOPdesk returns to this browser's flow.
@@ -480,8 +480,8 @@ export async function handleOAuthCallback(request, env, url) {
     return fail("WorkOS membership check failed");
   }
   const store = orgStore(env, flow.orgId);
-  const credentials = await store.credentials(flow.envId);
-  if (credentials?.mode !== "delegated") return fail("environment missing or not user-delegated");
+  const credentials = await store.credentials(flow.envId, session.user);
+  if (credentials?.mode !== "delegated") return fail("environment missing, not user-delegated or no access");
   const params = {
     grant_type: "authorization_code",
     code: upstreamCode,

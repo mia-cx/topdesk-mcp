@@ -54,7 +54,7 @@ test("anyone can run organisations with members, roles and shared environments",
 
   // Admins add shared environments and get a header token once.
   const environment = {
-    url: "https://acme.topdesk.net", mode: "application", id: "app-client", secret: "app-secret", scopes: "tasks.read"
+    url: "https://acme.topdesk.net", mode: "application", id: "app-client", secret: "app-secret", scopes: "tasks.read", everyone: "on"
   };
   const saved = await post(acme + "/environments/new?/save", ada, environment);
   assert.equal(saved.status, 200);

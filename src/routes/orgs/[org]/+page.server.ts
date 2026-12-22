@@ -14,25 +14,33 @@ type Environment = {
   url: string;
   mode: string;
   id: string;
+  /** The scopes this member may use; none without access. */
+  scopes: string[];
 };
 
 export const load: PageServerLoad = async (event) => {
-  await event.parent();
+  const { isAdmin } = await event.parent();
   const { env, user } = await signedIn(event);
   const store = orgStore(env, event.params.org);
   const [environments, connected]: [Environment[], string[]] =
     await Promise.all([
-      store.listEnvironments(),
+      store.listEnvironments(user),
       store.connectedEnvironments(user),
     ]);
   const flash = event.url.searchParams;
+  // Admins also see environments they can manage but not use.
+  const visible = environments.filter(({ scopes }) => isAdmin || scopes.length);
   return {
-    environments: environments
-      .map((item) => ({ ...item, connected: connected.includes(item.envId) }))
+    environments: visible
+      .map(({ scopes, ...item }) => ({
+        ...item,
+        usable: scopes.length > 0,
+        connected: connected.includes(item.envId),
+      }))
       .sort((a, b) => a.label.localeCompare(b.label)),
     connectedLabel:
-      environments.find((item) => item.envId === flash.get("connected"))
-        ?.label ?? null,
+      visible.find((item) => item.envId === flash.get("connected"))?.label ??
+      null,
     topdeskStatus: flash.get("topdesk"),
   };
 };

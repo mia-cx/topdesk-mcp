@@ -120,7 +120,7 @@ export const actions = {
     const store = orgStore(env, orgId);
     await store.removeMember(target.user_id);
     await deleteMembership(env, target.id);
-    await store.removeMember(target.user_id);
+    await store.removeMember(target.user_id, true);
     if (target.user_id === user) redirect(303, "/orgs");
     back(orgId);
   },

@@ -49,6 +49,15 @@ export function clientConfig({ mode, url, id, secret, scopes }, userToken = null
     : { ...config, TOPDESK_CLIENT_ID: id, TOPDESK_CLIENT_SECRET: secret };
 }
 
+/**
+ * The environment scopes a member may use: the ones an admin chose for them, or else the default, which
+ * is all of them or none. The environment's own scopes are always the limit.
+ */
+function memberScopes({ mode, scopes = readScopes(mode), everyone = true, members = {} }, userId) {
+  const chosen = members[userId] ?? (everyone ? scopes : []);
+  return scopes.filter(id => chosen.includes(id));
+}
+
 /** What members see for an environment: its name, or the tenant's host when it has none. */
 const environmentLabel = ({ name, url }) => name || new URL(url).host;
 
@@ -59,7 +68,7 @@ const envKey = envId => "env:" + envId;
 const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
 
 /**
- * Storage for one organisation. Each environment record keeps its scopes, its sealed secret, a `version` that
+ * Storage for one organisation. Each environment record keeps its scopes and who may use them, its sealed secret, a `version` that
  * changes with every new secret (revoking MCP tokens issued against it) and, in a shared mode, the hash
  * of its header token. Delegated environments also keep one TOPdesk session per member.
  */
@@ -69,16 +78,41 @@ export class TopdeskConnectionStore {
     this.env = env;
   }
 
-  /** Every environment, with `label`: its name, or the tenant's host when it has none. */
-  async listEnvironments() {
+  /**
+   * Every environment, with `label`: its name, or the tenant's host when it has none. With a `userId`,
+   * `scopes` are the ones that member may use, which is none without access.
+   */
+  async listEnvironments(userId = null) {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    return [...records.values()].map(({ envId, name = "", url, mode, id, version, scopes = readScopes(mode) }) => ({
-      envId, name, label: environmentLabel({ name, url }), url, mode, id, version, scopes
-    }));
+    return [...records.values()].map(record => {
+      const { envId, name = "", url, mode, id, version, scopes = readScopes(mode), everyone = true, members = {} } = record;
+      const shown = { envId, name, label: environmentLabel({ name, url }), url, mode, id, version };
+      return userId ? { ...shown, scopes: memberScopes(record, userId) } : { ...shown, scopes, everyone, members };
+    });
+  }
+
+  /** Whether members without scopes of their own may use the environment. */
+  setDefaultAccess(envId, everyone) {
+    return this.#updateEnvironment(envId, record => ({ ...record, everyone }));
+  }
+
+  /** Limits a member to `scopes`, where an empty list means no access. Null gives them the default again. */
+  setMemberAccess(envId, userId, scopes) {
+    return this.#updateEnvironment(envId, record => {
+      const { [userId]: _, ...members } = record.members ?? {};
+      return { ...record, members: scopes ? { ...members, [userId]: scopes } : members };
+    });
+  }
+
+  #updateEnvironment(envId, change) {
+    return this.ctx.storage.transaction(async storage => {
+      const record = await storage.get(envKey(envId));
+      if (record) await storage.put(envKey(envId), change(record));
+    });
   }
 
   /**
-   * Creates or changes an environment. Without `config.secret` it keeps the saved secret, version and
+   * Creates or changes an environment. `config.everyone` sets the default access of a new one. Without `config.secret` it keeps the saved secret, version and
    * header token, so nobody is signed out. A saved secret only works for the URL, mode and ID it was
    * entered with, which also keeps it from being sent to another tenant.
    */
@@ -108,6 +142,7 @@ export class TopdeskConnectionStore {
       }
       await storage.put(envKey(id), {
         envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, scopes: config.scopes,
+        everyone: previous ? previous.everyone : config.everyone, members: previous?.members,
         secret, tokenHash, version: randomToken()
       });
       return { envId: id, token };
@@ -139,16 +174,21 @@ export class TopdeskConnectionStore {
     await this.ctx.storage.put(closedKey, true);
   }
 
-  /** Full credentials for server-side use: `{ envId, url, mode, id, secret, version, scopes }`. */
-  async credentials(envId) {
+  /**
+   * Full credentials for server-side use: `{ envId, url, mode, id, secret, version, scopes }`. With a
+   * `userId`, only what that member may use, and null when that is nothing.
+   */
+  async credentials(envId, userId = null) {
     const [record, closed] = await Promise.all([
       this.ctx.storage.get(envKey(envId)),
       this.ctx.storage.get(closedKey)
     ]);
     if (!record || closed) return null;
+    const scopes = userId ? memberScopes(record, userId) : record.scopes ?? readScopes(record.mode);
+    if (!scopes.length) return null;
     const secret = await open(this.env.TOPDESK_STORAGE_PASSWORD, envKey(envId), record.secret);
     if (typeof secret !== "string") return null;
-    const { url, mode, id, version, scopes = readScopes(mode) } = record;
+    const { url, mode, id, version } = record;
     return { envId, url, mode, id, secret, version, scopes };
   }
 
@@ -218,20 +258,28 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been
-   * removed from the organisation since then.
+   * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been removed
+   * from the organisation since then or has no access to the environment.
    */
   async grantCredentials(envId, userId, issuedAt) {
     const revokedAt = await this.ctx.storage.get("revoked:" + userId);
     if (!Number.isFinite(issuedAt) || (revokedAt && issuedAt <= revokedAt)) return null;
-    return this.credentials(envId);
+    return this.credentials(envId, userId);
   }
 
-  /** Disconnects a removed member everywhere and revokes every MCP grant they hold. */
-  removeMember(userId) {
+  /**
+   * Disconnects a removed member everywhere and revokes every MCP grant they hold. They get no access
+   * to any environment until WorkOS has removed them. Pass `left` then, so they start with the default if
+   * they ever come back.
+   */
+  removeMember(userId, left = false) {
     return this.ctx.storage.transaction(async storage => {
       await storage.put("revoked:" + userId, Date.now());
       await this.#deleteUserTokens(storage, key => key.endsWith(":" + userId));
+      for (const [key, record] of await storage.list({ prefix: "env:" })) {
+        const { [userId]: _, ...members } = record.members ?? {};
+        await storage.put(key, { ...record, members: left ? members : { ...members, [userId]: [] } });
+      }
     });
   }
 

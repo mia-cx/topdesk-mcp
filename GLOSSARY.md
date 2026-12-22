@@ -22,4 +22,6 @@
 
 **Scope**: A kind of access an admin turns on for an **environment**, such as reading incidents. Named after TOPdesk's scopes for a user-delegated integration, its permissions for an application integration, and its modules for an API account.
 
+**Access**: The **scopes** of an **environment** that one member may use. Members get the environment's default, all or none, unless an admin chose theirs.
+
 **Shared**: Describes a **mode** where every member acts as the same TOPdesk identity. Shared environments also get a header token for MCP clients without OAuth.

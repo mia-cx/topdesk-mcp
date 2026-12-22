@@ -30,7 +30,7 @@ const flowCookieOptions = {
 };
 
 /**
- * Every environment in the user's organisations. `ready` means MCP can act right away:
+ * Every environment the user has access to in their organisations. `ready` means MCP can act right away:
  * shared environments always, delegated ones once the user connected TOPdesk.
  * `key` includes the credential version, so approving after an admin changed the
  * environment fails instead of granting access to credentials the user never saw.
@@ -51,11 +51,12 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
         }[],
         string[],
       ] = await Promise.all([
-        store.listEnvironments(),
+        store.listEnvironments(user),
         store.connectedEnvironments(user),
       ]);
-      return environments.map(
-        ({ envId, label, url, mode, version, scopes }) => ({
+      return environments
+        .filter(({ scopes }) => scopes.length)
+        .map(({ envId, label, url, mode, version, scopes }) => ({
           key: [orgId, envId, version].join("/"),
           orgId,
           envId,
@@ -66,8 +67,7 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
           url,
           writes: canWrite(scopes),
           ready: isShared(mode) || connected.includes(envId),
-        }),
-      );
+        }));
     }),
   );
   return perOrg
