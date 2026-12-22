@@ -3,12 +3,12 @@ import type { HandleClientError } from "@sveltejs/kit";
 import { env } from "$env/dynamic/public";
 import { dataCollection, scrubEvent } from "$lib/scrub.js";
 
+// Without Dedupe, as in monitoring.js.
 const integrations = [
   "EventFilters",
   "FunctionToString",
   "GlobalHandlers",
   "LinkedErrors",
-  "Dedupe",
 ];
 
 // Errors only: no timings, clicks, sessions or recordings from the browser.

@@ -1,7 +1,8 @@
 import * as Sentry from "@sentry/cloudflare";
 import { dataCollection, scrubEvent, scrubName, scrubSpan } from "./lib/scrub.js";
 
-const integrations = new Set(["EventFilters", "FunctionToString", "LinkedErrors", "Dedupe", "HttpServer", "RequestData"]);
+// Without Dedupe, which drops a fault that happens twice in a row, although each one's code was shown to someone.
+const integrations = new Set(["EventFilters", "FunctionToString", "LinkedErrors", "HttpServer", "RequestData"]);
 
 /** Sentry's settings for the Worker and its Durable Objects. Without PUBLIC_SENTRY_DSN nothing is sent. */
 const options = env => ({

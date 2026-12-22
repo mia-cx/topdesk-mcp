@@ -39,6 +39,11 @@ export function encode(body, media, headers) {
   return bytes(body?.base64);
 }
 
+/** TOPdesk couldn't be reached, didn't answer in time or sent something unreadable. */
+export class TopdeskFault extends Error {
+  name = "TopdeskFault";
+}
+
 export async function decode(response, binary = false) {
   if (!response.body) return null;
   const chunks = [];
@@ -58,7 +63,7 @@ export async function decode(response, binary = false) {
     try {
       return JSON.parse(data.toString());
     } catch {
-      throw new Error("Invalid JSON from TOPdesk (HTTP " + response.status + ")");
+      throw new TopdeskFault("Invalid JSON from TOPdesk (HTTP " + response.status + ")");
     }
   }
   if (type.startsWith("text/") || type.endsWith("xml")) return data.toString();
