@@ -173,7 +173,7 @@ test("with zero data retention an organisation has no audit log and nothing reac
     assert.ok(reported.sent.includes(text), text);
   }
   assert.ok(reported.sent.includes("/orgs/:org/environments/:tenant"));
-  assert.ok(!reported.sent.includes("acme.topdesk.net"));
+  assert.doesNotMatch(reported.sent, /acme\.topdesk/);
   assert.match((await page(org + "/log?show=all", ada)).html, /Connected an MCP client/);
 
   await post(org + "/settings?/zeroRetention", bo, { retention: "zero" });
