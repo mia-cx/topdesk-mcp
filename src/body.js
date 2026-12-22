@@ -45,7 +45,9 @@ export async function decode(response, binary = false) {
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > 8 * 1024 * 1024) throw new Error("TOPdesk response exceeded 8 MiB. Request a smaller page.");
+    if (size > 8 * 1024 * 1024) {
+      throw Object.assign(new Error("TOPdesk response exceeded 8 MiB. Request a smaller page."), { tooLarge: true });
+    }
     chunks.push(chunk);
   }
   if (!size) return null;

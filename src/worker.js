@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { DurableObject } from "cloudflare:workers";
 import { AuditLog } from "./audit-log.js";
 import site from "../.svelte-kit/cloudflare/_worker.js";
+import { KnowledgeIndex } from "./knowledge-index.js";
 import { createServer } from "./mcp.js";
 import {
   authorizationServerMetadata,
@@ -16,24 +17,28 @@ import {
 import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
-import { orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 
-/** One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`, caches its reads. */
+/**
+ * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
+ * caches its reads. One per organisation and tenant, from `knowledgeIndex`, holds its knowledge search index.
+ */
 export class TopdeskConnection extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.store = new TopdeskConnectionStore(ctx, env);
     this.reads = new ReadCache();
     this.audit = new AuditLog(ctx);
+    this.knowledge = new KnowledgeIndex(ctx, env);
   }
 
-  alarm() {
-    return this.audit.purgeAudit();
+  async alarm() {
+    if (!await this.knowledge.continueKnowledge()) await this.audit.purgeAudit();
   }
 }
 
-// Expose every store, cache and log method over Durable Object RPC.
-for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog })) {
+// Expose every store, cache, log and index method over Durable Object RPC.
+for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex })) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
     TopdeskConnection.prototype[name] = function (...args) { return this[part][name](...args); };
@@ -121,11 +126,12 @@ async function route(request, env, ctx) {
   let config = null;
   // Direct credentials belong to no organisation, so there's no log for them.
   let actor = null;
+  let knowledge = null;
   if (authorization !== null) {
-    ({ config, actor } = await verifyAccessToken(env, authorization) ?? {});
+    ({ config, actor, knowledge } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    ({ config, actor } = await storedConnection(env, token) ?? {});
+    ({ config, actor, knowledge } = await storedConnection(env, token) ?? {});
     if (!config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
@@ -146,7 +152,10 @@ async function route(request, env, ctx) {
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
   const log = actor && auditLog(env, actor);
-  const server = createServer(config, executeWorker.bind(null, env.LOADER), tenantReads(env, config), log, limits.send);
+  const server = createServer(config, executeWorker.bind(null, env.LOADER), {
+    cache: tenantReads(env, config), log, send: limits.send,
+    searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query))
+  });
   await server.connect(transport);
   try {
     const response = await transport.handleRequest(request);

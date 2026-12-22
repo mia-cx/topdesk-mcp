@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { apiTokenScopes, readScopes, scopeSetting } from "./scopes.js";
+import { apiTokenScopes, knowledgeScope, readScopes, scopeSetting } from "./scopes.js";
 import { orgId } from "./workos.js";
 
 /**
@@ -26,9 +26,17 @@ export function orgStore(env, organizationId) {
   return env.TOPDESK_CONNECTIONS.getByName(organizationId);
 }
 
+/** The name of the index that knowledge search uses for a TOPdesk URL in one organisation. */
+export const knowledgeName = (organizationId, url) => "knowledge:" + organizationId + ":" + new URL(url).host;
+
+/** The Durable Object that holds a knowledge search index, see `KnowledgeIndex`. */
+export function knowledgeIndex(env, name) {
+  return env.TOPDESK_CONNECTIONS.getByName(name);
+}
+
 /**
- * Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk client `config` and
- * the `actor` for the audit log.
+ * Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk client `config`,
+ * the `actor` for the audit log and the name of the `knowledge` index it may search, if any.
  */
 export async function storedConnection(env, token) {
   if (!storageReady(env)) return null;
@@ -38,7 +46,8 @@ export async function storedConnection(env, token) {
   const credentials = await orgStore(env, organizationId).resolveToken(envId, secret);
   return credentials && {
     config: clientConfig(credentials),
-    actor: { orgId: organizationId, envId, environment: credentials.label, client: "Header token" }
+    actor: { orgId: organizationId, envId, environment: credentials.label, client: "Header token" },
+    knowledge: credentials.knowledge
   };
 }
 
@@ -91,7 +100,8 @@ const usedAtPrecisionMs = 3600_000;
  * Storage for one organisation. Each environment record keeps its scopes and who may use them, its sealed secret, a `version` that
  * changes with every new secret (revoking MCP tokens issued against it) and, in a shared mode, the hash
  * of its header token. Delegated environments also keep one TOPdesk session per member, and their
- * personal API token if they added one. A grant record per connected MCP client lets members see and
+ * personal API token if they added one. `knowledge` names the search index an environment is the source
+ * of. A grant record per connected MCP client lets members see and
  * revoke theirs.
  */
 export class TopdeskConnectionStore {
@@ -102,14 +112,19 @@ export class TopdeskConnectionStore {
 
   /**
    * Every environment, with `label`: its name, or the tenant's host when it has none. With a `userId`,
-   * `scopes` are the ones that member may use, which is none without access.
+   * `scopes` are the ones that member may use, which is none without access. Without one, `knowledgeSource`
+   * is the label of the environment that knowledge search for the same tenant is turned on for, if any.
    */
   async listEnvironments(userId = null) {
     const records = await this.ctx.storage.list({ prefix: "env:" });
-    return [...records.values()].map(record => {
+    const all = [...records.values()];
+    const sources = new Map(all.filter(({ knowledge }) => knowledge).map(record => [record.url, environmentLabel(record)]));
+    return all.map(record => {
       const { envId, name = "", url, mode, id, version, scopes = readScopes(mode), everyone = true, members = {} } = record;
       const shown = { envId, name, label: environmentLabel({ name, url }), url, mode, id, version };
-      return userId ? { ...shown, scopes: memberScopes(record, userId) } : { ...shown, scopes, everyone, members };
+      return userId ? { ...shown, scopes: memberScopes(record, userId) } : {
+        ...shown, scopes, everyone, members, knowledge: Boolean(record.knowledge), knowledgeSource: sources.get(url) ?? null
+      };
     });
   }
 
@@ -136,14 +151,15 @@ export class TopdeskConnectionStore {
   /**
    * Creates or changes an environment. `config.everyone` sets the default access of a new one. Without `config.secret` it keeps the saved secret, version and
    * header token, so nobody is signed out. A saved secret only works for the URL, mode and ID it was
-   * entered with, which also keeps it from being sent to another tenant.
+   * entered with, which also keeps it from being sent to another tenant. Knowledge search stays on as long
+   * as the environment is shared, has its scope and keeps its URL; `knowledgeOff` says it was turned off.
    */
   async saveEnvironment(envId, config) {
     const id = envId ?? "env_" + Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString("hex");
     const token = config.secret && isShared(config.mode) ? randomToken() : null;
     const secret = config.secret && await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
     const tokenHash = token && base64url(await digest(token));
-    return this.ctx.storage.transaction(async storage => {
+    const { knowledge, ...result } = await this.ctx.storage.transaction(async storage => {
       if (await storage.get(closedKey)) return { error: "missing" };
       const previous = await storage.get(envKey(id));
       if (envId && !previous) return { error: "missing" };
@@ -153,11 +169,15 @@ export class TopdeskConnectionStore {
       if ([...others.values()].some(record => record.envId !== id && environmentLabel(record).toLowerCase() === label)) {
         return { error: "duplicate" };
       }
+      const keepsKnowledge = previous?.knowledge && isShared(config.mode) && previous.url === config.url &&
+        config.scopes.includes(knowledgeScope);
+      const kept = { knowledge: keepsKnowledge ? previous.knowledge : undefined };
+      const saved = { envId: id, token, knowledge: previous?.knowledge, knowledgeOff: Boolean(previous?.knowledge && !keepsKnowledge) };
       const sameAccount = previous && ["url", "id", "mode"].every(key => previous[key] === config[key]);
       if (!secret) {
         if (!sameAccount) return { error: "secret" };
-        await storage.put(envKey(id), { ...previous, name: config.name, scopes: config.scopes });
-        return { envId: id, token };
+        await storage.put(envKey(id), { ...previous, ...kept, name: config.name, scopes: config.scopes });
+        return saved;
       }
       if (previous && !sameAccount) {
         await this.#deleteUserTokens(storage, owner => owner.startsWith(id + ":"));
@@ -165,17 +185,69 @@ export class TopdeskConnectionStore {
       await storage.put(envKey(id), {
         envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, scopes: config.scopes,
         everyone: previous ? previous.everyone : config.everyone, members: previous?.members,
-        secret, tokenHash, version: randomToken()
+        secret, tokenHash, version: randomToken(), ...kept
       });
-      return { envId: id, token };
+      return saved;
     });
+    if (result.knowledgeOff) await this.#eraseKnowledge(knowledge);
+    return result;
   }
 
-  removeEnvironment(envId) {
-    return this.ctx.storage.transaction(async storage => {
+  async removeEnvironment(envId) {
+    const knowledge = await this.ctx.storage.transaction(async storage => {
+      const record = await storage.get(envKey(envId));
       await storage.delete(envKey(envId));
       await this.#deleteUserTokens(storage, owner => owner.startsWith(envId + ":"));
+      return record?.knowledge;
     });
+    if (knowledge) await this.#eraseKnowledge(knowledge);
+  }
+
+  /**
+   * Turns knowledge search on for the environment's tenant, with this shared environment as the source.
+   * When it's on already, this updates the whole index now. Returns whether it's possible: it needs the
+   * scope, and only one environment per tenant can be the source.
+   */
+  async turnOnKnowledge(organizationId, envId) {
+    const name = await this.ctx.storage.transaction(async storage => {
+      const records = await storage.list({ prefix: "env:" });
+      const record = records.get(envKey(envId));
+      if (await storage.get(closedKey) || !record || !isShared(record.mode)) return null;
+      if (!(record.scopes ?? readScopes(record.mode)).includes(knowledgeScope)) return null;
+      const knowledge = knowledgeName(organizationId, record.url);
+      if ([...records.values()].some(other => other.envId !== envId && other.knowledge === knowledge)) return null;
+      await storage.put(envKey(envId), { ...record, knowledge });
+      return knowledge;
+    });
+    if (name) await knowledgeIndex(this.env, name).startKnowledge(organizationId, envId);
+    return Boolean(name);
+  }
+
+  /** Turns knowledge search off and deletes its index. Returns whether it was on. */
+  async turnOffKnowledge(envId) {
+    const record = await this.ctx.storage.get(envKey(envId));
+    if (!record?.knowledge) return false;
+    await this.#updateEnvironment(envId, ({ knowledge, ...rest }) => rest);
+    await this.#eraseKnowledge(record.knowledge);
+    return true;
+  }
+
+  /**
+   * For the index: the `credentials` of the environment it reads with, which are null while the organisation
+   * is closed. Returns null once knowledge search is off, and the index then deletes itself.
+   */
+  async knowledgeSource(envId) {
+    const record = await this.ctx.storage.get(envKey(envId));
+    return record?.knowledge ? { credentials: await this.credentials(envId) } : null;
+  }
+
+  /** If this fails, the index deletes itself at its next alarm, because it has no source anymore. */
+  async #eraseKnowledge(name) {
+    try {
+      await knowledgeIndex(this.env, name).eraseKnowledge();
+    } catch (error) {
+      console.error("Couldn't erase a knowledge index: " + error.message);
+    }
   }
 
   /**
@@ -192,13 +264,16 @@ export class TopdeskConnectionStore {
 
   /** Erases everything but stays closed, so a late request can't recreate the organisation's data. */
   async removeAll() {
+    const records = await this.ctx.storage.list({ prefix: "env:" });
     await this.ctx.storage.deleteAll();
     await this.ctx.storage.put(closedKey, true);
+    for (const { knowledge } of records.values()) if (knowledge) await this.#eraseKnowledge(knowledge);
   }
 
   /**
-   * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes }`. With a
-   * `userId`, only what that member may use, and null when that is nothing.
+   * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge }`.
+   * With a `userId`, only what that member may use, and null when that is nothing. `knowledge` names the
+   * tenant's knowledge search index when it's on and in scope.
    */
   async credentials(envId, userId = null) {
     const [record, closed] = await Promise.all([
@@ -211,7 +286,9 @@ export class TopdeskConnectionStore {
     const secret = await open(this.env.TOPDESK_STORAGE_PASSWORD, envKey(envId), record.secret);
     if (typeof secret !== "string") return null;
     const { url, mode, id, version } = record;
-    return { envId, label: environmentLabel(record), url, mode, id, secret, version, scopes };
+    const others = scopes.includes(knowledgeScope) ? [...(await this.ctx.storage.list({ prefix: "env:" })).values()] : [];
+    const knowledge = others.find(other => other.knowledge && other.url === url)?.knowledge ?? null;
+    return { envId, label: environmentLabel(record), url, mode, id, secret, version, scopes, knowledge };
   }
 
   async resolveToken(envId, token) {

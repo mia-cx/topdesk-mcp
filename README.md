@@ -31,6 +31,10 @@ Open the [TOPdesk MCP home page](https://topdesk.mcp.mia.cx/) for connection ins
 
 Entering a new secret or deleting an environment signs out every MCP client connected to it. Saving without a secret keeps the saved one and everyone connected. Changing the URL, mode or client ID also deletes every member's TOPdesk sign-in and personal API token. Removing a member revokes their access and deletes theirs at once. Saving an environment does not test credentials; TOPdesk checks them on the first live request.
 
+**Turn on knowledge search.** TOPdesk's API can't search the text of knowledge items, so MCP can keep a search index of them. On the page of an application integration or API account environment that can read knowledge items, an admin turns on **Knowledge search**. MCP then reads the knowledge items with that environment's credentials, in every language they have, and MCP clients get the tool `find_knowledge_items`. It works in all of the organisation's environments for that TOPdesk URL, user-delegated ones included, for members who may read knowledge items there. It finds them by meaning, also across Dutch and English, and by exact word, such as an error code, a product name or a number. Each match is read from TOPdesk as the member who searches, so nobody finds what they can't open.
+
+The index follows changes within an hour, and new translations and removed items every night. For 2,000 knowledge items in two languages that takes about 52 TOPdesk requests a day, plus a sign-in per update for an application integration. The page shows how many are indexed, when that was last updated, and what went wrong if it failed. Turning it off deletes the index, and so does deleting the environment or the organisation, removing the scope, or changing the URL or to a user-delegated integration.
+
 **Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For a user-delegated environment, connect your TOPdesk account on the dashboard first.
 
 **See and revoke MCP clients.** The **MCP clients** page lists the clients you connected with OAuth, with their environment and when you last used them. Revoking one signs it out at once. Clients drop off the list after 30 days without use.
@@ -94,6 +98,7 @@ The server starts **read-only**. It permits GET requests outside session managem
 | Tool | Example input | Result |
 | --- | --- | --- |
 | `list_incidents` | `{"pageSize":5,"fields":"number,briefDescription"}` | Five incident summaries. Typed workflow tools also cover changes, assets, people and Knowledge Base items. |
+| `find_knowledge_items` | `{"query":"can't sign in after a password change"}` | At most five knowledge items with number, title, excerpt, language and link. Only with [knowledge search](#hosted-mcp) turned on. |
 | `search` | `{"query":"get incidents","limit":3}` | Ranked operation templates with TOPdesk examples and field notes. Use `{}` for families, FIQL syntax and the workflow tool list. |
 | `call` | `{"operation":"GET /tas/api/incidents","query":{"pageSize":5}}` | One HTTP response with `ok`, `status`, selected `headers` and `data`. |
 | `execute` | `{"code":"return (await search({family:'incident'})).total"}` | The JSON value returned by an async JavaScript body. |
@@ -234,4 +239,6 @@ Run `npm run refresh` to regenerate the compressed snapshot from the public Expl
 
 3. For local development, copy `.dev.vars.example` to `.dev.vars.staging`, fill in the values from a WorkOS test environment, and register `http://localhost:8787/auth/callback` with WorkOS. Open `http://localhost:8787/` after starting `npm run dev`.
 
-Each organisation's environments live in its own SQLite-backed Durable Object. Credentials are encrypted with AES-GCM, and only a hash of each header token is stored. Changing the cookie password signs everyone out. Changing or losing the storage password makes stored credentials unreadable, and admins must save their environments again. Without these settings, the home page and direct-header MCP connections remain available.
+Knowledge search uses Workers AI through the `AI` binding in `wrangler.jsonc`, which needs no setup. With `npm run dev`, that binding still calls Workers AI on your Cloudflare account.
+
+Each organisation's environments live in its own SQLite-backed Durable Object, and each knowledge search index in one of its own. Credentials are encrypted with AES-GCM, and only a hash of each header token is stored. Changing the cookie password signs everyone out. Changing or losing the storage password makes stored credentials unreadable, and admins must save their environments again. Without these settings, the home page and direct-header MCP connections remain available.

@@ -9,7 +9,7 @@ export const users = {
 
 /**
  * An organisation where Ada is admin and Bo a member. `addEnvironment` adds a shared environment that can
- * read and write tasks, and `connect` signs an MCP client in to it through the approval screen. A
+ * read and write tasks, or has the `scopes` given, and `connect` signs an MCP client in to it through the approval screen. A
  * user-delegated environment first needs `connectTopdesk`. `topdesk(request, url)` answers for TOPdesk.
  */
 export async function organisation(t, topdesk = (request, url) => url.pathname === "/oauth/token"
@@ -23,10 +23,10 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   const org = (await post("/orgs", ada, { name: "Acme" })).headers.get("location");
   await post(org + "/members?/invite", ada, { email: users.bo.email, role: "member" });
   const membership = workos.accept(users.bo.email);
-  const addEnvironment = async fields => {
+  const addEnvironment = async ({ scopes = ["tasks.read", "tasks.write"], ...fields }) => {
     const saved = await post(org + "/environments/new?/save", ada, [
       ...Object.entries({ url: "https://acme.topdesk.net", mode: "application", id: "app", secret: "secret", ...fields }),
-      ["scopes", "tasks.read"], ["scopes", "tasks.write"]
+      ...scopes.map(scope => ["scopes", scope])
     ]);
     const [, envId, secret] = (await saved.text()).match(/org_\w+\.(env_[a-f0-9]{24})\.([\w-]{43})/);
     return { path: org + "/environments/" + envId, envId, token: [org.slice("/orgs/".length), envId, secret].join(".") };
@@ -96,5 +96,5 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   };
   const bearer = ({ access_token }) => tools({ Authorization: "Bearer " + access_token });
   const use = async (headers, name, args) => (await (await rpc(headers, "tools/call", { name, arguments: args })).json()).result;
-  return { request, use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
+  return { request, runtime: worker.runtime, rpc, use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
 }

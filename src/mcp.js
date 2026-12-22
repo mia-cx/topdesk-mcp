@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { audited } from "./audited.js";
-import { allowedTools, search, searchInput } from "./catalog.js";
+import { allowedTools, lookup, search, searchInput } from "./catalog.js";
 import { bundleReads } from "./bundle.js";
 import { createClient, callInput } from "./client.js";
+import { findKnowledgeItems, knowledgeInput, knowledgeInstructions, knowledgeRead } from "./knowledge.js";
 import { maxAgeSeconds } from "./read-cache.js";
 import { connectionAccess } from "./scopes.js";
 import manifest from "../package.json" with { type: "json" };
@@ -21,12 +22,17 @@ export const instructions = [
   "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
-/** Offers only what the connection's scopes allow. `log` is the audit log, see `audited`. `send` replaces `fetch` for TOPdesk. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
-export function createServer(env, execute, cache, log, send = fetch) {
+/**
+ * Offers only what the connection's scopes allow. `log` is the audit log, see `audited`. `send` replaces
+ * `fetch` for TOPdesk. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one.
+ * `searchKnowledge(query)` searches the tenant's knowledge index, if it has one.
+ */
+export function createServer(env, execute, { cache, log, send = fetch, searchKnowledge } = {}) {
   const { version } = manifest;
   const access = env && connectionAccess(env);
+  const knowledge = Boolean(searchKnowledge && access?.allows(knowledgeRead, lookup(knowledgeRead).family));
   const server = new McpServer({ name: "topdesk", version }, {
-    instructions: [instructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
+    instructions: [instructions, knowledge && knowledgeInstructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
   const call = createClient(env, send, cache);
@@ -81,6 +87,19 @@ export function createServer(env, execute, cache, log, send = fetch) {
     const result = await execute(code, (args, callSignal) => preview({ ...args, dryRun: true }, callSignal), signal, discover);
     return { dryRun: true, result, previews };
   });
+  if (knowledge) {
+    tool("find_knowledge_items", "Find knowledge items by meaning and by exact word. Returns at most 5 with number, title, an excerpt and a link. Read the whole item with get_knowledge_item.", knowledgeInput, async (args, signal) => {
+      let target = null;
+      try {
+        const found = await findKnowledgeItems({ search: searchKnowledge, call, url: env.TOPDESK_URL }, args, signal);
+        target = found.results.map(({ number }) => number).join(", ") || null;
+        return found;
+      } finally {
+        // Only what the member got to see. The log's readers may not know that the other matches exist.
+        log?.add({ action: "Searched knowledge items", target, read: true });
+      }
+    }, { readOnlyHint: true });
+  }
   for (const { name, description, input, request, readOnlyHint } of allowedTools(access.allows)) {
     tool(name, description, input, (args, signal) => loggedCall(request(args), signal), { readOnlyHint, backedByCall: true });
   }

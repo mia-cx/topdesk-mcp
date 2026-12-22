@@ -53,6 +53,13 @@
       after 90 days, unless your organisation's admins chose another period,
       from 30 days to 2 years.
     </li>
+    <li>
+      A search index of your TOPdesk knowledge items, if an admin turns on
+      knowledge search. For each item it holds its ID, numbers that stand for
+      what the text means, and a list of the words that occur in its title and
+      text. It doesn't hold the title or text itself, or the order of the words,
+      but the words can show what an item is about.
+    </li>
   </ul>
 
   <h2>What isn't stored</h2>
@@ -69,15 +76,21 @@
 
   <h2>Who processes data</h2>
   <ul>
-    <li>Cloudflare runs the service and stores the encrypted data.</li>
+    <li>
+      Cloudflare runs the service and stores the data. With knowledge search on,
+      the text of knowledge items and what you search for go through
+      Cloudflare's Workers AI to be turned into numbers. Neither the text nor
+      your search is kept.
+    </li>
     <li>WorkOS handles sign-in, organisations and invites.</li>
   </ul>
 
   <h2>Deleting data</h2>
   <p>
     Deleting an environment deletes its credentials and its members' TOPdesk
-    sign-ins and API tokens. Removing a member deletes theirs. Deleting an
-    organisation deletes everything stored for it.
+    sign-ins and API tokens. Turning off knowledge search deletes its index, and
+    so does deleting the environment it was turned on for. Removing a member
+    deletes theirs. Deleting an organisation deletes everything stored for it.
   </p>
 
   <h2>Contact</h2>

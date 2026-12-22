@@ -26,4 +26,10 @@
 
 **Access**: The **scopes** of an **environment** that one member may use. Members get the environment's default, all or none, unless an admin chose theirs.
 
+**Knowledge item**: An article in TOPdesk's knowledge base, with a number such as KI 0012 and a text per language.
+
+**Knowledge search**: Finding **knowledge items** by meaning and by word through the **tool** `find_knowledge_items`. An admin turns it on for one **shared** **environment** per tenant, and it then works in all of the **organisation**'s environments for that tenant.
+
+**Index**: What **knowledge search** stores about a tenant's **knowledge items** to find them: embeddings, which are numbers that stand for what a text means, and which words occur in which item. It never holds the text.
+
 **Shared**: Describes a **mode** where every member acts as the same TOPdesk identity. Shared environments also get a header token for MCP clients without OAuth.

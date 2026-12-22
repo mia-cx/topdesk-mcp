@@ -14,6 +14,7 @@
   import { clientConfig } from "$lib/config";
   import { readScopes } from "../../../../../scopes.js";
   import EnvironmentAccess from "./EnvironmentAccess.svelte";
+  import KnowledgeSearch from "./KnowledgeSearch.svelte";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -227,6 +228,9 @@
         environment={data.environment}
         members={data.members}
       />
+      {#if data.knowledge}
+        <KnowledgeSearch {...data.knowledge} />
+      {/if}
       <Card.Root>
         <Card.Header>
           <Card.Title>Delete environment</Card.Title>

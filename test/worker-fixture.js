@@ -105,6 +105,34 @@ export function fakeWorkos(users) {
   };
 }
 
+/**
+ * Stands in for the embedding model. Texts about the same topic get similar vectors, in either language and
+ * with different words. Runs inside the fake AI Worker too, so it can't use anything from this module.
+ */
+export function embed(text) {
+  const topics = [["wachtwoord", "password", "inloggen", "account"], ["printer", "print", "paper", "papier"],
+    ["outlook", "mail", "mailbox"], ["vpn", "thuiswerken", "remote"], ["salary", "salaris", "loon"]];
+  const vector = Array(1024).fill(0);
+  for (const word of text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)) {
+    const topic = topics.findIndex(words => words.includes(word));
+    const hash = [...word].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 1000, 7);
+    if (topic < 0) vector[24 + hash] += 0.15;
+    else vector[topic] += 1;
+  }
+  return vector;
+}
+
+const fakeAi = `
+  import { WorkerEntrypoint } from "cloudflare:workers";
+  ${embed}
+  export class Ai extends WorkerEntrypoint {
+    run(model, { text }) {
+      if (model !== "@cf/baai/bge-m3") throw new Error("Unexpected model " + model);
+      return { shape: [text.length, 1024], data: text.map(embed) };
+    }
+  }
+  export default {};`;
+
 /** Runs the built Worker with WorkOS faked, every other outbound request sent to `topdesk`, and `extraEnv` added to its vars. */
 export function startWorker(t, workos, topdesk, extraEnv = {}) {
   const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
@@ -117,6 +145,7 @@ export function startWorker(t, workos, topdesk, extraEnv = {}) {
     .map(({ name, namespace_id, simple }) => [name, { type: "rate-limit", namespace: namespace_id, simple }]));
   const values = Object.fromEntries(Object.entries({ ...env, ...extraEnv }).map(([key, value]) => [key, { type: "text", value }]));
   const runtime = new Miniflare({
+    unsafeInspectDurableObjects: true,
     workers: [{
       config: {
         name: config.name,
@@ -128,6 +157,7 @@ export function startWorker(t, workos, topdesk, extraEnv = {}) {
           ...values,
           LOADER: { type: "worker-loader" },
           ...limits,
+          AI: { type: "worker", worker: "fake-ai", exportName: "Ai" },
           TOPDESK_CONNECTIONS: { type: "durable-object", worker: config.name, exportName: "TopdeskConnection" }
         }
       },
@@ -139,6 +169,13 @@ export function startWorker(t, workos, topdesk, extraEnv = {}) {
             return url.origin === "https://api.workos.com" ? workos.handle(request, url) : topdesk(request, url);
           }
         }
+      }
+    }, {
+      config: {
+        name: "fake-ai",
+        compatibilityDate: config.compatibility_date,
+        manifest: { mainModule: "ai.js", modules: { "ai.js": { type: "esm", contents: fakeAi } } },
+        exports: { Ai: { type: "worker" } }
       }
     }]
   });

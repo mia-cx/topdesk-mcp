@@ -7,9 +7,12 @@ import {
   signedIn,
   type Membership,
 } from "$lib/server/dashboard";
-import { knownScopes } from "../../../../../scopes.js";
+import { knowledgeScope, knownScopes } from "../../../../../scopes.js";
 import {
   environmentId,
+  isShared,
+  knowledgeIndex,
+  knowledgeName,
   modes,
   orgStore,
   tenantName,
@@ -29,6 +32,18 @@ type Environment = {
   everyone: boolean;
   /** Scopes an admin chose for a member, by user ID. */
   members: Record<string, string[]>;
+  /** Whether knowledge search for this tenant reads with this environment. */
+  knowledge: boolean;
+  /** The label of the environment that knowledge search for this tenant reads with, if it's on. */
+  knowledgeSource: string | null;
+};
+
+type KnowledgeStatus = {
+  items: number;
+  updatedAt: number | null;
+  updating: boolean;
+  failure: string | null;
+  retryAt: number | null;
 };
 
 const maxCredentialLength = 1024;
@@ -54,7 +69,7 @@ export const load: PageServerLoad = async (event) => {
   if (!isAdmin) error(403, "Only organisation admins can do that.");
   const { env } = await signedIn(event);
   const environment = await existing(env, event);
-  if (!environment) return { environment, members: [] };
+  if (!environment) return { environment, members: [], knowledge: null };
   const memberships: Membership[] = await listOrgMemberships(
     env,
     event.params.org,
@@ -70,9 +85,24 @@ export const load: PageServerLoad = async (event) => {
         ) ?? null,
     })),
   );
+  const status: KnowledgeStatus | null = environment.knowledge
+    ? await knowledgeIndex(
+        env,
+        knowledgeName(event.params.org, environment.url),
+      ).knowledgeStatus()
+    : null;
   return {
     environment,
     members: members.sort((a, b) => a.email.localeCompare(b.email)),
+    /** Null where knowledge search can't be turned on. */
+    knowledge:
+      isShared(environment.mode) && environment.scopes.includes(knowledgeScope)
+        ? {
+            on: environment.knowledge,
+            source: environment.knowledgeSource,
+            status,
+          }
+        : null,
   };
 };
 
@@ -154,6 +184,9 @@ export const actions = {
           "Enter the secret or password again, because the URL, mode or ID changed.",
       });
     if (result.error === "missing") error(404, "Environment not found.");
+    // The index may have stopped because of the old secret.
+    if (environment?.knowledge && secret && !result.knowledgeOff)
+      await orgStore(env, orgId).turnOnKnowledge(orgId, environment.envId);
     const changed = [
       ...(["name", "url", "mode", "id"] as const).filter(
         (key) => environment && saved[key] !== environment[key],
@@ -162,6 +195,7 @@ export const actions = {
       ...(!environment || scopes.join() !== environment.scopes.join()
         ? ["scopes: " + scopes.join(", ")]
         : []),
+      ...(result.knowledgeOff ? ["knowledge search turned off"] : []),
     ];
     if (changed.length)
       await audit(
@@ -225,6 +259,26 @@ export const actions = {
               ? "no access"
               : scopes.join(", "),
       });
+    }
+    redirect(303, event.url.pathname);
+  },
+  knowledge: async (event) => {
+    const { env, user, orgId, field } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    const environment = await existing(env, event);
+    if (!environment) error(404, "Environment not found.");
+    const store = orgStore(env, orgId);
+    const about = { environment: environment.label };
+    if (field("search") === "off") {
+      if (await store.turnOffKnowledge(environment.envId))
+        await audit(env, orgId, user, "Turned off knowledge search", about);
+    } else {
+      if (!(await store.turnOnKnowledge(orgId, environment.envId)))
+        return fail(409, {
+          message: "Knowledge search can't be turned on for this environment.",
+        });
+      if (!environment.knowledge)
+        await audit(env, orgId, user, "Turned on knowledge search", about);
     }
     redirect(303, event.url.pathname);
   },
