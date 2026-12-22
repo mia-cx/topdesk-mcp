@@ -23,6 +23,10 @@ const forbiddenNote = "TOPdesk refused this because the connected login lacks th
   "Don't retry it. A TOPdesk administrator can change what the login may do.";
 const refusedTokenNote = "TOPdesk refused the member's personal API token. Don't retry it. " +
   "They have to replace the token for this environment in the TOPdesk MCP dashboard.";
+/** TOPdesk couldn't be reached or didn't answer in time. */
+class UnreachableError extends Error {
+  name = "UnreachableError";
+}
 const allowedHeaders = new Set(["accept", "accept-language", "if-match", "if-none-match"]);
 const responseHeaders = ["content-type", "content-disposition", "content-range", "etag", "last-modified",
   "link", "location", "retry-after", "x-next-page-url", "x-total-count"];
@@ -196,9 +200,13 @@ export function createClient(env, send = fetch, cache = null) {
     }
 
     checkRequired(detail, url, headers, body);
-    const response = await send(url, {
+    const init = {
       method, headers, body: encode(body, media, headers), redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
+    };
+    const response = await send(url, init).catch(cause => {
+      signal.throwIfAborted();
+      throw new UnreachableError(cause.name === "TimeoutError" ? "TOPdesk didn't answer within 20 seconds." : "Couldn't reach TOPdesk.", { cause });
     });
     const unchanged = method === "GET" && response.status === 304 && headers.has("if-none-match");
     const result = { status: response.status, ok: response.ok || unchanged, headers: {} };

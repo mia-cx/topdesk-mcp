@@ -461,7 +461,7 @@ export async function handleOAuthCallback(request, env, url) {
   });
   // The dashboard shows one message for every failure; the log names the step. No secrets.
   const fail = (step, detail = "") => {
-    console.warn("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
+    console.error("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
     return back("?topdesk=error");
   };
   const session = validFlow && await userSession(request, env);

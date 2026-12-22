@@ -226,6 +226,12 @@ Run `npm run test:stdio` to test the local server. For the full suite, use Node.
 
 Run `npm run refresh` to regenerate the compressed snapshot from the public Explorer and reporting dictionary, then rerun the tests. A failed download or coverage check leaves the previous snapshot in place.
 
+### Error reports
+
+The hosted server and its dashboard report faults and server timings to [Sentry](https://sentry.io), in its EU region. A report holds the stack trace, the page or TOPdesk operation without its IDs, and the organisation's ID. `src/lib/scrub.js` lists what may be sent; ticket contents, search terms, credentials, names, email addresses and IP addresses never are, and `test/monitoring.test.js` checks that. The error page and MCP answers show a code that finds the report in Sentry.
+
+`PUBLIC_SENTRY_DSN` and `PUBLIC_SENTRY_ENVIRONMENT` are set per environment in `wrangler.jsonc`. Every request is timed on staging and one in ten in production. Leave out the DSN to send nothing. In the Sentry project, keep **Prevent Storing of IP Addresses** on, with an advanced scrubbing rule that removes anything from `$user.geo.**`, because Sentry derives a location from the sender's IP address even when it doesn't store the address. The local server never reports anything.
+
 ### Configure hosted sign-in
 
 1. In the [WorkOS dashboard](https://dashboard.workos.com/), set up **AuthKit**. Register the Worker URL ending in `/auth/callback` as a redirect URI (for example, `https://staging.topdesk.mcp.mia.cx/auth/callback`). If WorkOS asks for a sign-in endpoint, use the same origin ending in `/auth/login`. Under **Roles**, keep the default `member` role and add an `admin` role.

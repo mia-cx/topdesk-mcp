@@ -14,6 +14,7 @@ import {
   unauthorizedResponse,
   verifyAccessToken
 } from "./oauth.js";
+import { connectionMonitor, monitorObject, monitorWorker } from "./monitoring.js";
 import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
@@ -23,7 +24,7 @@ import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, T
  * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
  * caches its reads. One per organisation and tenant, from `knowledgeIndex`, holds its knowledge search index.
  */
-export class TopdeskConnection extends DurableObject {
+class ConnectionObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.store = new TopdeskConnectionStore(ctx, env);
@@ -41,9 +42,11 @@ export class TopdeskConnection extends DurableObject {
 for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex })) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
-    TopdeskConnection.prototype[name] = function (...args) { return this[part][name](...args); };
+    ConnectionObject.prototype[name] = function (...args) { return this[part][name](...args); };
   }
 }
+
+export const TopdeskConnection = monitorObject(ConnectionObject);
 
 /** The read cache every environment and user of a TOPdesk tenant shares, so a write by one refreshes all. */
 function tenantReads(env, config) {
@@ -81,7 +84,7 @@ function connection(headers) {
     (TOPDESK_CLIENT_ID && TOPDESK_CLIENT_SECRET) ? config : null;
 }
 
-export default {
+export default monitorWorker({
   async fetch(request, env, ctx) {
     const response = await route(request, env, ctx);
     // NOINDEX keeps a deployment such as staging out of search results, pages and endpoints alike.
@@ -90,7 +93,7 @@ export default {
     result.headers.set("X-Robots-Tag", "noindex");
     return result;
   }
-};
+});
 
 const signInPaths = new Set(["/oauth/register", "/oauth/token", "/oauth/callback", "/auth/login", "/auth/callback"]);
 
@@ -153,8 +156,11 @@ async function route(request, env, ctx) {
   });
   const log = actor && auditLog(env, actor);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
-    cache: tenantReads(env, config), log, send: limits.send,
-    searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query))
+    cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
+    searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
+      console.error("Knowledge search failed: " + error.message);
+      throw new Error("Knowledge search didn't answer. Try again later.");
+    }))
   });
   await server.connect(transport);
   try {

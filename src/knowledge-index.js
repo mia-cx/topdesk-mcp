@@ -180,7 +180,8 @@ export class KnowledgeIndex {
       }
     } catch (error) {
       if (!current()) return true;
-      console.error("Knowledge index failed: " + error.message);
+      // What an admin can solve is on the environment's page.
+      if (!error.shown && !error.refused) console.error("Knowledge index failed: " + error.message);
       this.#client = null;
       state.failures++;
       state.failure = error.shown ? error.message : error.refused ? refusedCredentials : "TOPdesk didn't answer.";

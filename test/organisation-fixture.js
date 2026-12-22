@@ -14,9 +14,9 @@ export const users = {
  */
 export async function organisation(t, topdesk = (request, url) => url.pathname === "/oauth/token"
   ? Response.json({ access_token: "app-token", token_type: "Bearer", expires_in: 3600 })
-  : Response.json([{ number: "I-42" }])) {
+  : Response.json([{ number: "I-42" }]), extraEnv = {}) {
   const workos = fakeWorkos(users);
-  const worker = startWorker(t, workos, topdesk);
+  const worker = startWorker(t, workos, topdesk, extraEnv);
   const { post, page, request, cookie, signIn } = worker;
   const { session: ada } = await signIn("ada");
   const { session: bo } = await signIn("bo");

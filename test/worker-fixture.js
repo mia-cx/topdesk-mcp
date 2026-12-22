@@ -28,6 +28,7 @@ export function fakeWorkos(users) {
   };
 
   async function handle(request, url) {
+    if (this.failing) return new Response(null, { status: 500 });
     const { method } = request;
     if (url.pathname === "/user_management/authenticate") {
       const { code } = await request.json();
@@ -92,6 +93,8 @@ export function fakeWorkos(users) {
   }
 
   return {
+    /** Set to make every WorkOS request fail. */
+    failing: false,
     /** Set to make WorkOS refuse to delete memberships. */
     failRemovals: false,
     organizations, memberships, invitations, handle,
