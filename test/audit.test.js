@@ -9,7 +9,7 @@ import { organisation } from "./organisation-fixture.js";
 const dayMs = 24 * 3600_000;
 
 /** The visible text of a page's table rows, one string per row. */
-const rows = html => html.replace(/<!--[^]*?-->/g, "").split(/<tr[ >]/).slice(2)
+const rows = html => html.split(/<tr[ >]/).slice(2)
   .map(row => row.slice(row.indexOf(">") + 1).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
 
 test("admins read who did what through MCP and on the dashboard, without ticket contents", async t => {
