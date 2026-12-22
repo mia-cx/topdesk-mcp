@@ -111,7 +111,7 @@
   }
 }
 
-/* A button whose form is on its way, see lib/pending.ts. */
+/* A button whose form is on its way, see static/pending.js. */
 button[aria-busy="true"] {
   opacity: 0.8;
   &::before {

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { copiedAccount, forget, WorkosCopy } from "../src/workos-copy.js";
 import { organisation } from "./organisation-fixture.js";
+import { origin } from "./worker-fixture.js";
 
 test("pages open without asking WorkOS, and changes made here show at once", async t => {
-  const { ada, bo, org, membership, workos, post, page, addEnvironment } = await organisation(t);
+  const { ada, bo, org, membership, workos, post, page, request, approval, exchange, addEnvironment } = await organisation(t);
   const environment = await addEnvironment({ everyone: "on" });
   const paths = ["", "/clients", "/members", "/log", "/settings", environment.path.slice(org.length)];
   for (const path of paths) await page(org + path, ada);
@@ -16,7 +17,17 @@ test("pages open without asking WorkOS, and changes made here show at once", asy
   workos.failing = true;
   assert.equal((await page(org + "/members", ada)).status, 200);
   assert.equal((await post(org + "/settings?/auditDays", ada, { days: 30 })).status, 500);
+  // The same goes for connecting an MCP client: approving is quick, and only getting tokens asks WorkOS.
+  const screen = await approval(bo);
+  const approved = await request("/oauth/authorize", {
+    method: "POST", headers: { Accept: "text/html", Origin: origin, Cookie: screen.cookies },
+    body: new URLSearchParams({ nonce: screen.nonce, environment: screen.choices[0] })
+  });
+  assert.equal(approved.status, 302);
+  assert.equal((await exchange(approved, screen)).error, "server_error");
   workos.failing = false;
+  // Its code was used up by that.
+  assert.equal((await exchange(approved, screen)).error, "invalid_grant");
 
   assert.equal((await page(org + "/settings", bo)).status, 403);
   await post(org + "/members?/role", ada, { membershipId: membership.id, role: "admin" });

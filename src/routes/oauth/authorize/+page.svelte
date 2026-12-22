@@ -21,7 +21,7 @@
   );
 </script>
 
-<svelte:head><title>Authorize · TOPdesk MCP</title></svelte:head>
+<svelte:head><title>Authorise · TOPdesk MCP</title></svelte:head>
 <main class="flex min-h-svh items-center justify-center p-4">
   <Card.Root class="w-full max-w-md">
     <Card.Header>
@@ -111,7 +111,7 @@
     <Card.Footer class="flex gap-2">
       {#if data.environments.length}
         <Button type="submit" form="authorize">
-          {ready ? "Authorize" : "Connect TOPdesk account"}
+          {ready ? "Authorise" : "Connect TOPdesk account"}
         </Button>
         <Button
           type="submit"
