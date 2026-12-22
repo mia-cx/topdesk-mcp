@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/cloudflare";
 import type { Handle, HandleServerError } from "@sveltejs/kit";
 import { dashboardEnv } from "$lib/server/dashboard";
-import { isReporting, stopReports } from "./monitoring.js";
+import { isReporting, reportFor, stopReports } from "./monitoring.js";
 import { orgStore } from "./worker-connections.js";
 import { orgId } from "./workos.js";
 
@@ -13,6 +13,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (org && env && orgId.test(org)) {
     event.locals.zeroRetention = await orgStore(env, org).zeroRetention();
     if (event.locals.zeroRetention) stopReports();
+    else reportFor(org);
   }
   const response = await resolve(event);
   if (!privatePath.test(event.url.pathname)) return response;
@@ -32,9 +33,19 @@ export const handle: Handle = async ({ event, resolve }) => {
 };
 
 /** Reports faults, and gives the error page a code to find the report by. The Worker sets Sentry up. */
-export const handleError: HandleServerError = ({ error, status, message }) => {
+export const handleError: HandleServerError = ({
+  error,
+  event,
+  status,
+  message,
+}) => {
   if (status < 500) return { message };
-  if (isReporting()) return { message, code: Sentry.captureException(error) };
+  if (isReporting()) {
+    // A form's action is in the query, such as `?/save`.
+    const action = event.url.search.match(/^\?\/(\w{1,30})/)?.[1];
+    const contexts = { page: { route: event.route.id, action } };
+    return { message, code: Sentry.captureException(error, { contexts }) };
+  }
   console.error(error);
   return { message };
 };

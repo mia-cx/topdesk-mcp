@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
-import { stopReports } from "./monitoring.js";
+import { reportFor, stopReports } from "./monitoring.js";
 import { apiTokenScopes } from "./scopes.js";
 import { clientConfig, environmentId, isShared, orgStore, storageReady } from "./worker-connections.js";
 import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
@@ -460,7 +460,10 @@ export async function handleOAuthCallback(request, env, url) {
       "Referrer-Policy": "same-origin"
     }
   });
-  if (validFlow && await orgStore(env, flow.orgId).zeroRetention()) stopReports();
+  if (validFlow) {
+    if (await orgStore(env, flow.orgId).zeroRetention()) stopReports();
+    else reportFor(flow.orgId);
+  }
   // The dashboard shows one message for every failure; the log names the step. No secrets.
   const fail = (step, detail = "") => {
     console.error("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
@@ -575,7 +578,8 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   if (!credentials || credentials.version !== version) return null;
   const { knowledge, zeroRetention } = credentials;
   if (zeroRetention) stopReports();
-  const actor = { orgId, envId, userId, environment: credentials.label, client: credentials.client };
+  else reportFor(orgId);
+  const actor = { orgId, envId, userId, mode: credentials.mode, environment: credentials.label, client: credentials.client };
   if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor, knowledge, zeroRetention };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;

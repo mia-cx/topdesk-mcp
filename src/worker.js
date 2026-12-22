@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { DurableObject } from "cloudflare:workers";
 import { AuditLog } from "./audit-log.js";
 import site from "../.svelte-kit/cloudflare/_worker.js";
+import { Fault } from "./fault.js";
 import { KnowledgeIndex } from "./knowledge-index.js";
 import { createServer } from "./mcp.js";
 import {
@@ -14,7 +15,7 @@ import {
   unauthorizedResponse,
   verifyAccessToken
 } from "./oauth.js";
-import { connectionMonitor, monitorObject, monitorWorker, stopReports } from "./monitoring.js";
+import { connectionMonitor, monitorObject, monitorWorker, reportFor, stopReports } from "./monitoring.js";
 import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
@@ -48,9 +49,16 @@ class ConnectionObject extends DurableObject {
   }
 
   async alarm() {
-    if (this.knowledge.orgId ? await this.knowledge.organisationKeepsNothing() : this.retention.on) stopReports();
+    await prepareReports(this);
     if (!await this.knowledge.continueKnowledge()) await this.audit.purgeAudit();
   }
+}
+
+/** Labels what this object reports with its organisation, or keeps it out of Sentry. Only an index knows its organisation. */
+async function prepareReports({ knowledge, retention }) {
+  const { orgId } = knowledge;
+  if (orgId ? await knowledge.organisationKeepsNothing() : retention.on) stopReports();
+  else if (orgId) reportFor(orgId);
 }
 
 // Expose every method of these parts over Durable Object RPC.
@@ -61,7 +69,7 @@ for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
     ConnectionObject.prototype[name] = async function (...args) {
-      if (this.knowledge.orgId ? await this.knowledge.organisationKeepsNothing() : this.retention.on) stopReports();
+      await prepareReports(this);
       return this[part][name](...args);
     };
   }
@@ -82,7 +90,7 @@ function tenantReads(env, config) {
 function auditLog(env, { orgId, envId, ...who }, zeroRetention) {
   const store = orgStore(env, orgId);
   const added = [];
-  const report = error => console.error("Audit log failed: " + error.message);
+  const report = error => console.error(new Fault("Audit log failed", { cause: error }));
   return {
     add: entry => zeroRetention || added.push({ ...who, ...entry, at: Date.now() }),
     async start(entry) {
@@ -183,14 +191,14 @@ async function route(request, env, ctx) {
   });
   const log = actor && auditLog(env, actor, zeroRetention);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
-    cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
+    cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor, config, Boolean(knowledge)),
     knowledgeSearch: knowledge && {
       search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
-        console.error("Knowledge search failed: " + error.message);
+        console.error(new Fault("Knowledge search failed", { cause: error }));
         throw new Error("Knowledge search didn't answer. Try again later.");
       }),
       count: items => zeroRetention || ctx.waitUntil(knowledgeIndex(env, knowledge).countFound(items)
-        .catch(error => console.error("Counting found knowledge items failed: " + error.message)))
+        .catch(error => console.error(new Fault("Counting found knowledge items failed", { cause: error }))))
     }
   });
   await server.connect(transport);

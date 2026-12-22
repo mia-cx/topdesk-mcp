@@ -51,6 +51,7 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     server.registerTool(name, {
       description, inputSchema, annotations: { readOnlyHint }
     }, async (args, { signal }) => {
+      monitor?.tool(name);
       try {
         const result = await handler(args, signal);
         const text = JSON.stringify(result);

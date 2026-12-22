@@ -23,6 +23,18 @@ const eventFields = ["event_id", "timestamp", "platform", "level", "logger", "re
 const traceFields = ["trace_id", "span_id", "parent_span_id", "op", "status"];
 const spanAttributes = /^(sentry\.(op|origin|source|environment|release|sample_rate|segment\.id|sdk\.(name|version))|http\.(request\.method|response\.status_code))$/;
 
+/** Labels to filter reports by. */
+const tagFields = ["organisation", "connection", "mode", "tool", "operation"];
+
+/** What was going on, by context. Names and numbers only: see `connectionMonitor`, `monitored` and `Fault`. */
+const contextFields = {
+  trace: traceFields,
+  connection: ["environment", "client", "scopes", "apiToken", "knowledgeSearch"],
+  call: ["milliseconds", "parameters", "dryRun", "earlier"],
+  page: ["route", "action"],
+  details: ["step", "request", "status", "contentType", "bytes", "pass", "language", "start", "size", "failures", "texts"]
+};
+
 const pick = (object, keys) =>
   Object.fromEntries(keys.filter(key => object[key] !== undefined).map(key => [key, object[key]]));
 
@@ -46,8 +58,17 @@ const scrubFrame = frame => {
   return { ...frame, filename: file, abs_path: file };
 };
 
-export function scrubEvent(event) {
-  const { exception, message, transaction, request, contexts, tags } = event;
+/** The details of a `Fault` and of the ones that caused it. The outermost one wins. */
+function faultDetails(error) {
+  const found = [];
+  for (let current = error; current && found.length < 5; current = current.cause) found.unshift(current.details);
+  return Object.assign({}, ...found);
+}
+
+/** `hint.originalException` is the error that the event is about, if any. */
+export function scrubEvent(event, hint) {
+  const { exception, message, transaction, request, tags } = event;
+  const contexts = { ...event.contexts, details: faultDetails(hint?.originalException) };
   return {
     ...pick(event, eventFields),
     // Otherwise Sentry adds the sender's country and city, which it derives from their IP address.
@@ -55,8 +76,9 @@ export function scrubEvent(event) {
     ...(message && { message: scrubText(message) }),
     ...(transaction && { transaction: scrubName(transaction) }),
     ...(request && { request: { method: request.method, url: scrubName(request.url) } }),
-    ...(contexts?.trace && { contexts: { trace: pick(contexts.trace, traceFields) } }),
-    ...(tags && { tags: pick(tags, ["organisation"]) }),
+    contexts: Object.fromEntries(Object.entries(contextFields).filter(([name]) => contexts[name])
+      .map(([name, fields]) => [name, pick(contexts[name], fields)])),
+    ...(tags && { tags: pick(tags, tagFields) }),
     ...(exception && {
       exception: { values: exception.values?.map(value => ({
         ...value, value: scrubText(value.value), ...(value.stacktrace && {

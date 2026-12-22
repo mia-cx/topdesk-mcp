@@ -7,7 +7,7 @@ import { organisation } from "./organisation-fixture.js";
 
 test("a client gets a code for a fault, and only the message when it can do something about it", async () => {
   const reported = [];
-  const monitor = { time: (name, run) => run(), report: error => { reported.push(error.message); return "c0de"; } };
+  const monitor = { time: (name, run) => run(), done() {}, report: error => { reported.push(error.message); return "c0de"; } };
   const call = send => monitored(createClient({ TOPDESK_URL: "https://acme.topdesk.net", TOPDESK_BEARER_TOKEN: "x" }, send), monitor);
   const incidents = { operation: "GET /tas/api/incidents" };
   await assert.rejects(call(async () => { throw new TypeError("fetch failed"); })(incidents), /^Error: Couldn't reach TOPdesk\. \(error code c0de\)$/);
@@ -75,6 +75,52 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
   assert.deepEqual(traced, []);
 });
 
+test("a report says what was going on, in names and numbers only", async t => {
+  const reports = [];
+  const { bo, org, workos, page, addEnvironment, connect, use } = await organisation(t, async (request, url) => {
+    if (url.hostname === "o1.ingest.de.sentry.io") {
+      reports.push(...(await request.text()).split("\n").filter(line => line.includes('"exception"')).map(line => JSON.parse(line)));
+      return Response.json({});
+    }
+    if (url.pathname === "/oauth/token") return Response.json({ access_token: "private-token", expires_in: 3600 });
+    return url.pathname.endsWith("operatorChanges") ? Response.json([{ briefDescription: "private-text" }])
+      : new Response("<p>private-page", { status: 502, headers: { "Content-Type": "application/json; private=1" } });
+  }, { PUBLIC_SENTRY_DSN: "https://key@o1.ingest.de.sentry.io/1", PUBLIC_SENTRY_ENVIRONMENT: "staging" });
+  const environment = await addEnvironment({ name: "Private name", everyone: "on", scopes: ["assets.read", "tasks.read"] });
+  const headers = { Authorization: "Bearer " + (await connect(bo, environment)).access_token };
+  const report = async run => {
+    reports.length = 0;
+    await run();
+    for (let waited = 0; waited < 40 && !reports.length; waited++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(reports.length, 1);
+    assert.doesNotMatch(JSON.stringify(reports), /private|example\.com|acme/i);
+    return reports[0];
+  };
+
+  const orgId = org.slice("/orgs/".length);
+  const { tags, contexts } = await report(() => use(headers, "execute", { code: `
+    await call({ operation: "GET /tas/api/operatorChanges", query: { pageStart: 1 } });
+    return call({ operation: "GET /tas/api/assetmgmt/assets", query: { searchTerm: "private-search" } });` }));
+  assert.deepEqual(tags, {
+    organisation: orgId, connection: "MCP sign-in", mode: "application", tool: "execute", operation: "GET /tas/api/assetmgmt/assets"
+  });
+  const { milliseconds, earlier, ...call } = contexts.call;
+  assert.deepEqual(call, { parameters: ["searchTerm"], dryRun: false });
+  assert.ok(milliseconds >= 0);
+  assert.equal(earlier.length, 1);
+  assert.match(earlier[0], /^GET \/tas\/api\/operatorChanges: 200 in \d+ ms$/);
+  assert.deepEqual(contexts.details, {
+    step: "reading the answer", request: "GET /tas/api/assetmgmt/assets", status: 502, contentType: "application/json", bytes: 15
+  });
+  assert.equal(contexts.connection.environment, environment.envId);
+  assert.match(contexts.connection.scopes, /assets\.read/);
+
+  workos.failing = true;
+  const dashboard = await report(() => page(org + "/members?q=private-search", bo));
+  assert.equal(dashboard.tags.organisation, orgId);
+  assert.deepEqual(dashboard.contexts.page, { route: "/orgs/[org]/members" });
+});
+
 test("with zero data retention an organisation has no audit log and nothing reaches Sentry", async t => {
   const envelopes = [];
   let held;
@@ -98,6 +144,7 @@ test("with zero data retention an organisation has no audit log and nothing reac
     const answers = [];
     for (const headers of [{ Authorization: "Bearer " + client.access_token }, token]) {
       answers.push((await use(headers, "list_assets", {})).content[0].text);
+      answers.push((await use(headers, "execute", { code: `return call({ operation: "GET /tas/api/assetmgmt/assets" });` })).content[0].text);
       await use(headers, "find_knowledge_items", { query: "break the model" });
       await use(headers, "call", { operation: "POST /tas/api/operatorChanges", body: {} });
     }
@@ -112,8 +159,8 @@ test("with zero data retention an organisation has no audit log and nothing reac
   }
 
   const reported = await session();
-  assert.match(reported.answers[0], /Invalid JSON.*error code [0-9a-f]{32}/);
-  for (const text of ["WorkOS request failed", "Knowledge search by meaning failed", "Invalid JSON", "POST /mcp", "alarm", "/orgs/:org/members"]) {
+  for (const answer of reported.answers) assert.match(answer, /Invalid JSON.*error code [0-9a-f]{32}/);
+  for (const text of ["WorkOS request failed", "Embedding failed", "The model is broken", "Invalid JSON", "POST /mcp", "alarm", "/orgs/:org/members"]) {
     assert.ok(reported.sent.includes(text), text);
   }
   assert.match((await page(org + "/log?show=all", ada)).html, /Connected an MCP client/);
