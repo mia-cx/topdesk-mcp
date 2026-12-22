@@ -1,5 +1,5 @@
 import { fail, redirect } from "@sveltejs/kit";
-import { formActor, membership, signedIn } from "$lib/server/dashboard";
+import { audit, formActor, membership, signedIn } from "$lib/server/dashboard";
 import {
   startTopdeskConnect,
   topdeskConnectCookieName,
@@ -67,7 +67,15 @@ export const actions = {
   disconnect: async (event) => {
     const { env, user, orgId, field } = await formActor(event);
     await membership(env, user, orgId);
-    await orgStore(env, orgId).deleteUserToken(field("envId"), user);
+    const store = orgStore(env, orgId);
+    const environments: Environment[] = await store.listEnvironments(user);
+    const environment = environments.find(
+      ({ envId }) => envId === field("envId"),
+    );
+    if (environment && (await store.deleteUserToken(environment.envId, user)))
+      await audit(env, orgId, user, "Disconnected their TOPdesk account", {
+        environment: environment.label,
+      });
     redirect(303, "/orgs/" + orgId);
   },
 } satisfies Actions;

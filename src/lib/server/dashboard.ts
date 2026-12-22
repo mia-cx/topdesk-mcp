@@ -1,5 +1,5 @@
 import { error, redirect, type RequestEvent } from "@sveltejs/kit";
-import { storageReady } from "../../worker-connections.js";
+import { orgStore, storageReady } from "../../worker-connections.js";
 import { authReady, getMembership, userSession } from "../../workos.js";
 
 type Env = Record<string, any>;
@@ -47,6 +47,21 @@ export async function formActor(event: RequestEvent) {
     return typeof value === "string" ? value.trim() : "";
   };
   return { env, user, orgId: event.params.org as string, form, field };
+}
+
+/** Adds a change made on the dashboard to the organisation's audit log. */
+export function audit(
+  env: Env,
+  orgId: string,
+  userId: string,
+  action: string,
+  about: {
+    environment?: string;
+    target?: string;
+    detail?: string;
+  } = {},
+): Promise<unknown> {
+  return orgStore(env, orgId).recordAudit([{ userId, action, ...about }]);
 }
 
 /** The user's membership in the route's organisation; 404 for everyone else. */

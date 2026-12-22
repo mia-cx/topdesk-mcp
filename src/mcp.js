@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { audited } from "./audited.js";
 import { allowedTools, search, searchInput } from "./catalog.js";
 import { bundleReads } from "./bundle.js";
 import { createClient, callInput } from "./client.js";
@@ -20,8 +21,8 @@ export const instructions = [
   "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
-/** Offers only what the connection's scopes allow. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
-export function createServer(env, execute, cache) {
+/** Offers only what the connection's scopes allow. `log` is the audit log, see `audited`. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
+export function createServer(env, execute, cache, log) {
   const { version } = manifest;
   const access = env && connectionAccess(env);
   const server = new McpServer({ name: "topdesk", version }, {
@@ -29,6 +30,8 @@ export function createServer(env, execute, cache) {
   });
   if (!env) return server;
   const call = createClient(env, fetch, cache);
+  const logged = send => log ? audited(send, access, log) : send;
+  const loggedCall = logged(call);
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);
   if (!Number.isSafeInteger(budget) || budget < 1024 || budget > 16 * 1024 * 1024) {
     throw new Error("TOPDESK_OUTPUT_BYTES must be between 1024 and 16777216");
@@ -61,12 +64,12 @@ export function createServer(env, execute, cache) {
   }
 
   tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", searchInput, discover, { readOnlyHint: true });
-  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", callInput, call, { backedByCall: true });
+  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", callInput, loggedCall, { backedByCall: true });
   tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate.", z.strictObject({
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
   }), async ({ code, dryRun }, signal) => {
-    if (!dryRun) return execute(code, bundleReads(call), signal, discover);
+    if (!dryRun) return execute(code, logged(bundleReads(call)), signal, discover);
     const previews = [];
     const previewCall = async (args, callSignal) => {
       const response = await call({ ...args, dryRun: true }, callSignal);
@@ -74,11 +77,12 @@ export function createServer(env, execute, cache) {
       return response;
     };
     previewCall.recall = call.recall;
-    const result = await execute(code, bundleReads(previewCall), signal, discover);
+    const preview = logged(bundleReads(previewCall));
+    const result = await execute(code, (args, callSignal) => preview({ ...args, dryRun: true }, callSignal), signal, discover);
     return { dryRun: true, result, previews };
   });
   for (const { name, description, input, request, readOnlyHint } of allowedTools(access.allows)) {
-    tool(name, description, input, (args, signal) => call(request(args), signal), { readOnlyHint, backedByCall: true });
+    tool(name, description, input, (args, signal) => loggedCall(request(args), signal), { readOnlyHint, backedByCall: true });
   }
   return server;
 }

@@ -1,6 +1,7 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
   adminMembership,
+  audit,
   formActor,
   signedIn,
   type Membership,
@@ -35,8 +36,7 @@ export const load: PageServerLoad = async (event) => {
     memberships.map(async ({ id, user_id, role }) => ({
       id,
       role,
-      email:
-        ((await getUser(env, user_id))?.email as string | undefined) ?? user_id,
+      email: await emailOf(env, user_id),
       isYou: user_id === user,
     })),
   );
@@ -45,6 +45,9 @@ export const load: PageServerLoad = async (event) => {
     invitations: invitations.map(({ id, email }) => ({ id, email })),
   };
 };
+
+const emailOf = async (env: Record<string, any>, userId: string) =>
+  ((await getUser(env, userId))?.email as string | undefined) ?? userId;
 
 /** Finds a member of this organisation by membership ID; the last admin can't be removed or demoted. */
 async function otherMember(
@@ -74,16 +77,26 @@ export const actions = {
       return fail(400, { message: "Enter a valid email address." });
     if (!roles.includes(role)) return fail(400, { message: "Choose a role." });
     await sendInvitation(env, orgId, email, user, role);
+    await audit(env, orgId, user, "Invited a member", {
+      target: email,
+      detail: role,
+    });
     return { invited: email };
   },
   revoke: async (event) => {
     const { env, user, orgId, field } = await formActor(event);
     await adminMembership(env, user, orgId);
-    const invitations: { id: string }[] = await listInvitations(env, orgId);
+    const invitations: { id: string; email: string }[] = await listInvitations(
+      env,
+      orgId,
+    );
     const invitation = invitations.find(({ id }) => id === field("inviteId"));
     if (!invitation)
       return fail(404, { message: "This invite is no longer pending." });
     await revokeInvitation(env, invitation.id);
+    await audit(env, orgId, user, "Revoked an invite", {
+      target: invitation.email,
+    });
     back(orgId);
   },
   role: async (event) => {
@@ -101,6 +114,10 @@ export const actions = {
         message: "An organisation needs at least one admin.",
       });
     await updateMembershipRole(env, target.id, role);
+    await audit(env, orgId, user, "Changed a member's role", {
+      target: await emailOf(env, target.user_id),
+      detail: role,
+    });
     back(orgId);
   },
   remove: async (event) => {
@@ -121,6 +138,9 @@ export const actions = {
     await store.removeMember(target.user_id);
     await deleteMembership(env, target.id);
     await store.removeMember(target.user_id, true);
+    await audit(env, orgId, user, "Removed a member", {
+      target: await emailOf(env, target.user_id),
+    });
     if (target.user_id === user) redirect(303, "/orgs");
     back(orgId);
   },

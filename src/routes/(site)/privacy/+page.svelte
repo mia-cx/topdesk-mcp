@@ -40,6 +40,14 @@
       MCP clients you authorise: their name, the environment they use, and when
       you connected and last used them. You can revoke them on the dashboard.
     </li>
+    <li>
+      An audit log for your organisation's admins: who read or changed something
+      in TOPdesk through MCP or changed settings on the dashboard, when, with
+      which client, and the record's number and changed fields. It never
+      includes what a ticket says or what you searched for. Entries are deleted
+      after 90 days, unless your organisation's admins chose another period,
+      from 30 days to 2 years.
+    </li>
   </ul>
 
   <h2>What isn't stored</h2>

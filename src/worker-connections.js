@@ -26,13 +26,20 @@ export function orgStore(env, organizationId) {
   return env.TOPDESK_CONNECTIONS.getByName(organizationId);
 }
 
-/** Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk credentials. */
+/**
+ * Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk client `config` and
+ * the `actor` for the audit log.
+ */
 export async function storedConnection(env, token) {
   if (!storageReady(env)) return null;
   const [organizationId, envId, secret, extra] = token.split(".");
   if (extra !== undefined || !orgId.test(organizationId) || !environmentId.test(envId ?? "") ||
     !/^[\w-]{43}$/.test(secret ?? "")) return null;
-  return orgStore(env, organizationId).resolveToken(envId, secret);
+  const credentials = await orgStore(env, organizationId).resolveToken(envId, secret);
+  return credentials && {
+    config: clientConfig(credentials),
+    actor: { orgId: organizationId, environment: credentials.label, client: "Header token" }
+  };
 }
 
 /**
@@ -63,7 +70,7 @@ const environmentLabel = ({ name, url }) => name || new URL(url).host;
 
 // Durable Object storage deletes at most 128 keys per call.
 const maxDeleteBatch = 128;
-const closedKey = "closed";
+export const closedKey = "closed";
 const envKey = envId => "env:" + envId;
 const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
 const grantKey = (userId, grantId) => "grant:" + userId + ":" + grantId;
@@ -179,7 +186,7 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Full credentials for server-side use: `{ envId, url, mode, id, secret, version, scopes }`. With a
+   * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes }`. With a
    * `userId`, only what that member may use, and null when that is nothing.
    */
   async credentials(envId, userId = null) {
@@ -193,7 +200,7 @@ export class TopdeskConnectionStore {
     const secret = await open(this.env.TOPDESK_STORAGE_PASSWORD, envKey(envId), record.secret);
     if (typeof secret !== "string") return null;
     const { url, mode, id, version } = record;
-    return { envId, url, mode, id, secret, version, scopes };
+    return { envId, label: environmentLabel(record), url, mode, id, secret, version, scopes };
   }
 
   async resolveToken(envId, token) {
@@ -202,8 +209,7 @@ export class TopdeskConnectionStore {
     const expected = Buffer.from(record.tokenHash, "base64url");
     const actual = await digest(token);
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
-    const credentials = await this.credentials(envId);
-    return credentials && clientConfig(credentials);
+    return this.credentials(envId);
   }
 
   /** Saves a member's TOPdesk session if the environment still has the credentials it was obtained with. */
@@ -264,13 +270,15 @@ export class TopdeskConnectionStore {
   /**
    * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been removed
    * from the organisation since then or has no access to the environment. With a `grantId`, the
-   * client's grant must also not be revoked.
+   * client's grant must also not be revoked, and `client` is the client's name.
    */
   async grantCredentials(envId, userId, issuedAt, grantId = null) {
-    if (grantId !== null && !await this.#useGrant(userId, grantId)) return null;
+    const grant = grantId === null ? null : await this.#useGrant(userId, grantId);
+    if (grantId !== null && !grant) return null;
     const revokedAt = await this.ctx.storage.get("revoked:" + userId);
     if (!Number.isFinite(issuedAt) || (revokedAt && issuedAt <= revokedAt)) return null;
-    return this.credentials(envId, userId);
+    const credentials = await this.credentials(envId, userId);
+    return credentials && { ...credentials, client: grant?.clientName ?? null };
   }
 
   /**
@@ -292,8 +300,13 @@ export class TopdeskConnectionStore {
     return this.#updateGrant(userId, grantId, grant => ({ ...grant, expiresAt }));
   }
 
-  revokeGrant(userId, grantId) {
-    return this.ctx.storage.delete(grantKey(userId, grantId));
+  /** Returns the revoked client's name and its environment's label, or null when there was none. */
+  async revokeGrant(userId, grantId) {
+    const grant = await this.ctx.storage.get(grantKey(userId, grantId));
+    if (!grant) return null;
+    await this.ctx.storage.delete(grantKey(userId, grantId));
+    const record = await this.ctx.storage.get(envKey(grant.envId));
+    return { clientName: grant.clientName, environment: record ? environmentLabel(record) : grant.envId };
   }
 
   /**
@@ -326,14 +339,14 @@ export class TopdeskConnectionStore {
     return this.#updateGrant(userId, grantId, grant => now - grant.usedAt > usedAtPrecisionMs ? { ...grant, usedAt: now } : grant);
   }
 
-  /** Changes a grant that still exists and says whether it does. Never brings back a revoked one. */
+  /** Changes a grant and returns it, or null when it no longer exists. Never brings back a revoked one. */
   #updateGrant(userId, grantId, change) {
     return this.ctx.storage.transaction(async storage => {
       const grant = await storage.get(grantKey(userId, grantId));
-      if (!grant) return false;
+      if (!grant) return null;
       const changed = change(grant);
       if (changed !== grant) await storage.put(grantKey(userId, grantId), changed);
-      return true;
+      return changed;
     });
   }
 

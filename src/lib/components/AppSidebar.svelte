@@ -6,6 +6,7 @@
     LogOut,
     Plug,
     Plus,
+    ScrollText,
     Settings,
     Users,
   } from "@lucide/svelte";
@@ -49,6 +50,11 @@
           },
           ...(current.role === "admin"
             ? [
+                {
+                  href: "/orgs/" + current.id + "/log",
+                  label: "Audit log",
+                  icon: ScrollText,
+                },
                 {
                   href: "/orgs/" + current.id + "/settings",
                   label: "Settings",

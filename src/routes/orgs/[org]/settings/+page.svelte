@@ -5,9 +5,14 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import * as Select from "$lib/components/ui/select/index.js";
+  import { auditDayOptions } from "$lib/audit.js";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
+  let days = $derived(String(data.auditDays));
+  const period = (days: number) =>
+    days === 365 ? "1 year" : days === 730 ? "2 years" : `${days} days`;
 </script>
 
 <PageHeader title="Settings" />
@@ -32,6 +37,37 @@
       {#if form?.message}
         <p role="alert" class="mt-2 text-sm text-destructive">
           {form.message}
+        </p>
+      {/if}
+    </Card.Content>
+  </Card.Root>
+
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>Audit log</Card.Title>
+      <Card.Description>
+        How long entries are kept. Older ones are deleted when you save, and
+        can't be restored.
+      </Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <form method="POST" action="?/auditDays" class="flex gap-2">
+        <Label for="audit-days" class="sr-only">Keep entries for</Label>
+        <Select.Root type="single" name="days" bind:value={days}>
+          <Select.Trigger id="audit-days" class="w-full">
+            {period(Number(days))}
+          </Select.Trigger>
+          <Select.Content>
+            {#each auditDayOptions as option (option)}
+              <Select.Item value={String(option)} label={period(option)} />
+            {/each}
+          </Select.Content>
+        </Select.Root>
+        <Button type="submit" variant="outline">Save</Button>
+      </form>
+      {#if form?.auditMessage}
+        <p role="alert" class="mt-2 text-sm text-destructive">
+          {form.auditMessage}
         </p>
       {/if}
     </Card.Content>

@@ -1,5 +1,5 @@
 import { redirect } from "@sveltejs/kit";
-import { formActor, membership, signedIn } from "$lib/server/dashboard";
+import { audit, formActor, membership, signedIn } from "$lib/server/dashboard";
 import { canWrite } from "../../../../scopes.js";
 import { orgStore } from "../../../../worker-connections.js";
 import type { Actions, PageServerLoad } from "./$types";
@@ -47,7 +47,15 @@ export const actions = {
   revoke: async (event) => {
     const { env, user, orgId, field } = await formActor(event);
     await membership(env, user, orgId);
-    await orgStore(env, orgId).revokeGrant(user, field("grantId"));
+    const revoked = await orgStore(env, orgId).revokeGrant(
+      user,
+      field("grantId"),
+    );
+    if (revoked)
+      await audit(env, orgId, user, "Revoked an MCP client", {
+        target: revoked.clientName,
+        environment: revoked.environment,
+      });
     redirect(303, event.url.pathname);
   },
 } satisfies Actions;

@@ -2,6 +2,7 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import {
   actor,
   adminMembership,
+  audit,
   formActor,
   signedIn,
   type Membership,
@@ -130,17 +131,15 @@ export const actions = {
         fields,
         message: "The login name can’t contain a colon.",
       });
+    const saved = {
+      name: fields.name.trim(),
+      url: url.origin,
+      mode: fields.mode,
+      id: fields.id.trim(),
+    };
     const result = await orgStore(env, orgId).saveEnvironment(
       environment?.envId ?? null,
-      {
-        name: fields.name.trim(),
-        url: url.origin,
-        mode: fields.mode,
-        id: fields.id.trim(),
-        scopes,
-        everyone: fields.everyone,
-        secret,
-      },
+      { ...saved, scopes, everyone: fields.everyone, secret },
     );
     if (result.error === "duplicate")
       return fail(409, {
@@ -155,10 +154,30 @@ export const actions = {
           "Enter the secret or password again, because the URL, mode or ID changed.",
       });
     if (result.error === "missing") error(404, "Environment not found.");
+    const changed = [
+      ...(["name", "url", "mode", "id"] as const).filter(
+        (key) => environment && saved[key] !== environment[key],
+      ),
+      ...(environment && secret ? ["secret"] : []),
+      ...(!environment || scopes.join() !== environment.scopes.join()
+        ? ["scopes: " + scopes.join(", ")]
+        : []),
+    ];
+    if (changed.length)
+      await audit(
+        env,
+        orgId,
+        user,
+        environment ? "Changed an environment" : "Added an environment",
+        {
+          environment: saved.name || url.host,
+          detail: changed.join("; "),
+        },
+      );
     if (!result.token) redirect(303, "/orgs/" + orgId);
     return {
       token: orgId + "." + result.envId + "." + result.token,
-      label: fields.name.trim() || url.host,
+      label: saved.name || url.host,
     };
   },
   access: async (event) => {
@@ -173,6 +192,10 @@ export const actions = {
       if (access !== "all" && access !== "none")
         return fail(400, { message: "Choose the default access." });
       await store.setDefaultAccess(environment.envId, access === "all");
+      await audit(env, orgId, user, "Changed the default access", {
+        environment: environment.label,
+        detail: access === "all" ? "all scopes" : "no access",
+      });
     } else {
       const memberships: Membership[] = await listOrgMemberships(env, orgId);
       if (!memberships.some(({ user_id }) => user_id === userId))
@@ -191,6 +214,17 @@ export const actions = {
         userId,
         access === "default" ? null : access === "none" ? [] : scopes,
       );
+      await audit(env, orgId, user, "Changed a member's access", {
+        environment: environment.label,
+        target:
+          ((await getUser(env, userId))?.email as string | undefined) ?? userId,
+        detail:
+          access === "default"
+            ? "default"
+            : access === "none"
+              ? "no access"
+              : scopes.join(", "),
+      });
     }
     redirect(303, event.url.pathname);
   },
@@ -199,8 +233,12 @@ export const actions = {
     const orgId = event.params.org;
     await adminMembership(env, user, orgId);
     const environment = await existing(env, event);
-    if (environment)
+    if (environment) {
       await orgStore(env, orgId).removeEnvironment(environment.envId);
+      await audit(env, orgId, user, "Deleted an environment", {
+        environment: environment.label,
+      });
+    }
     redirect(303, "/orgs/" + orgId);
   },
 } satisfies Actions;
