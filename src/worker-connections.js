@@ -227,6 +227,14 @@ export class TopdeskConnectionStore {
     return Boolean(name);
   }
 
+  /** Lets the organisation's indexes forget how often items were found. One that can't be reached does so at its next alarm. */
+  async forgetFoundItems() {
+    const records = await this.ctx.storage.list({ prefix: "env:" });
+    await Promise.all([...records.values()].filter(({ knowledge }) => knowledge).map(({ knowledge }) =>
+      knowledgeIndex(this.env, knowledge).forgetFound()
+        .catch(error => console.error("Couldn't delete the counts of a knowledge index: " + error.message))));
+  }
+
   /** Turns knowledge search off and deletes its index. Returns whether it was on. */
   async turnOffKnowledge(envId) {
     const record = await this.ctx.storage.get(envKey(envId));
@@ -238,11 +246,11 @@ export class TopdeskConnectionStore {
 
   /**
    * For the index: the `credentials` of the environment it reads with, which are null while the organisation
-   * is closed. Returns null once knowledge search is off, and the index then deletes itself.
+   * is closed, and whether the organisation has `zeroRetention`. Returns null once knowledge search is off, and the index then deletes itself.
    */
   async knowledgeSource(envId) {
     const record = await this.ctx.storage.get(envKey(envId));
-    return record?.knowledge ? { credentials: await this.credentials(envId) } : null;
+    return record?.knowledge ? { credentials: await this.credentials(envId), zeroRetention: this.retention.on } : null;
   }
 
   /** If this fails, the index deletes itself at its next alarm, because it has no source anymore. */

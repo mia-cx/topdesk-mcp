@@ -128,7 +128,7 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
   // By word: an error code however it's written, a word without its accent, and the item's number.
   const [found] = (await find(member, "Melding 0X8004010f")).results;
   assert.deepEqual(found, {
-    number: "KI 0002", title: "Agenda opent niet", language: "nl",
+    number: "KI 0002", title: "Agenda opent niet", language: "nl", updated: "2026-01-05",
     excerpt: "Bij fout 0x8004-010F maak je een nieuw profiel aan. Café Zuid heeft dit ook.",
     url: "https://acme.topdesk.net/tas/secure/knowledgeitem?unid=" + outlook.id
   });
@@ -208,6 +208,26 @@ test("the index is erased when nothing may use it anymore, but survives a new se
   assert.equal(await stored(), "");
 });
 
+test("the dashboard points admins to old items that are found often", async t => {
+  const old = { ...outlook, modified: Date.UTC(2020, 0, 1), translated: { nl: Date.UTC(2020, 0, 1) } };
+  const { ada, bo, org, post, page, turn, indexed, find, header, environment } = await fixture(t, [old, password]);
+  await turn("on");
+  await indexed();
+  for (let time = 0; time < 5; time++) await find(header, "0x8004-010F");
+  // Counting goes on after the answer.
+  let overview;
+  for (let attempt = 0; attempt < 20 && !overview?.includes("to check"); attempt++) overview = (await page(org, ada)).html;
+  assert.match(overview, /1 knowledge item to check/);
+  assert.doesNotMatch((await page(org, bo)).html, /to check/);
+  const { html } = await page(environment.path, ada);
+  assert.match(html, /still correct/);
+  assert.match(html, new RegExp("unid=" + old.id));
+  assert.match(html, /2020-01-01/);
+
+  await post(org + "/settings?/zeroRetention", ada, { retention: "zero" });
+  assert.doesNotMatch((await page(environment.path, ada)).html, /still correct/);
+});
+
 /** The index in memory, without a Worker, so that time can be moved. `embedded` lists the texts sent to the model. */
 function localIndex(t, kb) {
   t.mock.timers.enable({ apis: ["Date"], now: start });
@@ -218,11 +238,17 @@ function localIndex(t, kb) {
   const embedded = [];
   let alarm = null;
   let running = null;
+  const organisation = { zeroRetention: false };
   const plain = value => value instanceof Uint8Array ? value.slice().buffer : value;
   const index = new KnowledgeIndex({ storage: {
     get: async key => structuredClone(stored.get(key)),
     put: async (key, value) => { stored.set(key, structuredClone(value)); },
     getAlarm: async () => alarm,
+    deleteAlarm: async () => { alarm = null; },
+    deleteAll: async () => {
+      stored.clear();
+      for (const table of ["items", "words", "found"]) database.exec("DROP TABLE IF EXISTS " + table);
+    },
     // Like the real one: an alarm for the very time of the one that's running never goes off.
     setAlarm: async time => { alarm = time === running ? null : time; },
     sql: {
@@ -233,15 +259,17 @@ function localIndex(t, kb) {
     }
   } }, {
     AI: { run: async (model, { text }) => { embedded.push(...text); return { data: text.map(embed) }; } },
-    TOPDESK_CONNECTIONS: { getByName: () => ({ knowledgeSource: async () => ({
-      credentials: { mode: "account", url: "https://acme.topdesk.net", id: "robot", secret: "secret", scopes: ["knowledge-items.read"] }
+    TOPDESK_CONNECTIONS: { getByName: () => ({ zeroRetention: async () => organisation.zeroRetention, knowledgeSource: async () => ({
+      zeroRetention: organisation.zeroRetention, credentials: { mode: "account", url: "https://acme.topdesk.net", id: "robot", secret: "secret", scopes: ["knowledge-items.read"] }
     }) }) }
   });
   return {
-    index, embedded,
+    index, embedded, organisation,
     /** Whether this word is anywhere in the stored word index. */
     holds: word => database.prepare("SELECT block FROM words_data").all()
       .some(({ block }) => Buffer.from(block).toString("latin1").includes(word)),
+    /** How many items have been counted as found. */
+    counted: () => database.prepare("SELECT COUNT(DISTINCT ki) AS items FROM found").get().items,
     /** Runs every alarm that's due in the next `hours`, and returns the requests they sent to TOPdesk. */
     async pass(hours) {
       const until = Date.now() + hours * hourMs;
@@ -366,6 +394,7 @@ test("pages that are too large are read in smaller ones, and an item that is too
   const { results } = await findKnowledgeItems({
     url: "https://acme.topdesk.net",
     search: async () => ({ matches, complete: true }),
+    count: () => {},
     call: async ({ path: { identifier } }) => {
       if (identifier < 5) throw Object.assign(new Error("Too large"), { tooLarge: true });
       return { ok: true, status: 200, data: { number: "KI " + identifier, translation: { language: "nl", content: { title: "Titel" } } } };
@@ -394,4 +423,83 @@ test("items that are read one by one are at least a second apart", async t => {
   assert.equal(times.length, 10);
   assert.ok(times.slice(1).every((time, index) => time - times[index] >= 1000), times.join());
   assert.equal((await finds("nieuw7"))[0], 7);
+});
+
+/** An item last updated so many `years` ago. */
+const aged = (id, years, content, title = "Item " + id) => ({
+  ...item(id, { nl: { title, content } }), translated: { nl: start - years * 365 * 24 * hourMs }
+});
+
+test("an old item with the exact error code stays ahead of newer ones about the same topic", async t => {
+  const rest = " " + Array.from({ length: 12 }, (_, index) => "vulling" + index).join(" ");
+  const kb = knowledgeBase([
+    aged(1, 6, "Meldt ERR-1042" + rest), aged(2, 0, "Meldt ERR" + rest), aged(3, 0, "Meldt 1042" + rest),
+    aged(4, 0, "Zo werkt het" + rest, "Scanner"), aged(5, 0, "Zo werkt het" + rest, "Scanner"),
+    ...Array.from({ length: 10 }, (_, index) => aged(10 + index, 0, "Iets anders" + index))
+  ]);
+  const { index, pass, finds } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(0.5);
+  assert.equal((await finds("scanner ERR-1042"))[0], 1);
+});
+
+test("of equally good matches the one updated last comes first, but age doesn't beat an exact match", async t => {
+  const kb = knowledgeBase([
+    aged(1, 6, "Printer papier"), aged(2, 0.1, "Printer papier"), aged(3, 2, "Printer papier"),
+    aged(4, 9, "Printer fout ERR-1042"), ...Array.from({ length: 12 }, (_, index) => aged(10 + index, 0, "Printer papier vast"))
+  ]);
+  const { index, pass, finds } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(0.5);
+  const order = (await finds("printer papier")).filter(id => id <= 3);
+  assert.deepEqual(order, [2, 3, 1]);
+  assert.ok((await finds("printer ERR-1042")).indexOf(4) < 2);
+
+  // An update moves an item up, also when only its date changed.
+  kb.items[0].translated.nl = Date.now();
+  await pass(24);
+  assert.equal((await finds("printer papier")).filter(id => id <= 3)[0], 1);
+});
+
+test("admins see old items that are found often, and with zero data retention nothing is counted", async t => {
+  const day = 24 * hourMs;
+  const old = [1, 2, 3].map(id => ({ ...page(id, "woord"), translated: { nl: start - 500 * day } }));
+  const kb = knowledgeBase([...old, page(4, "woord")]);
+  const { index, pass, counted, organisation } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(0.5);
+  const count = async (id, times) => {
+    const [{ id: ki, number }] = kb.items.filter(item => Number(item.id.slice(-4)) === id);
+    for (let time = 0; time < times; time++) await index.countFound([{ id: ki, number, url: "https://acme.topdesk.net/ki" }]);
+  };
+  const outdated = async () => (await index.knowledgeStatus()).outdated.map(({ number, found }) => [number, found]);
+  await count(1, 6);
+  await count(2, 4);
+  await count(3, 5);
+  await count(4, 9);
+  assert.deepEqual(await outdated(), [["KI 0001", 6], ["KI 0003", 5]]);
+  // Updating one takes it off the list, and what was found over 30 days ago doesn't count.
+  old[0].translated.nl = Date.now();
+  await pass(24);
+  assert.deepEqual(await outdated(), [["KI 0003", 5]]);
+  // Old counts are deleted, also when TOPdesk refuses the index's credentials.
+  assert.equal(counted(), 4);
+  kb.failure = () => 401;
+  await pass(31 * 24);
+  assert.equal(counted(), 0);
+
+  await count(3, 9);
+  assert.equal(counted(), 1);
+  organisation.zeroRetention = true;
+  await count(1, 9);
+  assert.equal(counted(), 1);
+  await pass(25);
+  assert.equal(counted(), 0);
+
+  // Counting that's still going on when an admin turns knowledge search off leaves nothing behind.
+  organisation.zeroRetention = false;
+  const counting = count(1, 1);
+  await index.eraseKnowledge();
+  await counting;
+  assert.throws(counted, /no such table/);
 });

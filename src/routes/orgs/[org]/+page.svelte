@@ -90,6 +90,19 @@
                     {environment.url}
                   </span>
                 {/if}
+                {#if environment.outdated}
+                  <a
+                    href={base +
+                      "/environments/" +
+                      environment.envId +
+                      "#outdated"}
+                    class="mt-1 block font-normal break-normal underline underline-offset-4"
+                  >
+                    {environment.outdated === 1
+                      ? "1 knowledge item to check"
+                      : environment.outdated + " knowledge items to check"}
+                  </a>
+                {/if}
               </Table.Cell>
               <Table.Cell class="hidden sm:table-cell">
                 <Badge variant="secondary">

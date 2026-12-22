@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createClient } from "./client.js";
-import { contentFields, knowledgeList, knowledgeRead } from "./knowledge.js";
+import { contentFields, knowledgeList, knowledgeRead, modifiedFields } from "./knowledge.js";
 import { embeddingTexts, textParts, words } from "./knowledge-text.js";
 import { clientConfig, orgStore } from "./worker-connections.js";
 
@@ -23,7 +23,6 @@ const listPage = 1000;
 const contentPage = 50;
 // Reading items one by one takes a request each, so those are spread out to go easy on TOPdesk.
 const singleReadGapMs = 1000;
-const modifiedFields = "modificationDate,translation.modificationDate,availableTranslations";
 
 // More than a search returns, because the caller may not be allowed to open the best ones.
 const maxCandidates = 25;
@@ -36,6 +35,18 @@ const titleWeight = 3;
 const bodyWeight = 1;
 const maxQueryWords = 32;
 
+const yearMs = 365 * dayMs;
+// Of matches by meaning, age takes at most this share of the score, and half of it after two years. Of
+// matches by word it only decides between equal scores, so an old item with the exact error code comes first.
+const maxAgePenalty = 0.15;
+const halfPenaltyMs = 2 * yearMs;
+
+// An item is outdated when it wasn't updated for this long and still turns up this often.
+const outdatedMs = yearMs;
+const outdatedFound = 5;
+const maxOutdated = 10;
+const foundDays = 30;
+
 const stateKey = "knowledge";
 
 /**
@@ -43,6 +54,8 @@ const stateKey = "knowledge";
  * for it, and Cloudflare drops a new alarm for the same time.
  */
 const alarmTime = (delay = 0) => Date.now() + Math.max(delay, 1);
+
+const today = () => Math.floor(Date.now() / dayMs);
 
 const refusedCredentials = "TOPdesk refused this environment's credentials.";
 
@@ -75,14 +88,32 @@ function dot(vector, vectors, offset) {
   return sum;
 }
 
-/** An item translation as kept in memory: its vectors one after another, and the length of each. */
-function searchable({ ki, language }, bytes) {
+/**
+ * When a translation was last updated, or null when TOPdesk doesn't say. `modified` holds the dates of the
+ * item and of the translation. The item's own date also changes when it's only moved, so it comes second.
+ */
+function updateTime(modified) {
+  const [item, translation] = (modified ?? "").split(" ").map(date => Date.parse(date));
+  return translation || item || null;
+}
+
+/** What to multiply the score of an item with that was last updated at this time. */
+function freshness(updated) {
+  const age = updated ? Math.max(0, Date.now() - updated) : 0;
+  return 1 - maxAgePenalty * age / (age + halfPenaltyMs);
+}
+
+/**
+ * An item translation as kept in memory: when it was `updated`, its vectors one after another, and the
+ * length of each.
+ */
+function searchable({ ki, language, modified }, bytes) {
   const vectors = new Int8Array(bytes);
   const lengths = Array.from({ length: vectors.length / dimensions }, (_, part) => {
     const vector = vectors.subarray(part * dimensions, (part + 1) * dimensions);
     return Math.sqrt(dot(vector, vector, 0));
   });
-  return { ki, language, vectors, lengths };
+  return { ki, language, updated: updateTime(modified), vectors, lengths };
 }
 
 /** The best entry of each knowledge item, in order of score. */
@@ -97,7 +128,8 @@ function ranking(entries) {
 /**
  * The knowledge search index of one TOPdesk tenant in one organisation, in a Durable Object of its own.
  * For each translation of a knowledge item it keeps the item's ID, a hash, embeddings, and which words
- * occur in it, without their order or number. It never stores the text.
+ * occur in it, without their order or number. It never stores the text. It also counts per day how often each
+ * item was found, unless the organisation has zero data retention.
  *
  * An alarm does the work in small steps, with the credentials of the environment it was turned on for. A
  * `pass` goes through TOPdesk's list language by language:
@@ -114,6 +146,8 @@ export class KnowledgeIndex {
   #generation = 0;
   // The organisation this index belongs to, or null while there is no index.
   orgId = null;
+  // The day that old counts were last deleted on.
+  #forgotten = null;
 
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -149,7 +183,8 @@ export class KnowledgeIndex {
 
   /**
    * How the index is doing, or null when there is none. `failure` says what went wrong last, and `retryAt`
-   * is when it's tried again, or null when an admin has to act first.
+   * is when it's tried again, or null when an admin has to act first. `outdated` lists the items that are
+   * found often but weren't updated for a long time, as `{ number, url, updatedAt, found }`.
    */
   async knowledgeStatus() {
     const state = await this.ctx.storage.get(stateKey);
@@ -160,8 +195,49 @@ export class KnowledgeIndex {
       updatedAt,
       updating: !failure && Boolean(pass || this.#stale(1).length),
       failure,
-      retryAt: failure && !stopped ? await this.ctx.storage.getAlarm() : null
+      retryAt: failure && !stopped ? await this.ctx.storage.getAlarm() : null,
+      outdated: this.#outdated()
     };
+  }
+
+  /** Counts these items as found once more, each `{ id, number, url }`. */
+  async countFound(items) {
+    const dropped = !this.orgId || await this.organisationKeepsNothing();
+    // The index may have been erased while the organisation answered.
+    if (dropped || !this.orgId) return;
+    for (const { id, number, url } of items) {
+      this.#sql(`INSERT INTO found (ki, day, count, number, url) VALUES (?, ?, 1, ?, ?)
+        ON CONFLICT (ki, day) DO UPDATE SET count = count + 1, number = excluded.number, url = excluded.url`,
+      id, today(), number, url ?? null);
+    }
+  }
+
+  /** Deletes the counts that are too old, once a day. */
+  #forgetOld() {
+    if (this.#forgotten === today()) return;
+    this.#sql("DELETE FROM found WHERE day <= ?", today() - foundDays);
+    this.#forgotten = today();
+  }
+
+  forgetFound() {
+    if (this.orgId) this.#sql("DELETE FROM found");
+  }
+
+  #outdated() {
+    const updated = this.#newest(this.#sql("SELECT ki, modified FROM items")
+      .map(({ ki, modified }) => ({ ki, updated: updateTime(modified) })));
+    return this.#sql(`SELECT ki, SUM(count) AS found, MAX(number) AS number, MAX(url) AS url FROM found WHERE day > ?
+      GROUP BY ki HAVING SUM(count) >= ? ORDER BY found DESC`, today() - foundDays, outdatedFound)
+      .map(({ ki, ...item }) => ({ ...item, updatedAt: updated.get(ki) }))
+      .filter(({ updatedAt }) => updatedAt && Date.now() - updatedAt > outdatedMs)
+      .slice(0, maxOutdated);
+  }
+
+  /** When each knowledge item was last updated, in whichever language, by its ID. */
+  #newest(translations) {
+    const newest = new Map();
+    for (const { ki, updated } of translations) newest.set(ki, Math.max(newest.get(ki) ?? 0, updated ?? 0));
+    return newest;
   }
 
   /** The alarm: does one step and plans the next. Returns false when this object holds no index. */
@@ -184,6 +260,8 @@ export class KnowledgeIndex {
         await this.eraseKnowledge();
         return true;
       }
+      if (source.zeroRetention) this.forgetFound();
+      else this.#forgetOld();
       if (state.stopped) {
         delay = dayMs;
       } else {
@@ -223,10 +301,13 @@ export class KnowledgeIndex {
       return [];
     });
     const items = this.#load();
-    const byMeaning = vector ? this.#byMeaning(items, vector) : [];
+    const newest = this.#newest(items.values());
+    const byMeaning = ranking((vector ? this.#byMeaning(items, vector) : [])
+      .map(entry => ({ ...entry, score: entry.score * freshness(newest.get(entry.ki)) })));
     const closest = new Map(byMeaning.map(({ ki, language }) => [ki, language]));
     const scores = new Map();
-    for (const ranked of [byMeaning, this.#byWord(items, words(query), closest)]) {
+    const byWord = ranking(this.#byWord(items, words(query), closest).sort((a, b) => newest.get(b.ki) - newest.get(a.ki)));
+    for (const ranked of [byMeaning, byWord]) {
       ranked.forEach(({ ki: id, language, part }, rank) => {
         const known = scores.get(id);
         scores.set(id, {
@@ -253,7 +334,7 @@ export class KnowledgeIndex {
       }
       if (score >= minSimilarity) entries.push({ ki, language, part, score });
     }
-    return ranking(entries);
+    return entries;
   }
 
   /**
@@ -278,8 +359,7 @@ export class KnowledgeIndex {
       }
     }
     const isClosest = ({ ki, language }) => closest.get(ki) === language;
-    return ranking([...scores].map(([id, score]) => ({ ...items.get(id), score }))
-      .sort((a, b) => isClosest(b) - isClosest(a)));
+    return [...scores].map(([id, score]) => ({ ...items.get(id), score })).sort((a, b) => isClosest(b) - isClosest(a));
   }
 
   /** Does one piece of work and returns how long to wait before the next. */
@@ -321,7 +401,7 @@ export class KnowledgeIndex {
     const answer = await call({
       operation: knowledgeList,
       query: {
-        start: pass.start, page_size: size, fields: (full ? "language" : contentFields) + "," + modifiedFields,
+        start: pass.start, page_size: size, fields: (full ? "language" : contentFields) + "," + modifiedFields + ",availableTranslations",
         query: ["archived==false", pass.since && "modificationDate=ge=" + pass.since].filter(Boolean).join(";"),
         ...(language && { language })
       }
@@ -416,7 +496,10 @@ export class KnowledgeIndex {
       const texts = embeddingTexts(content, parts);
       const title = words([content.title, content.keywords, number, number.replaceAll(" ", "")].filter(Boolean).join(" "));
       const hash = createHash("sha256").update(JSON.stringify([title, texts])).digest("base64url");
-      if (this.#row(ki, language)?.hash === hash) {
+      const row = this.#row(ki, language);
+      if (row?.hash === hash) {
+        const known = this.#items?.get(row.id);
+        if (known) known.updated = updateTime(modified);
         this.#sql("UPDATE items SET modified = ?, stale = 0 WHERE ki = ? AND language = ?", modified, ki, language);
       } else {
         changed.push({ ki, language, modified, hash, texts, title, body: words(parts.join("\n")) });
@@ -436,7 +519,7 @@ export class KnowledgeIndex {
       this.#sql("DELETE FROM words WHERE rowid = ?", id);
       // Sorted, so that nothing of the text's order remains.
       this.#sql("INSERT INTO words (rowid, title, body) VALUES (?, ?, ?)", id, title.sort().join(" "), body.sort().join(" "));
-      this.#items?.set(id, searchable({ ki, language }, bytes.buffer));
+      this.#items?.set(id, searchable({ ki, language, modified }, bytes.buffer));
     }
   }
 
@@ -458,7 +541,7 @@ export class KnowledgeIndex {
   }
 
   #load() {
-    this.#items ??= new Map(this.#sql("SELECT id, ki, language, vectors FROM items WHERE vectors IS NOT NULL")
+    this.#items ??= new Map(this.#sql("SELECT id, ki, language, modified, vectors FROM items WHERE vectors IS NOT NULL")
       .map(row => [row.id, searchable(row, row.vectors)]));
     return this.#items;
   }
@@ -483,6 +566,8 @@ export class KnowledgeIndex {
     sql.exec("CREATE INDEX IF NOT EXISTS staleItems ON items (stale) WHERE stale = 1");
     sql.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title, body, content='', contentless_delete=1,
       detail=column, tokenize='ascii')`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS found (ki TEXT NOT NULL, day INTEGER NOT NULL, count INTEGER NOT NULL,
+      number TEXT NOT NULL, url TEXT, PRIMARY KEY (ki, day))`);
     return sql.exec(query, ...values).toArray();
   }
 }

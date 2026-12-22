@@ -6,7 +6,11 @@ export const knowledgeRead = knowledgeList + "/{identifier}";
 /** The fields that knowledge search looks in. Comments for operators aren't among them: not everyone may see those. */
 export const contentFields = "language,title,description,content,keywords";
 
+/** When an item and its translation were last changed. */
+export const modifiedFields = "modificationDate,translation.modificationDate";
+
 const maxResults = 5;
+const isoDateLength = 10;
 // How TOPdesk answers when this caller can't see an item, or not in this language.
 const unseen = new Set([403, 404]);
 
@@ -22,40 +26,44 @@ export const knowledgeInstructions = "Before you help solve an incident, change 
 /**
  * Finds knowledge items for a `query`. `search(query)` asks the index for matches, see `searchKnowledge`.
  * Each match is then read with `call`, as the caller, and only what TOPdesk returns to them comes back, so
- * the index never shows that something they can't open exists.
+ * the index never shows that something they can't open exists. `count(items)` hears which ones those were.
  */
-export async function findKnowledgeItems({ search, call, url }, { query }, signal) {
-  const found = await search(query);
-  if (!found) throw new Error("Knowledge search is turned off for this TOPdesk environment.");
+export async function findKnowledgeItems({ search, count, call, url }, { query }, signal) {
+  const answer = await search(query);
+  if (!answer) throw new Error("Knowledge search is turned off for this TOPdesk environment.");
   const read = async ({ id, language, part }) => {
     try {
-      const answer = await call({
+      const reply = await call({
         operation: knowledgeRead, path: { identifier: id },
-        query: { fields: contentFields + ",urls", ...(language && { language }) }
+        query: { fields: contentFields + "," + modifiedFields + ",urls", ...(language && { language }) }
       }, signal);
-      return { ...answer, part };
+      return { ...reply, id, part };
     } catch (error) {
       return { ok: false, error };
     }
   };
   const visible = [];
   // The best matches may all be ones the caller can't open, so go on until there are enough.
-  for (let start = 0; start < found.matches.length && visible.length < maxResults; start += maxResults) {
-    const answers = await Promise.all(found.matches.slice(start, start + maxResults).map(read));
+  for (let start = 0; start < answer.matches.length && visible.length < maxResults; start += maxResults) {
+    const answers = await Promise.all(answer.matches.slice(start, start + maxResults).map(read));
     visible.push(...answers.filter(({ ok, data }) => ok && data?.translation));
     if (answers.some(({ ok, status, error }) => !ok && !unseen.has(status) && !error?.tooLarge)) {
       if (!visible.length) throw new Error("TOPdesk didn't answer. Try again later.");
       break;
     }
   }
+  const found = visible.slice(0, maxResults).map(({ id, part, data: { number, modificationDate, translation, urls } }) => ({
+    id,
+    number,
+    title: translation.content?.title,
+    excerpt: excerpt(textParts(translation.content ?? {}), query, part),
+    language: translation.language,
+    updated: (translation.modificationDate ?? modificationDate)?.slice(0, isoDateLength),
+    ...(urls?.operator && { url: new URL(urls.operator, url).href })
+  }));
+  if (found.length) count(found.map(({ id, number, url }) => ({ id, number, url })));
   return {
-    results: visible.slice(0, maxResults).map(({ data: { number, translation, urls }, part }) => ({
-      number,
-      title: translation.content?.title,
-      excerpt: excerpt(textParts(translation.content ?? {}), query, part),
-      language: translation.language,
-      ...(urls?.operator && { url: new URL(urls.operator, url).href })
-    })),
-    ...(!found.complete && { note: "The search index is still being built, so knowledge items may be missing." })
+    results: found.map(({ id, ...result }) => result),
+    ...(!answer.complete && { note: "The search index is still being built, so knowledge items may be missing." })
   };
 }

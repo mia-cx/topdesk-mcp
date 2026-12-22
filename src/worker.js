@@ -38,12 +38,13 @@ class ConnectionObject extends DurableObject {
 
   /**
    * Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. Storage
-   * makes both changes or neither, because nothing is awaited in between.
+   * makes both changes or neither, because nothing is awaited in between. The counts of found items follow.
    */
   async changeZeroRetention(on) {
     const saved = this.retention.setZeroRetention(on);
     if (on) this.audit.clearAudit();
     await saved;
+    if (on) await this.store.forgetFoundItems();
   }
 
   async alarm() {
@@ -183,10 +184,14 @@ async function route(request, env, ctx) {
   const log = actor && auditLog(env, actor, zeroRetention);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
     cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
-    searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
-      console.error("Knowledge search failed: " + error.message);
-      throw new Error("Knowledge search didn't answer. Try again later.");
-    }))
+    knowledgeSearch: knowledge && {
+      search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
+        console.error("Knowledge search failed: " + error.message);
+        throw new Error("Knowledge search didn't answer. Try again later.");
+      }),
+      count: items => zeroRetention || ctx.waitUntil(knowledgeIndex(env, knowledge).countFound(items)
+        .catch(error => console.error("Counting found knowledge items failed: " + error.message)))
+    }
   });
   await server.connect(transport);
   try {
