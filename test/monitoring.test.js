@@ -35,7 +35,7 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
     if (request.headers.has("sentry-trace") || request.headers.has("baggage")) traced.push(url.href);
     if (url.pathname === "/oauth/token") return Response.json({ access_token: "private-token", expires_in: 3600 });
     return Response.json([{ number: "I 2612 001", request: "private-text" }]);
-  }, { PUBLIC_SENTRY_DSN: "https://key@o1.ingest.de.sentry.io/1", PUBLIC_SENTRY_ENVIRONMENT: "staging" });
+  }, { PUBLIC_SENTRY_DSN: "https://key@o1.ingest.de.sentry.io/1", PUBLIC_SENTRY_ENVIRONMENT: "staging", PUBLIC_SENTRY_RELEASE: "abc123" });
   const environment = await addEnvironment({ name: "Triage bot", everyone: "on" });
   const headers = { Authorization: "Bearer " + (await connect(bo, environment)).access_token };
 
@@ -55,7 +55,9 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
   for (let waited = 0; waited < 40 && !reports().every(Boolean); waited++) await new Promise(resolve => setTimeout(resolve, 50));
   const [event, again] = reports();
   assert.ok(event && again && event !== again);
-  assert.ok(event.exception.values[0].stacktrace.frames.length);
+  // Source maps are found by this name, whatever folder the Worker runs in.
+  assert.equal(event.exception.values[0].stacktrace.frames.at(-1).filename, "app:///worker.js");
+  assert.equal(event.release, "abc123");
   assert.deepEqual([event.environment, event.request.url], ["staging", "https://fixture.invalid/orgs/:org/members"]);
 
   // Operations are timed under their template.
@@ -67,7 +69,7 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
   assert.ok(!names.some(name => /storage|audit/.test(name)));
 
   const sent = envelopes.join("\n");
-  for (const secret of ["private-", "2612 001", "2612%20001", "2612+001", "example.com", "acme", "127.0.0.1", "user_", "Triage", headers.Authorization.slice(7, 40), environment.token]) {
+  for (const secret of ["private-", "2612 001", "2612%20001", "2612+001", "example.com", "acme", "127.0.0.1", process.cwd(), "user_", "Triage", headers.Authorization.slice(7, 40), environment.token]) {
     assert.ok(!sent.includes(secret), secret + " was sent: " + sent.slice(Math.max(0, sent.indexOf(secret) - 200), sent.indexOf(secret) + 80));
   }
   assert.deepEqual(traced, []);

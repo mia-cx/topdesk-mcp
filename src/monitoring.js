@@ -10,6 +10,8 @@ const silentTag = "silent";
 const options = env => ({
   dsn: env.PUBLIC_SENTRY_DSN,
   environment: env.PUBLIC_SENTRY_ENVIRONMENT,
+  // The commit, set by the deploy, which gives Sentry the source maps under the same name.
+  release: env.PUBLIC_SENTRY_RELEASE,
   // Every request is timed on staging, and one in ten in production.
   tracesSampleRate: env.PUBLIC_SENTRY_ENVIRONMENT === "production" ? 0.1 : 1,
   dataCollection,

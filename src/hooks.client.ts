@@ -20,6 +20,7 @@ const isSilent = () =>
 Sentry.init({
   dsn: env.PUBLIC_SENTRY_DSN,
   environment: env.PUBLIC_SENTRY_ENVIRONMENT,
+  release: env.PUBLIC_SENTRY_RELEASE,
   dataCollection,
   integrations: (defaults) =>
     defaults.filter(({ name }) => integrations.includes(name)),

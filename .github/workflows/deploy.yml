@@ -12,6 +12,8 @@ on:
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: true
+      SENTRY_AUTH_TOKEN:
+        required: true
 
 permissions:
   contents: read
@@ -38,6 +40,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: echo "RELEASE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Check a release earlier in the push
         if: inputs.revision != github.sha
         run: npm test
@@ -61,7 +64,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TARGET: ${{ inputs.environment }}
-        run: npm exec -- wrangler deploy --env "$TARGET"
+        run: npm exec -- wrangler deploy --env "$TARGET" --outdir .scratch/dist --var "PUBLIC_SENTRY_RELEASE:$RELEASE"
+      - name: Give Sentry the source maps
+        # The Worker is live already, and works the same without them.
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: npm run sourcemaps -- "$RELEASE"
       - name: Verify MCP tool discovery without a TOPdesk account
         run: |
           curl --fail-with-body --silent --show-error --retry 8 --retry-all-errors --retry-delay 10 --max-time 20 \

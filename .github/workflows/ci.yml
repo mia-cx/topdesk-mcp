@@ -55,6 +55,7 @@ jobs:
       revision: ${{ needs.check.outputs.revision || github.sha }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
   # After the release passes staging, leave staging on the latest commit in the push.
   staging-tip:
@@ -65,6 +66,7 @@ jobs:
       environment: staging
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
   release-pr:
     needs: check
@@ -103,6 +105,7 @@ jobs:
       revision: ${{ needs.check.outputs.revision }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
   tag:
     needs: [check, production]
