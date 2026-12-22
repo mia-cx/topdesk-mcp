@@ -283,7 +283,7 @@ test("agents have to choose where an admin says so, whichever tool they use", as
     assert.match(await run("update_incident", { id: incidentId, body: done, settings }), message);
     assert.deepEqual(requests(), []);
   }
-  assert.match(await run("call", { ...change, body: checkbox(true), settings: { suppressMail: true } }), /The body already changes the field/);
+  assert.match(await run("call", { ...change, body: checkbox(true), settings: { suppressMail: true } }), /The body already has the field/);
   assert.match(await run("call", { operation: "POST /tas/api/incidents/id/{incidentId}/attachments", path: { incidentId }, settings: { suppressMail: true } }), /has no settings/);
 
   const { tools: { create_change: { inputSchema } } } = await told();
@@ -365,10 +365,13 @@ test("every kind of record can be changed with a setting, in the way TOPdesk tak
 test("a JSON Patch that only compares a field doesn't change it, so it needs no choice", async t => {
   const { run, records } = await fixture(t, [{ ...mail, type: "change", name: "why", kind: "text", choose: "fields", fields: "status" }]);
   records.set("C 1", { id: incidentId });
-  const patch = body => run("call", { operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "C 1" }, body });
+  const patch = (body, settings) => run("call", { operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "C 1" }, body, ...(settings && { settings }) });
   const isOpen = { op: "test", path: "/status", value: "open" };
   assert.equal((await patch([isOpen, { op: "replace", path: "/briefDescription", value: "x" }])).ok, true);
   assert.match(await patch([isOpen, { op: "replace", path: "/status", value: "closed" }]), /Choose a value in settings first for why/);
+  // It would compare the setting's own value.
+  const isEmpty = { op: "test", path: "/optionalFields2/text1", value: null };
+  assert.match(await patch([isEmpty, isOpen], { why: "Test" }), /already has the field of the setting why/);
 });
 
 test("a dry run shows every request of the change and sends none", async t => {

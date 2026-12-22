@@ -108,12 +108,12 @@ const changedFields = (write, body) => write.patch
   ? patchChanges(body).map(change => String(change?.path).split("/")[1])
   : Object.keys(body && typeof body === "object" ? body : {});
 
-/** Whether the body itself already writes the setting's field. */
-function writesField(write, body, setting) {
+/** Whether the body itself has the setting's field too. A test in a JSON Patch counts, because it would see the setting's value. */
+function usesField(write, body, setting) {
   if (write.type === "asset") return Object.hasOwn(body ?? {}, setting.field);
   const tab = tabName(write, setting);
   if (!write.patch) return Object.hasOwn(body?.[tab] ?? {}, fieldName(setting));
-  return patchChanges(body).some(change => ["/" + tab, "/" + tab + "/" + fieldName(setting)].includes(change?.path));
+  return Array.isArray(body) && body.some(change => ["/" + tab, "/" + tab + "/" + fieldName(setting)].includes(change?.path));
 }
 
 /** The setting's value in a record that TOPdesk returned: null when empty, undefined when the record doesn't show the field. */
@@ -240,8 +240,8 @@ export function customSettings(defined = [], { keepAlive = () => {}, turns = new
       if (!values[setting.kind].valid(value, write, setting)) {
         refuse("The setting " + name + " has to be " + values[setting.kind].words(write, setting) + ". " + available);
       }
-      if (writesField(write, body, setting)) {
-        refuse("The body already changes the field of the setting " + name + ". Leave it out of the body or out of settings.");
+      if (usesField(write, body, setting)) {
+        refuse("The body already has the field of the setting " + name + ". Leave it out of the body or out of settings.");
       }
     }
     const changed = changedFields(write, body);
