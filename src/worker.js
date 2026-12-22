@@ -183,10 +183,14 @@ async function route(request, env, ctx) {
   const log = actor && auditLog(env, actor, zeroRetention);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
     cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
-    searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
-      console.error("Knowledge search failed: " + error.message);
-      throw new Error("Knowledge search didn't answer. Try again later.");
-    }))
+    knowledgeSearch: knowledge && {
+      search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
+        console.error("Knowledge search failed: " + error.message);
+        throw new Error("Knowledge search didn't answer. Try again later.");
+      }),
+      count: items => zeroRetention || ctx.waitUntil(knowledgeIndex(env, knowledge).countFound(items)
+        .catch(error => console.error("Counting found knowledge items failed: " + error.message)))
+    }
   });
   await server.connect(transport);
   try {

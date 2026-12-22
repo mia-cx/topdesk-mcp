@@ -2,6 +2,7 @@
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import * as Table from "$lib/components/ui/table/index.js";
 
   let {
     on,
@@ -17,6 +18,13 @@
       updating: boolean;
       failure: string | null;
       retryAt: number | null;
+      /** Found often in the last 30 days, but not updated for over a year. */
+      outdated: {
+        number: string;
+        url: string | null;
+        updatedAt: number;
+        found: number;
+      }[];
     } | null;
   } = $props();
 
@@ -64,6 +72,52 @@
             Correct it in TOPdesk or enter a new secret, then choose Update now.
           {/if}
         </p>
+      {/if}
+      {#if status?.outdated.length}
+        <section id="outdated" class="mt-6 text-sm">
+          <h3 class="font-medium">Check if these are still correct</h3>
+          <p class="mt-1 text-muted-foreground">
+            MCP clients found these knowledge items often in the last 30 days,
+            but nobody has updated them for over a year.
+          </p>
+          <Table.Root class="mt-2">
+            <Table.Header>
+              <Table.Row>
+                <Table.Head class="pl-0">Knowledge item</Table.Head>
+                <Table.Head>Last updated</Table.Head>
+                <Table.Head class="pr-0 text-right">Found</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each status.outdated as item (item.number)}
+                <Table.Row>
+                  <Table.Cell class="pl-0">
+                    {#if item.url}
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        class="underline underline-offset-4"
+                      >
+                        {item.number}
+                      </a>
+                    {:else}
+                      {item.number}
+                    {/if}
+                  </Table.Cell>
+                  <Table.Cell>
+                    <time datetime={new Date(item.updatedAt).toISOString()}>
+                      {time(item.updatedAt).slice(0, 10)}
+                    </time>
+                  </Table.Cell>
+                  <Table.Cell class="pr-0 text-right tabular-nums">
+                    {item.found}×
+                  </Table.Cell>
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
+        </section>
       {/if}
     </Card.Content>
     <Card.Footer class="gap-2">

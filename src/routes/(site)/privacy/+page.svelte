@@ -59,7 +59,9 @@
       knowledge search. For each item it holds its ID, numbers that stand for
       what the text means, and a list of the words that occur in its title and
       text. It doesn't hold the title or text itself, or the order of the words,
-      but the words can show what an item is about.
+      but the words can show what an item is about. It also counts how often
+      each item was found per day, for 30 days, but not by whom. With zero data
+      retention it doesn't count.
     </li>
   </ul>
 

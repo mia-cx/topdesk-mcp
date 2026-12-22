@@ -44,6 +44,12 @@ type KnowledgeStatus = {
   updating: boolean;
   failure: string | null;
   retryAt: number | null;
+  outdated: {
+    number: string;
+    url: string | null;
+    updatedAt: number;
+    found: number;
+  }[];
 };
 
 const maxCredentialLength = 1024;

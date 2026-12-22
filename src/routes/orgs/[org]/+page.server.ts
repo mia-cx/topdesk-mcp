@@ -6,7 +6,12 @@ import {
 } from "../../../oauth.js";
 import { apiTokenProblem } from "../../../api-token.js";
 import { apiTokenScopes } from "../../../scopes.js";
-import { environmentId, orgStore } from "../../../worker-connections.js";
+import {
+  environmentId,
+  knowledgeIndex,
+  knowledgeName,
+  orgStore,
+} from "../../../worker-connections.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 type Environment = {
@@ -34,18 +39,40 @@ async function ownEnvironment(
   return environments.find((item) => item.envId === envId);
 }
 
+/** How many knowledge items an admin should check, by the ID of the environment that knowledge search uses. */
+async function outdatedItems(
+  env: Record<string, any>,
+  orgId: string,
+): Promise<Map<string, number>> {
+  const environments: { envId: string; url: string; knowledge: boolean }[] =
+    await orgStore(env, orgId).listEnvironments();
+  return new Map(
+    await Promise.all(
+      environments
+        .filter(({ knowledge }) => knowledge)
+        .map(async ({ envId, url }) => {
+          const index = knowledgeIndex(env, knowledgeName(orgId, url));
+          const status = await index.knowledgeStatus();
+          return [envId, status?.outdated.length ?? 0] as const;
+        }),
+    ),
+  );
+}
+
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   const { env, user } = await signedIn(event);
   const store = orgStore(env, event.params.org);
-  const [environments, connected, withToken]: [
+  const [environments, connected, withToken, outdated]: [
     Environment[],
     string[],
     string[],
+    Map<string, number>,
   ] = await Promise.all([
     store.listEnvironments(user),
     store.connectedEnvironments(user),
     store.apiTokenEnvironments(user),
+    isAdmin ? outdatedItems(env, event.params.org) : new Map(),
   ]);
   const flash = event.url.searchParams;
   // Admins also see environments they can manage but not use, and members the ones where a TOPdesk
@@ -65,6 +92,7 @@ export const load: PageServerLoad = async (event) => {
         connected: connected.includes(item.envId),
         takesApiToken: takesApiToken({ ...item, scopes, version }),
         hasApiToken: withToken.includes(item.envId),
+        outdated: outdated.get(item.envId) ?? 0,
       }))
       .sort((a, b) => a.label.localeCompare(b.label)),
     connectedLabel:

@@ -128,7 +128,7 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
   // By word: an error code however it's written, a word without its accent, and the item's number.
   const [found] = (await find(member, "Melding 0X8004010f")).results;
   assert.deepEqual(found, {
-    number: "KI 0002", title: "Agenda opent niet", language: "nl",
+    number: "KI 0002", title: "Agenda opent niet", language: "nl", updated: "2026-01-05",
     excerpt: "Bij fout 0x8004-010F maak je een nieuw profiel aan. Café Zuid heeft dit ook.",
     url: "https://acme.topdesk.net/tas/secure/knowledgeitem?unid=" + outlook.id
   });
@@ -206,6 +206,26 @@ test("the index is erased when nothing may use it anymore, but survives a new se
   assert.match(await stored(), /3fa85f64/);
   await post(org + "/settings?/delete", ada, {});
   assert.equal(await stored(), "");
+});
+
+test("the dashboard points admins to old items that are found often", async t => {
+  const old = { ...outlook, modified: Date.UTC(2020, 0, 1), translated: { nl: Date.UTC(2020, 0, 1) } };
+  const { ada, bo, org, post, page, turn, indexed, find, header, environment } = await fixture(t, [old, password]);
+  await turn("on");
+  await indexed();
+  for (let time = 0; time < 5; time++) await find(header, "0x8004-010F");
+  // Counting goes on after the answer.
+  let overview;
+  for (let attempt = 0; attempt < 20 && !overview?.includes("to check"); attempt++) overview = (await page(org, ada)).html;
+  assert.match(overview, /1 knowledge item to check/);
+  assert.doesNotMatch((await page(org, bo)).html, /to check/);
+  const { html } = await page(environment.path, ada);
+  assert.match(html, /still correct/);
+  assert.match(html, new RegExp("unid=" + old.id));
+  assert.match(html, /2020-01-01/);
+
+  await post(org + "/settings?/zeroRetention", ada, { retention: "zero" });
+  assert.doesNotMatch((await page(environment.path, ada)).html, /still correct/);
 });
 
 /** The index in memory, without a Worker, so that time can be moved. `embedded` lists the texts sent to the model. */
@@ -366,6 +386,7 @@ test("pages that are too large are read in smaller ones, and an item that is too
   const { results } = await findKnowledgeItems({
     url: "https://acme.topdesk.net",
     search: async () => ({ matches, complete: true }),
+    count: () => {},
     call: async ({ path: { identifier } }) => {
       if (identifier < 5) throw Object.assign(new Error("Too large"), { tooLarge: true });
       return { ok: true, status: 200, data: { number: "KI " + identifier, translation: { language: "nl", content: { title: "Titel" } } } };
@@ -394,4 +415,54 @@ test("items that are read one by one are at least a second apart", async t => {
   assert.equal(times.length, 10);
   assert.ok(times.slice(1).every((time, index) => time - times[index] >= 1000), times.join());
   assert.equal((await finds("nieuw7"))[0], 7);
+});
+
+test("of equally good matches the one updated last comes first, but age doesn't beat an exact match", async t => {
+  const aged = (id, years, content, options) => ({
+    ...item(id, { nl: { title: "Item " + id, content } }, options), translated: { nl: start - years * 365 * 24 * hourMs }
+  });
+  const kb = knowledgeBase([
+    aged(1, 6, "Printer papier"), aged(2, 0.1, "Printer papier"), aged(3, 2, "Printer papier"),
+    aged(4, 9, "Printer fout ERR-1042"), ...Array.from({ length: 12 }, (_, index) => aged(10 + index, 0, "Printer papier vast"))
+  ]);
+  const { index, pass, finds } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(0.5);
+  const order = (await finds("printer papier")).filter(id => id <= 3);
+  assert.deepEqual(order, [2, 3, 1]);
+  assert.ok((await finds("printer ERR-1042")).indexOf(4) < 2);
+
+  // An update moves an item up, also when only its date changed.
+  kb.items[0].translated.nl = Date.now();
+  await pass(24);
+  assert.equal((await finds("printer papier")).filter(id => id <= 3)[0], 1);
+});
+
+test("admins see old items that are found often, and with zero data retention nothing is counted", async t => {
+  const day = 24 * hourMs;
+  const old = [1, 2, 3].map(id => ({ ...page(id, "woord"), translated: { nl: start - 500 * day } }));
+  const kb = knowledgeBase([...old, page(4, "woord")]);
+  const { index, pass } = localIndex(t, kb);
+  await index.startKnowledge("org", "env");
+  await pass(0.5);
+  const count = async (id, times) => {
+    const [{ id: ki, number }] = kb.items.filter(item => Number(item.id.slice(-4)) === id);
+    for (let time = 0; time < times; time++) await index.countFound([{ id: ki, number, url: "https://acme.topdesk.net/ki" }]);
+  };
+  const outdated = async () => (await index.knowledgeStatus()).outdated.map(({ number, found }) => [number, found]);
+  await count(1, 6);
+  await count(2, 4);
+  await count(3, 5);
+  await count(4, 9);
+  assert.deepEqual(await outdated(), [["KI 0001", 6], ["KI 0003", 5]]);
+  // Updating one takes it off the list, and what was found over 30 days ago doesn't count.
+  old[0].translated.nl = Date.now();
+  await pass(24);
+  assert.deepEqual(await outdated(), [["KI 0003", 5]]);
+  await pass(30 * 24);
+  assert.deepEqual(await outdated(), []);
+
+  index.retention.on = true;
+  await count(3, 9);
+  assert.deepEqual(await outdated(), []);
 });
