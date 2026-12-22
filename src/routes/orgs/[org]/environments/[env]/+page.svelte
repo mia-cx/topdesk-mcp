@@ -21,7 +21,7 @@
   // A saved secret only works for the URL, mode and ID it was entered with.
   let saved = $derived(
     data.environment?.mode === mode &&
-      data.environment.url === URL.parse(url.trim())?.origin &&
+      data.environment.url === url.trim().replace(/\/$/, "") &&
       data.environment.id === id.trim(),
   );
   const modes = [
