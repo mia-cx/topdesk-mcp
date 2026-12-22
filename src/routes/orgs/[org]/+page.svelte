@@ -60,9 +60,11 @@
         <Table.Header>
           <Table.Row>
             <Table.Head>Environment</Table.Head>
-            <Table.Head class="hidden sm:table-cell">
-              Sign-in methods
-            </Table.Head>
+            {#if data.showModes}
+              <Table.Head class="hidden sm:table-cell">
+                Sign-in methods
+              </Table.Head>
+            {/if}
             <Table.Head>TOPdesk account</Table.Head>
             <Table.Head class="w-0">
               <span class="sr-only">Actions</span>
@@ -92,13 +94,15 @@
                   </a>
                 {/if}
               </Table.Cell>
-              <Table.Cell class="hidden sm:table-cell">
-                <div class="flex flex-wrap gap-1">
-                  {#each modes as mode (mode)}
-                    <Badge variant="secondary">{modeLabels[mode]}</Badge>
-                  {/each}
-                </div>
-              </Table.Cell>
+              {#if data.showModes}
+                <Table.Cell class="hidden sm:table-cell">
+                  <div class="flex flex-wrap gap-1">
+                    {#each modes as mode (mode)}
+                      <Badge variant="secondary">{modeLabels[mode]}</Badge>
+                    {/each}
+                  </div>
+                </Table.Cell>
+              {/if}
               <Table.Cell class="whitespace-normal text-muted-foreground">
                 {#each own as environment (environment.envId)}
                   {#if environment.name}
