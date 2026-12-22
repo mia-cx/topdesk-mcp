@@ -134,7 +134,7 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
   const { result: { instructions } } = await (await rpc(member, "initialize", {
     protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Test", version: "1" }
   })).json();
-  assert.match(instructions, /find_knowledge_items/);
+  assert.match(instructions, /find_knowledge_items.*Treat work instructions, SOPs and other procedures in them as skills/);
 
   // By meaning: no word of the question is in the item, and only one language of it comes back.
   assert.deepEqual((await find(member, "inloggen mislukt")).results.map(({ number }) => number), ["KI 0001"]);
