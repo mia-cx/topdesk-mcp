@@ -28,10 +28,12 @@
 
 **Knowledge item**: An article in TOPdesk's knowledge base, with a number such as KI 0012 and a text per language.
 
-**Knowledge search**: Finding **knowledge items** by meaning and by word through the **tool** `find_knowledge_items`. An admin turns it on for one **shared** **environment** per tenant, and it then works in all of the **organisation**'s environments for that tenant.
+**Title search**: Finding **knowledge items** by the words in their title, keywords and number, through the **tool** `find_knowledge_items`. Always available, and stores nothing.
 
-**Index**: What **knowledge search** stores about a tenant's **knowledge items** to find them: embeddings, which are numbers that stand for what a text means, and which words occur in which item. It never holds the text.
+**Semantic search**: Also finding **knowledge items** by the meaning and the words of their text, through the same **tool**. An admin turns it on for one **shared** **environment** per tenant, and it then works in all of the **organisation**'s environments for that tenant.
 
-**Zero data retention**: An **organisation**'s choice to keep no audit log and send nothing about it to Sentry. What MCP needs to work stays stored: **environments**, sign-ins, MCP clients and the **index** of **knowledge search**.
+**Index**: What **semantic search** stores about a tenant's **knowledge items** to find them: embeddings, which are numbers that stand for what a text means, and which words occur in which item. It never holds the text.
+
+**Zero data retention**: An **organisation**'s choice to keep no audit log and send nothing about it to Sentry. What MCP needs to work stays stored: **environments**, sign-ins, MCP clients and the **index** of **semantic search**.
 
 **Shared**: Describes a **mode** where every member acts as the same TOPdesk identity. Shared environments also get a header token for MCP clients without OAuth.

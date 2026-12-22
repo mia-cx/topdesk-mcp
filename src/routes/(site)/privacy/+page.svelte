@@ -56,7 +56,7 @@
     </li>
     <li>
       A search index of your TOPdesk knowledge items, if an admin turns on
-      knowledge search. For each item it holds its ID, numbers that stand for
+      semantic search. For each item it holds its ID, numbers that stand for
       what the text means, and a list of the words that occur in its title and
       text. It doesn't hold the title or text itself, or the order of the words,
       but the words can show what an item is about. It also counts how often
@@ -80,7 +80,7 @@
   <h2>Who processes data</h2>
   <ul>
     <li>
-      Cloudflare runs the service and stores the data. With knowledge search on,
+      Cloudflare runs the service and stores the data. With semantic search on,
       the text of knowledge items and what you search for go through
       Cloudflare's Workers AI to be turned into numbers. Neither the text nor
       your search is kept.
@@ -98,7 +98,7 @@
   <h2>Deleting data</h2>
   <p>
     Deleting an environment deletes its credentials and its members' TOPdesk
-    sign-ins and API tokens. Turning off knowledge search deletes its index, and
+    sign-ins and API tokens. Turning off semantic search deletes its index, and
     so does deleting the environment it was turned on for. Removing a member
     deletes theirs. Deleting an organisation deletes everything stored for it.
   </p>

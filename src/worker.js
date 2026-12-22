@@ -24,7 +24,7 @@ import { ZeroRetention } from "./zero-retention.js";
 
 /**
  * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
- * caches its reads. One per organisation and tenant, from `knowledgeIndex`, holds its knowledge search index.
+ * caches its reads. One per organisation and tenant, from `knowledgeIndex`, holds its semantic search index.
  */
 class ConnectionObject extends DurableObject {
   constructor(ctx, env) {
@@ -194,8 +194,9 @@ async function route(request, env, ctx) {
     cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor, config, Boolean(knowledge)),
     knowledgeSearch: knowledge && {
       search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
-        console.error(new Fault("Knowledge search failed", { cause: error }));
-        throw new Error("Knowledge search didn't answer. Try again later.");
+        // Titles can still be searched without the index.
+        console.error(new Fault("Semantic search failed", { cause: error }));
+        return null;
       }),
       count: items => zeroRetention || ctx.waitUntil(knowledgeIndex(env, knowledge).countFound(items)
         .catch(error => console.error(new Fault("Counting found knowledge items failed", { cause: error }))))

@@ -14,7 +14,7 @@
   import { clientConfig } from "$lib/config";
   import { readScopes } from "../../../../../scopes.js";
   import EnvironmentAccess from "./EnvironmentAccess.svelte";
-  import KnowledgeSearch from "./KnowledgeSearch.svelte";
+  import SemanticSearch from "./SemanticSearch.svelte";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -229,7 +229,7 @@
         members={data.members}
       />
       {#if data.knowledge}
-        <KnowledgeSearch {...data.knowledge} />
+        <SemanticSearch {...data.knowledge} />
       {/if}
       <Card.Root>
         <Card.Header>

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createClient } from "./client.js";
 import { Fault } from "./fault.js";
 import { contentFields, knowledgeList, knowledgeRead, modifiedFields } from "./knowledge.js";
-import { embeddingTexts, textParts, words } from "./knowledge-text.js";
+import { embeddingTexts, matchesInPart, scoreByWords, textParts, wordWeights, words } from "./knowledge-text.js";
 import { clientConfig, orgStore } from "./worker-connections.js";
 
 const model = "@cf/baai/bge-m3";
@@ -32,9 +32,8 @@ const maxRanked = 50;
 const fusionConstant = 60;
 // bge-m3 gives unrelated texts up to about 0.45, and related ones, also across languages, from about 0.55.
 const minSimilarity = 0.45;
-const titleWeight = 3;
-const bodyWeight = 1;
 const maxQueryWords = 32;
+const maxSimilarWords = 50;
 
 const yearMs = 365 * dayMs;
 // Of matches by meaning, age takes at most this share of the score, and half of it after two years. Of
@@ -127,7 +126,7 @@ function ranking(entries) {
 }
 
 /**
- * The knowledge search index of one TOPdesk tenant in one organisation, in a Durable Object of its own.
+ * The semantic search index of one TOPdesk tenant in one organisation, in a Durable Object of its own.
  * For each translation of a knowledge item it keeps the item's ID, a hash, embeddings, and which words
  * occur in it, without their order or number. It never stores the text. It also counts per day how often each
  * item was found, unless the organisation has zero data retention.
@@ -147,6 +146,8 @@ export class KnowledgeIndex {
   #generation = 0;
   // The organisation this index belongs to, or null while there is no index.
   orgId = null;
+  // The words of titles, until something changes in them.
+  #terms = null;
   // The day that old counts were last deleted on.
   #forgotten = null;
 
@@ -178,7 +179,7 @@ export class KnowledgeIndex {
 
   async eraseKnowledge() {
     this.#generation++;
-    this.#client = this.#items = this.orgId = null;
+    this.#client = this.#items = this.#terms = this.orgId = null;
     await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
   }
 
@@ -341,28 +342,30 @@ export class KnowledgeIndex {
   }
 
   /**
-   * Scores each item by the query's words in it: a rare word counts for more, and one in the title, keywords
-   * or number for more again. FTS5's own ranking needs the position of every word, from which the text could
-   * be put back together. An item needs at least one word that few others have. Between translations with
-   * the same score, the one in `closest`, a language per item, comes first.
+   * Scores each item by the query's words in it, see `scoreByWords`. FTS5's own ranking needs the position
+   * of every word, from which the text could be put back together. Between translations with the same score,
+   * the one in `closest`, a language per item, comes first.
    */
   #byWord(items, query, closest) {
-    const rare = Math.max(5, items.size / 20);
-    const rows = (column, word) => this.#sql("SELECT rowid FROM words WHERE words MATCH ?", column + ' : "' + word + '"');
-    const found = query.slice(0, maxQueryWords).map(word => {
-      const weights = new Map(rows("body", word).map(({ rowid }) => [rowid, bodyWeight]));
-      for (const { rowid } of rows("title", word)) weights.set(rowid, (weights.get(rowid) ?? 0) + titleWeight);
-      return weights;
-    }).sort((a, b) => a.size - b.size);
-    const scores = new Map();
-    for (const weights of found) {
-      const rarity = Math.log(1 + items.size / weights.size);
-      for (const [id, weight] of weights) {
-        if (weights.size <= rare || scores.has(id)) scores.set(id, (scores.get(id) ?? 0) + weight * rarity);
-      }
-    }
+    const rows = (column, words) => words.length ? this.#sql("SELECT rowid FROM words WHERE words MATCH ?",
+      column + " : (" + words.map(word => '"' + word + '"').join(" OR ") + ")") : [];
+    const found = query.slice(0, maxQueryWords).flatMap(word => {
+      const whole = new Map(rows("body", [word]).map(({ rowid }) => [rowid, wordWeights.body]));
+      for (const { rowid } of rows("title", [word])) whole.set(rowid, (whole.get(rowid) ?? 0) + wordWeights.title);
+      const similar = this.#titleWords().filter(term => matchesInPart(word, term)).slice(0, maxSimilarWords);
+      const inPart = new Map(rows("title", similar).filter(({ rowid }) => !whole.has(rowid))
+        .map(({ rowid }) => [rowid, wordWeights.titleInPart]));
+      return [whole, inPart];
+    });
     const isClosest = ({ ki, language }) => closest.get(ki) === language;
-    return [...scores].map(([id, score]) => ({ ...items.get(id), score })).sort((a, b) => isClosest(b) - isClosest(a));
+    return [...scoreByWords(found, items.size)].map(([id, score]) => ({ ...items.get(id), score }))
+      .sort((a, b) => isClosest(b) - isClosest(a));
+  }
+
+  /** Every word that occurs in a title, keyword or number. */
+  #titleWords() {
+    this.#terms ??= this.#sql("SELECT term FROM terms WHERE col = 'title'").map(({ term }) => term);
+    return this.#terms;
   }
 
   /** Does one piece of work and returns how long to wait before the next. */
@@ -520,6 +523,7 @@ export class KnowledgeIndex {
         ON CONFLICT (ki, language) DO UPDATE SET modified = excluded.modified, hash = excluded.hash,
         vectors = excluded.vectors, stale = 0 RETURNING id`, ki, language, modified, hash, bytes.buffer);
       this.#sql("DELETE FROM words WHERE rowid = ?", id);
+      this.#terms = null;
       // Sorted, so that nothing of the text's order remains.
       this.#sql("INSERT INTO words (rowid, title, body) VALUES (?, ?, ?)", id, title.sort().join(" "), body.sort().join(" "));
       this.#items?.set(id, searchable({ ki, language, modified }, bytes.buffer));
@@ -527,6 +531,7 @@ export class KnowledgeIndex {
   }
 
   #remove(id) {
+    this.#terms = null;
     this.#sql("DELETE FROM words WHERE rowid = ?", id);
     this.#sql("DELETE FROM items WHERE id = ?", id);
     this.#items?.delete(id);
@@ -571,6 +576,8 @@ export class KnowledgeIndex {
     sql.exec("CREATE INDEX IF NOT EXISTS staleItems ON items (stale) WHERE stale = 1");
     sql.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title, body, content='', contentless_delete=1,
       detail=column, tokenize='ascii')`);
+    // A view of the words above, which stores nothing itself.
+    sql.exec("CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5vocab(words, col)");
     sql.exec(`CREATE TABLE IF NOT EXISTS found (ki TEXT NOT NULL, day INTEGER NOT NULL, count INTEGER NOT NULL,
       number TEXT NOT NULL, url TEXT, PRIMARY KEY (ki, day))`);
     return sql.exec(query, ...values).toArray();

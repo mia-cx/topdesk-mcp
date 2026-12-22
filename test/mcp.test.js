@@ -149,7 +149,7 @@ test("a client is offered only what its connection can use", async t => {
   };
   const readOnly = await connect({});
   assert.match(readOnly.client.getInstructions(), /read-only/);
-  assert.deepEqual(readOnly.tools.filter(name => !/^(list|get)_/.test(name)), []);
+  assert.deepEqual(readOnly.tools.filter(name => !/^(list|get|find)_/.test(name)), []);
   const { results, hints } = await readOnly.search({ query: "incidents", limit: 30 });
   for (const { operation } of [...results, ...hints.flatMap(hint => hint.examples)]) assert.match(operation, /^GET /);
 
@@ -409,14 +409,14 @@ test("a stdio client discovers typed tools and can combine calls into one small 
   assert.match(client.getInstructions(), /bulk.*OData.*GraphQL/s);
   const list = await client.listTools();
   assert.deepEqual(list.tools.map(t => t.name), [
-    "search", "call", "execute", "list_incidents", "get_incident", "create_incident", "update_incident",
+    "search", "call", "execute", "find_knowledge_items", "list_incidents", "get_incident", "create_incident", "update_incident",
     "list_changes", "get_change", "create_change", "list_assets", "get_asset", "list_people", "get_person",
     "list_knowledge_items", "get_knowledge_item"
   ]);
   for (const tool of list.tools) assert.equal(tool.inputSchema.properties.dryRun.type, "boolean");
   assert.ok(JSON.stringify({ ...list, tools: list.tools.slice(0, 3) }).length < 3200);
   for (const tool of list.tools) {
-    assert.equal(tool.annotations.readOnlyHint, /^(list_|get_|search$)/.test(tool.name), tool.name);
+    assert.equal(tool.annotations.readOnlyHint, /^(list_|get_|find_|search$)/.test(tool.name), tool.name);
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
   }
   const run = (name, args) => client.callTool({ name, arguments: args });

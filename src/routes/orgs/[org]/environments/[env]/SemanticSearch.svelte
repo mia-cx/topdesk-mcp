@@ -38,9 +38,10 @@
 
 <Card.Root>
   <Card.Header>
-    <Card.Title>Knowledge search</Card.Title>
+    <Card.Title>Semantic search</Card.Title>
     <Card.Description>
-      Lets MCP clients find knowledge items by meaning and by word, in every
+      MCP clients can always find knowledge items by title, keywords and number.
+      This also searches their text, by meaning and by word, in every
       environment for this TOPdesk URL. Members only find what they can open in
       TOPdesk.
     </Card.Description>
@@ -133,7 +134,7 @@
         </AlertDialog.Trigger>
         <AlertDialog.Content>
           <AlertDialog.Header>
-            <AlertDialog.Title>Turn off knowledge search?</AlertDialog.Title>
+            <AlertDialog.Title>Turn off semantic search?</AlertDialog.Title>
             <AlertDialog.Description>
               This deletes the search index. Turning it on again rebuilds it.
             </AlertDialog.Description>

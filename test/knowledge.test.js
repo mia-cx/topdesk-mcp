@@ -87,9 +87,10 @@ async function fixture(t, items) {
       const { isError, content: [{ text }] } = await use(headers, "find_knowledge_items", { query });
       return isError ? text : JSON.parse(text);
     },
-    async offered(headers) {
+    /** Whether searches use the index. */
+    async semantic(headers) {
       const { result: { tools } } = await (await rpc(headers, "tools/list")).json();
-      return tools.some(({ name }) => name === "find_knowledge_items");
+      return tools.find(({ name }) => name === "find_knowledge_items").description.includes("meaning");
     },
     /** Every table of the index and all it holds, as text. */
     async stored() {
@@ -105,7 +106,7 @@ async function fixture(t, items) {
 }
 
 test("members find knowledge items by meaning and by word, but no hint of ones TOPdesk won't show them", async t => {
-  const { ada, bo, org, post, page, rpc, turn, indexed, find, offered, stored, header, connectTopdesk, connect } =
+  const { ada, bo, org, post, page, rpc, turn, indexed, find, semantic, stored, header, connectTopdesk, connect } =
     await fixture(t, [password, outlook, payroll]);
   await post(org + "/environments/new?/save", ada, {
     name: "Own accounts", url: "https://acme.topdesk.net", mode: "delegated", id: "app", secret: "secret", everyone: "on", scopes: "knowledge-items.read"
@@ -113,11 +114,20 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
   const [, envId] = (await page(org, bo)).html.match(/name="envId" value="(env_[a-f0-9]{24})"/);
   await connectTopdesk(bo, { envId }, "code");
   const member = { Authorization: "Bearer " + (await connect(bo, { envId })).access_token };
-  assert.deepEqual([await offered(member), await offered(header)], [false, false]);
+  assert.deepEqual([await semantic(member), await semantic(header)], [false, false]);
+
+  // Titles can be searched without the index, also by a part of a word, but only the ones the member may see.
+  const numbers = async (headers, query) => (await find(headers, query)).results.map(({ number }) => number);
+  for (const [query, expected] of [["reset", ["KI 0001"]], ["Wachtwoord instellen", ["KI 0001"]], ["passwords", ["KI 0001"]],
+    ["gend", ["KI 0002"]], ["KI0002", ["KI 0002"]], ["salaris", []], ["Zandkasteel", []]]) {
+    assert.deepEqual(await numbers(member, query), expected, query);
+  }
+  assert.deepEqual(await numbers(header, "salaris"), ["KI 0003"]);
+  assert.equal((await find(member, "reset")).results[0].language, "en");
 
   await turn("on");
   assert.match(await indexed(), /Knowledge items indexed<\/dt> <dd>3</);
-  assert.deepEqual([await offered(member), await offered(header)], [true, true]);
+  assert.deepEqual([await semantic(member), await semantic(header)], [true, true]);
   const { result: { instructions } } = await (await rpc(member, "initialize", {
     protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Test", version: "1" }
   })).json();
@@ -134,6 +144,7 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
   });
   assert.equal((await find(member, "cafe")).results[0].number, "KI 0002");
   assert.equal((await find(member, "KI 0002")).results[0].number, "KI 0002");
+  assert.deepEqual([await numbers(member, "gend"), await numbers(member, "resetten")], [["KI 0002"], ["KI 0001"]]);
 
   // The integration can open the payroll item. For a member it looks the same as a search without a match.
   assert.equal((await find(header, "Zandkasteel")).results[0].number, "KI 0003");
@@ -147,7 +158,7 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
     assert.ok(!contents.toLowerCase().includes(text), text);
   }
   const { html } = await page(org + "/log?show=all", ada);
-  assert.match(html, /Turned on knowledge search/);
+  assert.match(html, /Turned on semantic search/);
   assert.match(html, /Searched knowledge items/);
   assert.ok(!html.includes("Zandkasteel"));
 });
@@ -170,7 +181,7 @@ test("items a member can't open don't hide the ones they can, nor show up in the
 });
 
 test("the index is erased when nothing may use it anymore, but survives a new secret", async t => {
-  const { ada, org, post, page, addEnvironment, environment, turn, indexed, offered, stored, header } = await fixture(t, [password]);
+  const { ada, org, post, page, addEnvironment, environment, turn, indexed, semantic, stored, header } = await fixture(t, [password]);
   const save = fields => post(environment.path + "?/save", ada, {
     name: "Indexer", url: "https://acme.topdesk.net", mode: "application", id: "app", scopes: "knowledge-items.read", ...fields
   });
@@ -182,13 +193,13 @@ test("the index is erased when nothing may use it anymore, but survives a new se
   await turnOn();
   // Another environment for the same tenant shares the index, so it can't be turned on there too.
   const other = await addEnvironment({ name: "Second", everyone: "on", scopes: ["knowledge-items.read"] });
-  assert.ok(await offered({ "X-Topdesk-Connection-Token": other.token }));
+  assert.ok(await semantic({ "X-Topdesk-Connection-Token": other.token }));
   assert.equal((await turn("on", other.path)).status, 409);
   assert.match((await page(other.path, ada)).html, /Turned on in Indexer/);
 
   await turn("off");
   assert.equal(await stored(), "");
-  assert.equal(await offered({ "X-Topdesk-Connection-Token": other.token }), false);
+  assert.equal(await semantic({ "X-Topdesk-Connection-Token": other.token }), false);
   await turnOn();
   await save({ secret: "new secret" });
   await indexed();
@@ -496,10 +507,26 @@ test("admins see old items that are found often, and with zero data retention no
   await pass(25);
   assert.equal(counted(), 0);
 
-  // Counting that's still going on when an admin turns knowledge search off leaves nothing behind.
+  // Counting that's still going on when an admin turns semantic search off leaves nothing behind.
   organisation.zeroRetention = false;
   const counting = count(1, 1);
   await index.eraseKnowledge();
   await counting;
   assert.throws(counted, /no such table/);
+});
+
+test("title search reads all titles in few requests, and finds a title that many items share", async t => {
+  const kb = knowledgeBase(Array.from({ length: 1500 }, (_, id) =>
+    item(id, { nl: { title: id % 10 ? "Item " + id : "Wachtwoordreset " + id, content: "Tekst" } }, { modified: start + id })));
+  const call = async ({ operation, path, query }) => {
+    const url = new URL("https://acme.topdesk.net" + operation.slice(4).replace("{identifier}", path?.identifier) + "?" + new URLSearchParams(query));
+    const response = await kb.answer(new Request(url), url);
+    return { ok: response.ok, status: response.status, data: await response.json() };
+  };
+  const { results, note } = await findKnowledgeItems({ call, url: "https://acme.topdesk.net" }, { query: "reset" });
+  assert.equal(note, undefined);
+  assert.deepEqual(results.length, 5);
+  assert.ok(results.every(({ title }) => title.startsWith("Wachtwoordreset")));
+  // Two pages in the default language, one try in English, and the five results themselves.
+  assert.ok(kb.sent.length <= 8, "sent " + kb.sent.length);
 });

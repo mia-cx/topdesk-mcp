@@ -39,7 +39,7 @@ async function ownEnvironment(
   return environments.find((item) => item.envId === envId);
 }
 
-/** How many knowledge items an admin should check, by the ID of the environment that knowledge search uses. */
+/** How many knowledge items an admin should check, by the ID of the environment that semantic search uses. */
 async function outdatedItems(
   env: Record<string, any>,
   orgId: string,
