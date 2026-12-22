@@ -94,19 +94,25 @@ export async function findKnowledgeItems({ search, count, call, url }, { query }
   if (titles.error && !indexed) throw titles.error;
   const scores = new Map();
   for (const ranked of [indexed?.matches ?? [], titles.matches ?? []]) {
-    ranked.forEach((match, rank) => {
-      const known = scores.get(match.id);
-      scores.set(match.id, { ...match, ...known, score: (known?.score ?? 0) + rankScore(rank) });
+    ranked.forEach(({ id, language, part }, rank) => {
+      const known = scores.get(id) ?? { id, translations: [], score: 0 };
+      // The index knows best where the words are, but its translation may be gone by now.
+      if (!known.translations.some(translation => translation.language === language)) known.translations.push({ language, part });
+      scores.set(id, { ...known, score: known.score + rankScore(rank) });
     });
   }
   const matches = [...scores.values()].sort((a, b) => b.score - a.score).slice(0, maxMatches);
-  const read = async ({ id, language, part }) => {
+  const read = async ({ id, translations }) => {
     try {
-      const reply = await call({
-        operation: knowledgeRead, path: { identifier: id },
-        query: { fields: contentFields + "," + modifiedFields + ",urls", ...(language && { language }) }
-      }, signal);
-      return { ...reply, id, part };
+      let reply;
+      for (const { language, part } of translations) {
+        reply = await call({
+          operation: knowledgeRead, path: { identifier: id },
+          query: { fields: contentFields + "," + modifiedFields + ",urls", ...(language && { language }) }
+        }, signal);
+        if (reply.ok && reply.data?.translation) return { ...reply, id, part };
+      }
+      return reply;
     } catch (error) {
       return { ok: false, error };
     }

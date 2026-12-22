@@ -523,15 +523,15 @@ test("admins see old items that are found often, and with zero data retention no
 });
 
 /** Title search alone, on these items: the numbers it finds, and what it asked TOPdesk. */
-async function byTitle(items, query) {
+async function byTitle(items, query, search) {
   const kb = knowledgeBase(items);
   const call = async ({ operation, path, query }) => {
     const url = new URL("https://acme.topdesk.net" + operation.slice(4).replace("{identifier}", path?.identifier) + "?" + new URLSearchParams(query));
     const response = await kb.answer(new Request(url), url);
-    return { ok: response.ok, status: response.status, data: await response.json() };
+    return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
   };
-  const { results, note } = await findKnowledgeItems({ call, url: "https://acme.topdesk.net" }, { query });
-  return { found: results.map(({ number }) => Number(number.slice(3))), note, sent: kb.sent.length };
+  const { results, note } = await findKnowledgeItems({ call, search, url: "https://acme.topdesk.net" }, { query });
+  return { found: results.map(({ number }) => Number(number.slice(3))), titles: results.map(({ title }) => title), note, sent: kb.sent.length };
 }
 
 test("title search reads all titles in few requests, and finds a title that many items share", async () => {
@@ -552,4 +552,12 @@ test("title search puts whole words before parts of words, and an item where its
   const { found } = await byTitle(titled({ nl: { title: "Scanner batterij vervangen" }, en: { title: "Scanner" } },
     ...Array.from({ length: 6 }, (_, id) => "Scanner batterij " + id)), "scanner batterij vervangen");
   assert.equal(found[0], 0);
+});
+
+test("an item whose indexed translation is gone is shown in the one whose title matches", async () => {
+  const items = [item(1, { en: { title: "Password reset", content: "Text" } })];
+  const search = async () => ({ matches: [{ id: items[0].id, language: "nl", part: 3 }], complete: true });
+  assert.deepEqual((await byTitle(items, "reset", search)).titles, ["Password reset"]);
+  items[0].translations.nl = { title: "Accountbeheer", content: "Zo doe je een reset" };
+  assert.deepEqual((await byTitle(items, "password reset", search)).titles, ["Accountbeheer"]);
 });
