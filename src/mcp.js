@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { search, searchInput } from "./catalog.js";
+import { bundleReads } from "./bundle.js";
 import { createClient, callInput } from "./client.js";
+import { maxAgeSeconds } from "./read-cache.js";
 import { workflows } from "./workflows.js";
 import manifest from "../package.json" with { type: "json" };
 
@@ -14,16 +16,18 @@ export const instructions = [
   "Prefer one filtered list request (FIQL query, fields, a page size that covers what you need) over one request per record.",
   "For counts, reports and analysis across many records, query the OData reporting feed with $filter, $select and $top.",
   "Use GraphQL where TOPdesk offers it: the Knowledge Base.",
-  "Combine related requests in one execute call and return only the fields you need. Never poll or repeat a request to wait for a change."
+  "Combine related requests in one execute call and return only the fields you need. Start incident lookups together with Promise.all, so they reach TOPdesk as one request.",
+  "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
-export function createServer(env, execute) {
+/** `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
+export function createServer(env, execute, cache) {
   const { version } = manifest;
   const server = new McpServer({ name: "topdesk", version }, {
     instructions, ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
-  const call = createClient(env);
+  const call = createClient(env, fetch, cache);
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);
   if (!Number.isSafeInteger(budget) || budget < 1024 || budget > 16 * 1024 * 1024) {
     throw new Error("TOPDESK_OUTPUT_BYTES must be between 1024 and 16777216");
@@ -61,14 +65,15 @@ export function createServer(env, execute) {
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
   }), async ({ code, dryRun }, signal) => {
-    if (!dryRun) return execute(code, call, signal, discover);
+    if (!dryRun) return execute(code, bundleReads(call), signal, discover);
     const previews = [];
     const previewCall = async (args, callSignal) => {
       const response = await call({ ...args, dryRun: true }, callSignal);
       if (response.preview) previews.push(response.preview);
       return response;
     };
-    const result = await execute(code, previewCall, signal, discover);
+    previewCall.recall = call.recall;
+    const result = await execute(code, bundleReads(previewCall), signal, discover);
     return { dryRun: true, result, previews };
   });
   for (const { name, description, input, request, readOnlyHint } of workflows) {

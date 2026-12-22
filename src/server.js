@@ -2,7 +2,8 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "./mcp.js";
 import { execute } from "./execute.js";
+import { ReadCache } from "./read-cache.js";
 
-const server = createServer(process.env, execute);
+const server = createServer(process.env, execute, new ReadCache());
 
 await server.connect(new StdioServerTransport());

@@ -23,6 +23,7 @@ const hints = new Map(Object.entries({
     ],
     examples: [
       { operation: "GET /tas/api/incidents", query: { query: "closed==false", fields: "id,number,briefDescription", pageSize: 5 } },
+      { operation: "GET /tas/api/incidents", query: { query: 'number=in=("I 2501 0001","I 2501 0002")', all: true, pageSize: 2 } },
       { operation: "GET /tas/api/incidents/number/{number}", path: { number: "I 2501 0001" } },
       { operation: "POST /tas/api/incidents", body: { briefDescription: "Printer offline", callerLookup: { email: "caller@example.com" } } },
       ...["id", "number"].map(key => ({
