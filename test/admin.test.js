@@ -26,7 +26,10 @@ test("anyone can run organisations with members, roles and shared environments",
   const { post, page, signIn } = worker;
   const status = async response => (await response).status;
 
-  assert.match((await page("/orgs")).html, /Sign in/);
+  // Every dashboard page sends signed-out visitors straight to sign in.
+  for (const path of ["/orgs", "/orgs/org_0001/members"]) {
+    assert.equal((await worker.request(path)).headers.get("location"), "/auth/login", path);
+  }
   // Search engines index the public pages but not the dashboard.
   assert.equal((await worker.request("/")).headers.get("X-Robots-Tag"), null);
   assert.equal((await worker.request("/orgs")).headers.get("X-Robots-Tag"), "noindex");
@@ -109,7 +112,7 @@ test("anyone can run organisations with members, roles and shared environments",
   const boMembership = workos.accept("bo@example.com");
   const memberView = (await page(acme, bo)).html;
   assert.match(memberView, /Application integration/);
-  assert.match(memberView, />\s*Shared\s*</);
+  assert.match(memberView, />\s*Shared, no sign-in needed\s*</);
   assert.doesNotMatch(memberView, /Add environment|\/environments\/env_|\/settings"/);
   assert.doesNotMatch((await page(acme + "/members", bo)).html, /Invite/);
   assert.equal((await page(acme + "/settings", bo)).status, 403);
@@ -126,7 +129,17 @@ test("anyone can run organisations with members, roles and shared environments",
   assert.equal((await page(envPath, ada)).status, 403);
   assert.equal(await status(post(acme + "/members?/role", bo, { membershipId: adaMembership.id, role: "admin" })), 303);
 
-  // Saving an environment rotates its token; deleting it revokes the token.
+  // Saving without a secret keeps the saved one and its token, unless it would go to another account.
+  const renamed = { ...environment, name: "Service desk", secret: "" };
+  assert.equal(await status(post(envPath + "?/save", ada, renamed)), 303);
+  assert.match((await page(acme, ada)).html, />\s*Service desk\s*</);
+  assert.equal((await mcp(token)).isError, false);
+  for (const change of [{ url: "https://other.topdesk.net" }, { id: "other-client" }, { mode: "account" }]) {
+    assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, ...change })), 400);
+  }
+  assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...renamed, name: "No secret" })), 400);
+
+  // Entering an environment's secret again rotates its token; deleting it revokes the token.
   const rotated = (await (await post(envPath + "?/save", ada, environment)).text())
     .match(/org_\w+\.env_[a-f0-9]{24}\.[\w-]{43}/)?.[0];
   assert.notEqual(rotated, token);

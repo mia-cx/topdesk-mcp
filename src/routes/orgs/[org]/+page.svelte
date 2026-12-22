@@ -94,11 +94,11 @@
                   {modeLabels[environment.mode]}
                 </Badge>
               </Table.Cell>
-              <Table.Cell class="text-muted-foreground">
+              <Table.Cell class="whitespace-normal text-muted-foreground">
                 {#if environment.mode === "account"}
                   {environment.id}
                 {:else if !delegated}
-                  Shared
+                  Shared, no sign-in needed
                 {:else if environment.connected}
                   Yours
                 {:else}

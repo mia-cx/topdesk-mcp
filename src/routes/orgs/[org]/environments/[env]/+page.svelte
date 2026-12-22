@@ -15,13 +15,9 @@
   let { data, form }: PageProps = $props();
   let base = $derived("/orgs/" + data.organisation.id);
   let fields = $derived(form?.fields);
-  let initialMode = $derived(
-    fields?.mode ?? data.environment?.mode ?? "delegated",
-  );
-  let mode = $state("");
-  $effect.pre(() => {
-    mode = initialMode;
-  });
+  let mode = $derived(fields?.mode ?? data.environment?.mode ?? "delegated");
+  // A saved secret belongs to the mode it was entered for.
+  let saved = $derived(data.environment?.mode === mode);
   const modes = [
     {
       value: "delegated",
@@ -39,7 +35,7 @@
       description:
         "Every member works through one integration client with the permissions a TOPdesk administrator gives it.",
       setup:
-        "In TOPdesk, create one under Connected applications → Application integrations and tick the permissions MCP may use.",
+        "In TOPdesk, create one under Connected applications → Application integrations and tick the permissions MCP may use. Nobody signs in: MCP connects with the client ID and secret alone.",
       id: "Client ID",
       secret: "Client secret",
     },
@@ -172,14 +168,17 @@
               data-1p-ignore
               data-lpignore="true"
               maxlength={1024}
-              required
+              placeholder={saved ? "Leave empty to keep the saved one" : null}
+              aria-describedby={data.environment ? "env-secret-note" : null}
+              required={!saved}
             />
+            {#if data.environment}
+              <p id="env-secret-note" class="text-sm text-muted-foreground">
+                Entering a new one signs out MCP clients connected to this
+                environment.
+              </p>
+            {/if}
           </div>
-          {#if data.environment}
-            <p class="text-sm text-muted-foreground">
-              Saving signs out MCP clients connected to this environment.
-            </p>
-          {/if}
           <div class="flex gap-2">
             <Button type="submit">
               {data.environment ? "Save changes" : "Add environment"}

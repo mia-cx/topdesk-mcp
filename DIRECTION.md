@@ -19,7 +19,7 @@ The hosted Worker is a self-service product: any team signs in, sets up its TOPd
 
 - An organisation, not an environment, is the WorkOS organisation. Membership and roles come from WorkOS; environments live in the organisation's Durable Object.
 - The modes follow TOPdesk's own: user-delegated integrations, application integrations and API accounts. Shared credentials prove TOPdesk admin involvement, because only a TOPdesk administrator can create an application integration or an API account. The dashboard doesn't check TOPdesk permission groups.
-- MCP grants are bound to the environment's credential version and to the member, so saving an environment or removing a member revokes access at once.
-- A shared environment's header token isn't tied to a member. Removing a member doesn't rotate it; an admin rotates it by saving the environment.
+- MCP grants are bound to the environment's credential version and to the member, so entering new credentials or removing a member revokes access at once. Saving an environment without a new secret keeps everyone connected.
+- A shared environment's header token isn't tied to a member. Removing a member doesn't rotate it; an admin rotates it by entering the environment's secret again.
 - The server keeps TOPdesk traffic low, because TOPdesk has no rate limits and asks integrations to be sparing. Reads are reused for 30 seconds per TOPdesk identity, writes by anyone refresh them for the whole tenant, and incident lookups in a script share one list request. Cached answers stay in memory, never in storage.
 - The web UI uses stock shadcn-svelte components rather than a custom design. TOPdesk MCP isn't a commercial product yet, so the home page only says what it is and links to the dashboard, privacy and terms.
