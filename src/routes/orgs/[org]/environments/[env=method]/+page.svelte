@@ -18,10 +18,7 @@
 
   let { data, form }: PageProps = $props();
   let base = $derived("/orgs/" + data.organisation.id);
-  let environment = $derived(
-    data.environment ??
-      (form && "environment" in form ? form.environment : null),
-  );
+  let environment = $derived(data.environment ?? form?.environment ?? null);
   let back = $derived(
     environment ? base + "/environments/" + environment.host : base,
   );

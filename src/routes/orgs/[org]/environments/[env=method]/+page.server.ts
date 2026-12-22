@@ -97,42 +97,46 @@ export const actions = {
       scopes: form.getAll("scopes").map(String),
       everyone: form.has("everyone"),
     };
+    /** Shows the form again. With an `environment`, it's now for adding a method to that one. */
+    const refuse = (
+      status: number,
+      message: string,
+      environment: { url: string; host: string } | null = null,
+    ) =>
+      fail(status, {
+        fields: environment ? { ...fields, everyone: false } : fields,
+        message,
+        environment,
+      });
     // Pasted credentials often carry a trailing space or newline, which TOPdesk rejects.
     const secret = text("secret").trim();
     if (fields.name.trim().length > maxNameLength)
-      return fail(400, {
-        fields,
-        message: `Enter a name of up to ${maxNameLength} characters.`,
-      });
+      return refuse(400, `Enter a name of up to ${maxNameLength} characters.`);
     const url = URL.parse(fields.url.trim());
     const tenant =
       url && tenantName(url.hostname.slice(0, -".topdesk.net".length));
     if (!tenant || url.href !== "https://" + tenant + ".topdesk.net/")
-      return fail(400, {
-        fields,
-        message: "Enter a TOPdesk SaaS URL like https://example.topdesk.net.",
-      });
+      return refuse(
+        400,
+        "Enter a TOPdesk SaaS URL like https://example.topdesk.net.",
+      );
     if (!modes.includes(fields.mode))
-      return fail(400, { fields, message: "Choose how TOPdesk acts." });
+      return refuse(400, "Choose how TOPdesk acts.");
     const scopes = knownScopes(fields.mode, fields.scopes);
-    if (!scopes.length)
-      return fail(400, { fields, message: "Choose at least one scope." });
+    if (!scopes.length) return refuse(400, "Choose at least one scope.");
     if (
       !fields.id.trim() ||
       (!secret && !method) ||
       fields.id.length > maxCredentialLength ||
       secret.length > maxCredentialLength
     )
-      return fail(400, {
-        fields,
-        message: "Enter both credentials (up to 1,024 characters each).",
-      });
+      return refuse(
+        400,
+        "Enter both credentials (up to 1,024 characters each).",
+      );
     // Basic auth splits on the first colon, so an API account login name can't contain one.
     if (fields.mode === "account" && fields.id.includes(":"))
-      return fail(400, {
-        fields,
-        message: "The login name can’t contain a colon.",
-      });
+      return refuse(400, "The login name can’t contain a colon.");
     const saved = {
       name: fields.name.trim(),
       url: url.origin,
@@ -149,12 +153,11 @@ export const actions = {
     ) {
       const methods: Method[] = await store.listMethods();
       if (methods.some(({ host }) => host === url.host))
-        return fail(409, {
-          fields: { ...fields, everyone: false },
-          environment: { url: url.origin, host: url.host },
-          message:
-            "This environment already exists, so this adds a sign-in method to it. Enter the secret again and choose who gets access.",
-        });
+        return refuse(
+          409,
+          "This environment already exists, so this adds a sign-in method to it. Enter the secret again and choose who gets access.",
+          { url: url.origin, host: url.host },
+        );
     }
     const result = await store.saveMethod(method?.envId ?? null, {
       ...saved,
@@ -163,22 +166,20 @@ export const actions = {
       secret,
     });
     if (result.error === "duplicate")
-      return fail(409, {
-        fields,
-        message:
-          "This environment already has a sign-in method by that name. Give this one a name of its own.",
-      });
+      return refuse(
+        409,
+        "This environment already has a sign-in method by that name. Give this one a name of its own.",
+      );
     if (result.error === "delegated")
-      return fail(409, {
-        fields,
-        message: "This environment already has a user-delegated integration.",
-      });
+      return refuse(
+        409,
+        "This environment already has a user-delegated integration.",
+      );
     if (result.error === "secret")
-      return fail(400, {
-        fields,
-        message:
-          "Enter the secret or password again, because the URL, mode or ID changed.",
-      });
+      return refuse(
+        400,
+        "Enter the secret or password again, because the URL, mode or ID changed.",
+      );
     if (result.error === "missing") error(404, "Sign-in method not found.");
     // The index may have stopped because of the old secret.
     if (method?.knowledge && secret && !result.knowledgeOff)
