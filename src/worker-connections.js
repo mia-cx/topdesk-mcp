@@ -66,11 +66,15 @@ const maxDeleteBatch = 128;
 const closedKey = "closed";
 const envKey = envId => "env:" + envId;
 const userTokenKey = (envId, userId) => "userToken:" + envId + ":" + userId;
+const grantKey = (userId, grantId) => "grant:" + userId + ":" + grantId;
+// Members see the day a client was last used, so storing it once an hour is enough.
+const usedAtPrecisionMs = 3600_000;
 
 /**
  * Storage for one organisation. Each environment record keeps its scopes and who may use them, its sealed secret, a `version` that
  * changes with every new secret (revoking MCP tokens issued against it) and, in a shared mode, the hash
- * of its header token. Delegated environments also keep one TOPdesk session per member.
+ * of its header token. Delegated environments also keep one TOPdesk session per member. A grant record
+ * per connected MCP client lets members see and revoke theirs.
  */
 export class TopdeskConnectionStore {
   constructor(ctx, env) {
@@ -259,12 +263,78 @@ export class TopdeskConnectionStore {
 
   /**
    * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been removed
-   * from the organisation since then or has no access to the environment.
+   * from the organisation since then or has no access to the environment. With a `grantId`, the
+   * client's grant must also not be revoked.
    */
-  async grantCredentials(envId, userId, issuedAt) {
+  async grantCredentials(envId, userId, issuedAt, grantId = null) {
+    if (grantId !== null && !await this.#useGrant(userId, grantId)) return null;
     const revokedAt = await this.ctx.storage.get("revoked:" + userId);
     if (!Number.isFinite(issuedAt) || (revokedAt && issuedAt <= revokedAt)) return null;
     return this.credentials(envId, userId);
+  }
+
+  /**
+   * Records an MCP client a member connected, as `{ grantId, clientId, clientName, envId, version,
+   * sessionId, issuedAt, expiresAt }`. `expiresAt` is when its newest token expires.
+   * Returns false when the environment changed or is gone, so the client has to start over.
+   */
+  saveGrant(userId, grant) {
+    const now = Date.now();
+    return this.ctx.storage.transaction(async storage => {
+      const [record, closed] = await Promise.all([storage.get(envKey(grant.envId)), storage.get(closedKey)]);
+      if (closed || record?.version !== grant.version) return false;
+      await storage.put(grantKey(userId, grant.grantId), { ...grant, connectedAt: now, usedAt: now });
+      return true;
+    });
+  }
+
+  renewGrant(userId, grantId, expiresAt) {
+    return this.#updateGrant(userId, grantId, grant => ({ ...grant, expiresAt }));
+  }
+
+  revokeGrant(userId, grantId) {
+    return this.ctx.storage.delete(grantKey(userId, grantId));
+  }
+
+  /**
+   * A member's connected MCP clients, with the environment's label and the scopes the member has there.
+   * Forgets the ones that expired or whose environment, credentials or TOPdesk session are gone.
+   */
+  async listGrants(userId) {
+    const [environments, grants, revokedAt] = await Promise.all([
+      this.listEnvironments(userId),
+      this.ctx.storage.list({ prefix: grantKey(userId, "") }),
+      this.ctx.storage.get("revoked:" + userId)
+    ]);
+    const live = [];
+    for (const [key, grant] of grants) {
+      const environment = environments.find(({ envId }) => envId === grant.envId);
+      const session = grant.sessionId && await this.ctx.storage.get(userTokenKey(grant.envId, userId));
+      if (grant.expiresAt <= Date.now() || grant.issuedAt <= (revokedAt ?? 0) || environment?.version !== grant.version ||
+          (grant.sessionId && session?.sessionId !== grant.sessionId)) {
+        await this.ctx.storage.delete(key);
+        continue;
+      }
+      const { grantId, clientId, clientName, connectedAt, usedAt } = grant;
+      live.push({ grantId, clientId, clientName, connectedAt, usedAt, label: environment.label, scopes: environment.scopes });
+    }
+    return live;
+  }
+
+  #useGrant(userId, grantId) {
+    const now = Date.now();
+    return this.#updateGrant(userId, grantId, grant => now - grant.usedAt > usedAtPrecisionMs ? { ...grant, usedAt: now } : grant);
+  }
+
+  /** Changes a grant that still exists and says whether it does. Never brings back a revoked one. */
+  #updateGrant(userId, grantId, change) {
+    return this.ctx.storage.transaction(async storage => {
+      const grant = await storage.get(grantKey(userId, grantId));
+      if (!grant) return false;
+      const changed = change(grant);
+      if (changed !== grant) await storage.put(grantKey(userId, grantId), changed);
+      return true;
+    });
   }
 
   /**
@@ -276,6 +346,7 @@ export class TopdeskConnectionStore {
     return this.ctx.storage.transaction(async storage => {
       await storage.put("revoked:" + userId, Date.now());
       await this.#deleteUserTokens(storage, key => key.endsWith(":" + userId));
+      await this.#deleteKeys(storage, [...(await storage.list({ prefix: grantKey(userId, "") })).keys()]);
       for (const [key, record] of await storage.list({ prefix: "env:" })) {
         const { [userId]: _, ...members } = record.members ?? {};
         await storage.put(key, { ...record, members: left ? members : { ...members, [userId]: [] } });
@@ -305,7 +376,10 @@ export class TopdeskConnectionStore {
   }
 
   async #deleteUserTokens(storage, matches) {
-    const keys = [...(await storage.list({ prefix: "userToken:" })).keys()].filter(matches);
+    await this.#deleteKeys(storage, [...(await storage.list({ prefix: "userToken:" })).keys()].filter(matches));
+  }
+
+  async #deleteKeys(storage, keys) {
     for (let start = 0; start < keys.length; start += maxDeleteBatch) {
       await storage.delete(keys.slice(start, start + maxDeleteBatch));
     }

@@ -157,3 +157,43 @@ test("admins decide which members may use an environment, and with which scopes"
   await addEnvironment({ name: "Private" });
   assert.deepEqual((await approval(bo)).choices, []);
 });
+
+test("members see their own MCP clients and revoke them one by one", async t => {
+  const { ada, bo, org, post, page, addEnvironment, connect, refresh, bearer } = await organisation(t);
+  const environment = await addEnvironment({ name: "Triage bot", everyone: "on" });
+  const laptop = await connect(bo, environment);
+  const phone = await connect(bo, environment);
+  const grants = async session => Array.from((await page(org + "/clients", session)).html
+    .matchAll(/name="grantId" value="([\w-]+)"/g), match => match[1]);
+  const revoke = (session, grantId) => post(org + "/clients?/revoke", session, { grantId });
+  const works = async client => typeof await bearer(client) !== "number";
+
+  const shown = await grants(bo);
+  assert.equal(shown.length, 2);
+  assert.match((await page(org + "/clients", bo)).html, /Claude[^]*Triage bot[^]*Read and write/);
+  // Other members, admins included, neither see nor revoke them.
+  assert.deepEqual(await grants(ada), []);
+  await revoke(ada, shown[0]);
+  assert.deepEqual([await works(laptop), await works(phone)], [true, true]);
+
+  // Revoking stops that client's access and refresh tokens, and leaves the other alone.
+  assert.equal((await revoke(bo, shown[0])).status, 303);
+  assert.equal((await grants(bo)).length, 1);
+  const [revoked, kept] = await works(laptop) ? [phone, laptop] : [laptop, phone];
+  assert.equal(await works(revoked), false);
+  assert.equal((await refresh(revoked.refresh_token)).status, 400);
+  const renewed = await refresh(kept.refresh_token);
+  assert.equal(await works(renewed), true);
+  // Refreshed tokens belong to the same client.
+  assert.equal((await grants(bo)).length, 1);
+  await revoke(bo, (await grants(bo))[0]);
+  assert.deepEqual([await works(kept), await works(renewed)], [false, false]);
+
+  // A new secret signs clients out, so they drop off the list.
+  await connect(bo, environment);
+  assert.equal((await grants(bo)).length, 1);
+  await post(environment.path + "?/save", ada, {
+    name: "Triage bot", url: "https://acme.topdesk.net", mode: "application", id: "app", secret: "new", scopes: "tasks.read"
+  });
+  assert.deepEqual(await grants(bo), []);
+});

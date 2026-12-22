@@ -4,6 +4,7 @@
     ChevronsUpDown,
     Database,
     LogOut,
+    Plug,
     Plus,
     Settings,
     Users,
@@ -35,6 +36,11 @@
             href: "/orgs/" + current.id,
             label: "Environments",
             icon: Database,
+          },
+          {
+            href: "/orgs/" + current.id + "/clients",
+            label: "MCP clients",
+            icon: Plug,
           },
           {
             href: "/orgs/" + current.id + "/members",

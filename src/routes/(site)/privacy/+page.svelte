@@ -37,8 +37,8 @@
       encrypted before they're stored.
     </li>
     <li>
-      MCP clients you authorise, so they can stay signed in until you revoke
-      them.
+      MCP clients you authorise: their name, the environment they use, and when
+      you connected and last used them. You can revoke them on the dashboard.
     </li>
   </ul>
 
