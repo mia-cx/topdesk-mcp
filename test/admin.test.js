@@ -54,7 +54,7 @@ test("anyone can run organisations with members, roles and shared environments",
 
   // Admins add shared environments and get a header token once.
   const environment = {
-    url: "https://acme.topdesk.net", mode: "application", id: "app-client", secret: "app-secret"
+    url: "https://acme.topdesk.net", mode: "application", id: "app-client", secret: "app-secret", scopes: "tasks.read"
   };
   const saved = await post(acme + "/environments/new?/save", ada, environment);
   assert.equal(saved.status, 200);
@@ -72,14 +72,16 @@ test("anyone can run organisations with members, roles and shared environments",
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, url: "https://evil.invalid" })), 400);
   assert.doesNotMatch((await page(acme, ada)).html, /app-secret|env_[a-f0-9]{24}\.[\w-]{43}/);
 
-  const mcp = async connectionToken => {
+  const connect = async connectionToken => {
     const client = new Client({ name: "header-token", version: "1" });
     t.after(() => client.close());
     await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", await worker.runtime.ready), {
       requestInit: { headers: { "X-Topdesk-Connection-Token": connectionToken } }
     }));
-    return client.callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
+    return client;
   };
+  const mcp = async connectionToken =>
+    (await connect(connectionToken)).callTool({ name: "call", arguments: { operation: "GET /tas/api/incidents" } });
   const read = await mcp(token);
   assert.equal(read.isError, false, read.content[0].text);
   // An application integration gets a token by client credentials and sends it as a bearer.
@@ -89,7 +91,7 @@ test("anyone can run organisations with members, roles and shared environments",
   ]);
 
   // An API account signs in with its login name and application password.
-  const account = { url: "https://acme-test.topdesk.net", mode: "account", id: "api-user", secret: "app-password" };
+  const account = { url: "https://acme-test.topdesk.net", mode: "account", id: "api-user", secret: "app-password", scopes: "incidents.read" };
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...account, id: "api:user" })), 400);
   const accountToken = (await (await post(acme + "/environments/new?/save", ada, account)).text())
     .match(/org_\w+\.env_[a-f0-9]{24}\.[\w-]{43}/)?.[0];
@@ -138,6 +140,26 @@ test("anyone can run organisations with members, roles and shared environments",
     assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, ...change })), 400);
   }
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...renamed, name: "No secret" })), 400);
+
+  // An admin turns scopes on and off for connected clients, using the names of the environment's mode.
+  const attempts = async () => {
+    const client = await connect(token);
+    const names = (await client.listTools()).tools.map(tool => tool.name);
+    const call = async args => !(await client.callTool({ name: "call", arguments: args })).isError;
+    return {
+      tools: ["list_incidents", "create_incident", "list_assets"].filter(name => names.includes(name)),
+      create: await call({ operation: "POST /tas/api/incidents", body: { briefDescription: "Printer offline" } }),
+      archive: await call({ operation: "PUT /tas/api/incidents/id/{id}/archive", path: { id: "42" }, body: {} })
+    };
+  };
+  assert.deepEqual(await attempts(), { tools: ["list_incidents"], create: false, archive: false });
+  const setScopes = (...scopes) => post(envPath + "?/save", ada,
+    [...Object.entries(renamed).filter(([name]) => name !== "scopes"), ...scopes.map(scope => ["scopes", scope])]);
+  assert.equal(await status(setScopes("tasks.write", "assets.read")), 303);
+  assert.deepEqual(await attempts(), { tools: ["create_incident", "list_assets"], create: true, archive: false });
+  assert.equal(topdesk.at(-1)[0], "POST");
+  for (const scopes of [[], ["incidents.read"]]) assert.equal(await status(setScopes(...scopes)), 400);
+  assert.equal(await status(setScopes("tasks.read")), 303);
 
   // Entering an environment's secret again rotates its token; deleting it revokes the token.
   const rotated = (await (await post(envPath + "?/save", ada, environment)).text())

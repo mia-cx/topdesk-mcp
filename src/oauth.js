@@ -424,6 +424,9 @@ function clampLifetime(expiresIn) {
     : accessTokenMaxAge;
 }
 
+/** The scopes TOPdesk granted, space separated. Empty for an integration without scopes, null when unsaid. */
+const grantedScope = data => typeof data.scope === "string" ? data.scope : null;
+
 async function exchangeTopdeskToken(credentials, params) {
   try {
     const response = await fetch(new URL("/oauth/token", credentials.url), {
@@ -495,6 +498,7 @@ export async function handleOAuthCallback(request, env, url) {
     sessionId: randomToken(),
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,
+    scope: grantedScope(data),
     expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
     tenantUrl: credentials.url
   });
@@ -567,7 +571,7 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;
   return {
-    config: { TOPDESK_URL: userToken.tenantUrl, TOPDESK_BEARER_TOKEN: userToken.accessToken },
+    config: clientConfig(credentials, userToken),
     sessionId: userToken.sessionId
   };
 }
@@ -709,6 +713,7 @@ async function refreshUserTopdeskToken(store, credentials, userId, current) {
     sessionId: current.sessionId,
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : current.refreshToken,
+    scope: grantedScope(data) ?? current.scope,
     expiresAt: Date.now() + clampLifetime(Number(data.expires_in)) * 1000,
     tenantUrl: credentials.url
   };

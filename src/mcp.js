@@ -1,10 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { search, searchInput } from "./catalog.js";
+import { allowedTools, search, searchInput } from "./catalog.js";
 import { bundleReads } from "./bundle.js";
 import { createClient, callInput } from "./client.js";
 import { maxAgeSeconds } from "./read-cache.js";
-import { workflows } from "./workflows.js";
+import { connectionAccess } from "./scopes.js";
 import manifest from "../package.json" with { type: "json" };
 
 /**
@@ -20,11 +20,12 @@ export const instructions = [
   "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
-/** `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
+/** Offers only what the connection's scopes allow. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
 export function createServer(env, execute, cache) {
   const { version } = manifest;
+  const access = env && connectionAccess(env);
   const server = new McpServer({ name: "topdesk", version }, {
-    instructions, ...(env ? {} : { capabilities: { tools: {} } })
+    instructions: [instructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
   const call = createClient(env, fetch, cache);
@@ -53,7 +54,7 @@ export function createServer(env, execute, cache) {
   }
 
   function discover(args) {
-    const result = search(args);
+    const result = search(args, access.allows);
     if (!result.hints || Buffer.byteLength(JSON.stringify(result)) <= budget) return result;
     const { hints, ...discovery } = result;
     return discovery;
@@ -76,7 +77,7 @@ export function createServer(env, execute, cache) {
     const result = await execute(code, bundleReads(previewCall), signal, discover);
     return { dryRun: true, result, previews };
   });
-  for (const { name, description, input, request, readOnlyHint } of workflows) {
+  for (const { name, description, input, request, readOnlyHint } of allowedTools(access.allows)) {
     tool(name, description, input, (args, signal) => call(request(args), signal), { readOnlyHint, backedByCall: true });
   }
   return server;

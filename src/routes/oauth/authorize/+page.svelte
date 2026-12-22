@@ -16,7 +16,7 @@
       <Card.Title>Connect {data.clientName}</Card.Title>
       <Card.Description>
         {#if data.email}Signed in as {data.email}.{/if}
-        Choose which TOPdesk environment it can read.
+        Choose which TOPdesk environment it can use.
       </Card.Description>
     </Card.Header>
     <Card.Content class="grid gap-4">
@@ -54,11 +54,13 @@
                     {env.organisation} · {env.url}
                   </span>
                 </span>
-                {#if !env.ready}
-                  <span class="shrink-0 text-xs text-muted-foreground">
+                <span class="shrink-0 text-xs text-muted-foreground">
+                  {#if !env.ready}
                     TOPdesk not connected
-                  </span>
-                {/if}
+                  {:else}
+                    {env.writes ? "Read and write" : "Read only"}
+                  {/if}
+                </span>
               </label>
             {/each}
           </fieldset>

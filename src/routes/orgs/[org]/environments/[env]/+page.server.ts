@@ -1,5 +1,6 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import { actor, adminMembership, signedIn } from "$lib/server/dashboard";
+import { knownScopes } from "../../../../../scopes.js";
 import {
   environmentId,
   modes,
@@ -15,6 +16,7 @@ type Environment = {
   url: string;
   mode: string;
   id: string;
+  scopes: string[];
 };
 
 const maxCredentialLength = 1024;
@@ -58,6 +60,7 @@ export const actions = {
       url: text("url"),
       mode: text("mode"),
       id: text("id"),
+      scopes: form.getAll("scopes").map(String),
     };
     // Pasted credentials often carry a trailing space or newline, which TOPdesk rejects.
     const secret = text("secret").trim();
@@ -76,6 +79,9 @@ export const actions = {
       });
     if (!modes.includes(fields.mode))
       return fail(400, { fields, message: "Choose how TOPdesk acts." });
+    const scopes = knownScopes(fields.mode, fields.scopes);
+    if (!scopes.length)
+      return fail(400, { fields, message: "Choose at least one scope." });
     if (
       !fields.id.trim() ||
       (!secret && !environment) ||
@@ -99,6 +105,7 @@ export const actions = {
         url: url.origin,
         mode: fields.mode,
         id: fields.id.trim(),
+        scopes,
         secret,
       },
     );

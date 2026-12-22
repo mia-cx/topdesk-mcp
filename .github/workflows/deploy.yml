@@ -70,6 +70,6 @@ jobs:
             --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' "$MCP_URL" \
             --output "$RUNNER_TEMP/tools.json"
           jq -e '(.result.tools | map(.name) | sort) == [
-            "call","create_change","create_incident","execute","get_asset","get_change","get_incident","get_knowledge_item",
-            "get_person","list_assets","list_changes","list_incidents","list_knowledge_items","list_people","search","update_incident"
+            "call","execute","get_asset","get_change","get_incident","get_knowledge_item",
+            "get_person","list_assets","list_changes","list_incidents","list_knowledge_items","list_people","search"
           ] and all(.result.tools[]; .inputSchema.properties.dryRun.type == "boolean")' "$RUNNER_TEMP/tools.json"
