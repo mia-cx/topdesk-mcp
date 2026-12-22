@@ -43,7 +43,7 @@ export async function findKnowledgeItems({ search, call, url }, { query }, signa
   for (let start = 0; start < found.matches.length && visible.length < maxResults; start += maxResults) {
     const answers = await Promise.all(found.matches.slice(start, start + maxResults).map(read));
     visible.push(...answers.filter(({ ok, data }) => ok && data?.translation));
-    if (answers.some(({ ok, status }) => !ok && !unseen.has(status))) {
+    if (answers.some(({ ok, status, error }) => !ok && !unseen.has(status) && !error?.tooLarge)) {
       if (!visible.length) throw new Error("TOPdesk didn't answer. Try again later.");
       break;
     }

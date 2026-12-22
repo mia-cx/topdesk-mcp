@@ -295,7 +295,8 @@ export class KnowledgeIndex {
     const { pass } = state;
     const [language] = pass.todo;
     const full = pass.kind === "full";
-    const size = pass.size ?? (full ? listPage : contentPage);
+    const maxSize = full ? listPage : contentPage;
+    const size = pass.size ?? maxSize;
     const answer = await call({
       operation: knowledgeList,
       query: {
@@ -304,10 +305,15 @@ export class KnowledgeIndex {
         ...(language && { language })
       }
     });
+    if (!answer && size > 1) {
+      pass.size = Math.floor(size / 2);
+      return;
+    }
+    // Pages grow again after a large item, so that it doesn't slow down the rest.
+    pass.size = Math.min(size * 2, maxSize);
     if (!answer) {
       // One item that is too large by itself is skipped.
-      if (size === 1) pass.start++;
-      else pass.size = Math.floor(size / 2);
+      pass.start++;
       return;
     }
     // TOPdesk may refuse a language that it doesn't have.

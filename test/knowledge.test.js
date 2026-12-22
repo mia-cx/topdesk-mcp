@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { findKnowledgeItems } from "../src/knowledge.js";
 import { KnowledgeIndex } from "../src/knowledge-index.js";
 import { organisation } from "./organisation-fixture.js";
 import { embed } from "./worker-fixture.js";
@@ -343,11 +344,29 @@ test("the translation that has the words is the one that's found", async t => {
 
 test("pages that are too large are read in smaller ones, and an item that is too large by itself is skipped", async t => {
   const heavy = (id, megabytes) => item(id, { nl: { title: "Item " + id, content: '<a href="' + "x".repeat(megabytes * 1024 * 1024) + '">woord' + id + "</a>" } });
-  const kb = knowledgeBase([...Array.from({ length: 60 }, (_, id) => heavy(id, 0.3)), heavy(60, 9), heavy(61, 0.3)]);
+  const kb = knowledgeBase([...Array.from({ length: 60 }, (_, id) => heavy(id, 0.3)), heavy(60, 9), heavy(61, 0.3),
+    ...Array.from({ length: 500 }, (_, index) => page(100 + index, "licht" + index))]);
   const { index, pass, finds } = localIndex(t, kb);
   await index.startKnowledge("org", "env");
-  assert.ok((await pass(1)).length < 60);
-  assert.deepEqual([await finds("woord0"), await finds("woord59"), await finds("woord61")], [[0], [59], [61]]);
+  // The small items after the large ones come in full pages again.
+  const { length } = await pass(1);
+  t.diagnostic("Building took " + length + " requests");
+  assert.ok(length < 50);
+  for (const [word, id] of [["woord0", 0], ["woord59", 59], ["woord61", 61], ["licht499", 599]]) {
+    assert.equal((await finds(word))[0], id);
+  }
   const { items, failure, updating } = await index.knowledgeStatus();
-  assert.deepEqual([items, failure, updating], [61, null, false]);
+  assert.deepEqual([items, failure, updating], [561, null, false]);
+
+  // A match that has grown too large since doesn't end the search.
+  const matches = Array.from({ length: 8 }, (_, id) => ({ id, language: "nl", part: 0 }));
+  const { results } = await findKnowledgeItems({
+    url: "https://acme.topdesk.net",
+    search: async () => ({ matches, complete: true }),
+    call: async ({ path: { identifier } }) => {
+      if (identifier < 5) throw Object.assign(new Error("Too large"), { tooLarge: true });
+      return { ok: true, status: 200, data: { number: "KI " + identifier, translation: { language: "nl", content: { title: "Titel" } } } };
+    }
+  }, { query: "titel" });
+  assert.deepEqual(results.map(({ number }) => number), ["KI 5", "KI 6", "KI 7"]);
 });
