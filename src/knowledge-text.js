@@ -80,6 +80,9 @@ const minStemLength = 5;
 export const matchesInPart = (word, term) => word !== term && (word.length >= minPartLength && term.includes(word) ||
   term.length >= minStemLength && word.startsWith(term));
 
+/** What a place in a list counts for when lists are combined, by reciprocal rank fusion with its usual constant. */
+export const rankScore = rank => 1 / (61 + rank);
+
 /**
  * Scores items by the words of the query that they have. `found` has a map per word, from an item to the
  * word's weight in it, and `total` is the number of items. A rare word counts for more, and an item needs at

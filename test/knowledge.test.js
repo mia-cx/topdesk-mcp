@@ -17,8 +17,8 @@ const item = (id, translations, options = {}) => ({
 });
 
 /**
- * TOPdesk's knowledge base with these `items`. An item can be `archived`, or `secret`: only the application
- * integration sees it. `sent` lists the requests, and `failure` is the status to answer them with, if any.
+ * TOPdesk's knowledge base with these `items`. An item can be `archived`, `secret`: only the application
+ * integration sees it, or `mine`: only a member does. `sent` lists the requests, and `failure` is the status to answer them with, if any.
  */
 function knowledgeBase(items, defaultLanguage = "nl") {
   const kb = { items, sent: [], failure: () => null, answer };
@@ -34,8 +34,9 @@ function knowledgeBase(items, defaultLanguage = "nl") {
     if (failure) return json(null, failure);
     const language = query.language ?? defaultLanguage;
     if (!["nl", "en"].includes(language)) return json(null, 400);
-    const visible = kb.items.filter(({ translations, secret }) =>
-      translations[language] && (!secret || request.headers.get("authorization") === "Bearer application"));
+    const integration = request.headers.get("authorization") === "Bearer application";
+    const visible = kb.items.filter(({ translations, secret, mine }) =>
+      translations[language] && (integration ? !mine : !secret));
     const fields = query.fields.split(",");
     const shown = ({ id, number, modified, translated, translations }) => ({
       id, number, modificationDate: new Date(modified).toISOString(), availableTranslations: Object.keys(translations),
@@ -64,6 +65,8 @@ const password = item(1, {
 });
 const outlook = item(2, { nl: { title: "Agenda opent niet", content: "Bij fout 0x8004-010F maak je een nieuw profiel aan. Caf&eacute; Zuid heeft dit ook." } });
 const payroll = item(3, { nl: { title: "Salaris verwerken", content: "Gebruik code Zandkasteel in het geheime scherm." } }, { secret: true });
+
+const warehouse = item(9, { nl: { title: "Scanner in het magazijn", content: "Vervang de batterij." } }, { mine: true });
 
 /** An organisation with a shared environment that can read knowledge items, and what admins do with it. */
 async function fixture(t, items) {
@@ -107,7 +110,7 @@ async function fixture(t, items) {
 
 test("members find knowledge items by meaning and by word, but no hint of ones TOPdesk won't show them", async t => {
   const { ada, bo, org, post, page, rpc, turn, indexed, find, semantic, stored, header, connectTopdesk, connect } =
-    await fixture(t, [password, outlook, payroll]);
+    await fixture(t, [password, outlook, payroll, warehouse]);
   await post(org + "/environments/new?/save", ada, {
     name: "Own accounts", url: "https://acme.topdesk.net", mode: "delegated", id: "app", secret: "secret", everyone: "on", scopes: "knowledge-items.read"
   });
@@ -148,6 +151,9 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
 
   // The integration can open the payroll item. For a member it looks the same as a search without a match.
   assert.equal((await find(header, "Zandkasteel")).results[0].number, "KI 0003");
+  // A member can also find what only they can open, which the index doesn't have.
+  assert.equal((await find(member, "magazijnscanner")).results[0].number, "KI 0009");
+  assert.deepEqual(await find(header, "magazijnscanner"), { results: [] });
   assert.deepEqual(await find(member, "Zandkasteel"), { results: [] });
   assert.deepEqual(await find(member, "Zeppelin"), { results: [] });
 
@@ -174,7 +180,8 @@ test("items a member can't open don't hide the ones they can, nor show up in the
   for (const secret of secrets) secret.translations = {};
   const sent = kb.sent.length;
   assert.deepEqual((await find(header, "vpn")).results.map(({ number }) => number), ["KI 0030"]);
-  assert.equal(kb.sent.length - sent, 13);
+  // Their 13 reads, and the titles in two languages.
+  assert.equal(kb.sent.length - sent, 15);
   const { html } = await page(org + "/log?show=all", ada);
   assert.match(html, /KI 0030/);
   for (const { id, number } of secrets) assert.ok(!html.includes(id) && !html.includes(number));
@@ -515,18 +522,34 @@ test("admins see old items that are found often, and with zero data retention no
   assert.throws(counted, /no such table/);
 });
 
-test("title search reads all titles in few requests, and finds a title that many items share", async t => {
-  const kb = knowledgeBase(Array.from({ length: 1500 }, (_, id) =>
-    item(id, { nl: { title: id % 10 ? "Item " + id : "Wachtwoordreset " + id, content: "Tekst" } }, { modified: start + id })));
+/** Title search alone, on these items: the numbers it finds, and what it asked TOPdesk. */
+async function byTitle(items, query) {
+  const kb = knowledgeBase(items);
   const call = async ({ operation, path, query }) => {
     const url = new URL("https://acme.topdesk.net" + operation.slice(4).replace("{identifier}", path?.identifier) + "?" + new URLSearchParams(query));
     const response = await kb.answer(new Request(url), url);
     return { ok: response.ok, status: response.status, data: await response.json() };
   };
-  const { results, note } = await findKnowledgeItems({ call, url: "https://acme.topdesk.net" }, { query: "reset" });
+  const { results, note } = await findKnowledgeItems({ call, url: "https://acme.topdesk.net" }, { query });
+  return { found: results.map(({ number }) => Number(number.slice(3))), note, sent: kb.sent.length };
+}
+
+test("title search reads all titles in few requests, and finds a title that many items share", async () => {
+  const { found, note, sent } = await byTitle(Array.from({ length: 1500 }, (_, id) =>
+    page(id, "tekst", id % 10 ? {} : { translations: { nl: { title: "Wachtwoordreset " + id } } })), "reset");
   assert.equal(note, undefined);
-  assert.deepEqual(results.length, 5);
-  assert.ok(results.every(({ title }) => title.startsWith("Wachtwoordreset")));
+  assert.equal(found.length, 5);
+  assert.ok(found.every(id => id % 10 === 0));
   // Two pages in the default language, one try in English, and the five results themselves.
-  assert.ok(kb.sent.length <= 8, "sent " + kb.sent.length);
+  assert.equal(sent, 8);
+});
+
+test("title search puts whole words before parts of words, and an item where its best translation belongs", async () => {
+  const titled = (...titles) => titles.map((title, id) => item(id, typeof title === "string" ? { nl: { title } } : title));
+  const whole = ["Reset een", "Reset twee", "Reset drie"];
+  assert.deepEqual((await byTitle(titled("Wachtwoordreset", ...whole), "reset")).found.at(-1), 0);
+  assert.equal((await byTitle(titled("Reset een", ...Array.from({ length: 7 }, (_, id) => "Autoreset " + id)), "reset")).found[0], 0);
+  const { found } = await byTitle(titled({ nl: { title: "Scanner batterij vervangen" }, en: { title: "Scanner" } },
+    ...Array.from({ length: 6 }, (_, id) => "Scanner batterij " + id)), "scanner batterij vervangen");
+  assert.equal(found[0], 0);
 });

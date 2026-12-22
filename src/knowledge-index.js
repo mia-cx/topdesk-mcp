@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createClient } from "./client.js";
 import { Fault } from "./fault.js";
 import { contentFields, knowledgeList, knowledgeRead, modifiedFields } from "./knowledge.js";
-import { embeddingTexts, matchesInPart, scoreByWords, textParts, wordWeights, words } from "./knowledge-text.js";
+import { embeddingTexts, rankScore, scoreByWords, textParts, wordWeights, words } from "./knowledge-text.js";
 import { clientConfig, orgStore } from "./worker-connections.js";
 
 const model = "@cf/baai/bge-m3";
@@ -28,12 +28,9 @@ const singleReadGapMs = 1000;
 // More than a search returns, because the caller may not be allowed to open the best ones.
 const maxCandidates = 25;
 const maxRanked = 50;
-// Reciprocal rank fusion with its usual constant: being high in either list counts, being in both counts more.
-const fusionConstant = 60;
 // bge-m3 gives unrelated texts up to about 0.45, and related ones, also across languages, from about 0.55.
 const minSimilarity = 0.45;
 const maxQueryWords = 32;
-const maxSimilarWords = 50;
 
 const yearMs = 365 * dayMs;
 // Of matches by meaning, age takes at most this share of the score, and half of it after two years. Of
@@ -146,8 +143,6 @@ export class KnowledgeIndex {
   #generation = 0;
   // The organisation this index belongs to, or null while there is no index.
   orgId = null;
-  // The words of titles, until something changes in them.
-  #terms = null;
   // The day that old counts were last deleted on.
   #forgotten = null;
 
@@ -179,7 +174,7 @@ export class KnowledgeIndex {
 
   async eraseKnowledge() {
     this.#generation++;
-    this.#client = this.#items = this.#terms = this.orgId = null;
+    this.#client = this.#items = this.orgId = null;
     await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
   }
 
@@ -317,7 +312,7 @@ export class KnowledgeIndex {
         scores.set(id, {
           // The translation that has the words wins, because the other one may not mention an error code.
           id, language, part: known?.language === language ? known.part : part,
-          score: (known?.score ?? 0) + 1 / (fusionConstant + rank + 1)
+          score: (known?.score ?? 0) + rankScore(rank)
         });
       });
     }
@@ -347,25 +342,15 @@ export class KnowledgeIndex {
    * the one in `closest`, a language per item, comes first.
    */
   #byWord(items, query, closest) {
-    const rows = (column, words) => words.length ? this.#sql("SELECT rowid FROM words WHERE words MATCH ?",
-      column + " : (" + words.map(word => '"' + word + '"').join(" OR ") + ")") : [];
-    const found = query.slice(0, maxQueryWords).flatMap(word => {
-      const whole = new Map(rows("body", [word]).map(({ rowid }) => [rowid, wordWeights.body]));
-      for (const { rowid } of rows("title", [word])) whole.set(rowid, (whole.get(rowid) ?? 0) + wordWeights.title);
-      const similar = this.#titleWords().filter(term => matchesInPart(word, term)).slice(0, maxSimilarWords);
-      const inPart = new Map(rows("title", similar).filter(({ rowid }) => !whole.has(rowid))
-        .map(({ rowid }) => [rowid, wordWeights.titleInPart]));
-      return [whole, inPart];
+    const rows = (column, word) => this.#sql("SELECT rowid FROM words WHERE words MATCH ?", column + ' : "' + word + '"');
+    const found = query.slice(0, maxQueryWords).map(word => {
+      const weights = new Map(rows("body", word).map(({ rowid }) => [rowid, wordWeights.body]));
+      for (const { rowid } of rows("title", word)) weights.set(rowid, (weights.get(rowid) ?? 0) + wordWeights.title);
+      return weights;
     });
     const isClosest = ({ ki, language }) => closest.get(ki) === language;
     return [...scoreByWords(found, items.size)].map(([id, score]) => ({ ...items.get(id), score }))
       .sort((a, b) => isClosest(b) - isClosest(a));
-  }
-
-  /** Every word that occurs in a title, keyword or number. */
-  #titleWords() {
-    this.#terms ??= this.#sql("SELECT term FROM terms WHERE col = 'title'").map(({ term }) => term);
-    return this.#terms;
   }
 
   /** Does one piece of work and returns how long to wait before the next. */
@@ -523,7 +508,6 @@ export class KnowledgeIndex {
         ON CONFLICT (ki, language) DO UPDATE SET modified = excluded.modified, hash = excluded.hash,
         vectors = excluded.vectors, stale = 0 RETURNING id`, ki, language, modified, hash, bytes.buffer);
       this.#sql("DELETE FROM words WHERE rowid = ?", id);
-      this.#terms = null;
       // Sorted, so that nothing of the text's order remains.
       this.#sql("INSERT INTO words (rowid, title, body) VALUES (?, ?, ?)", id, title.sort().join(" "), body.sort().join(" "));
       this.#items?.set(id, searchable({ ki, language, modified }, bytes.buffer));
@@ -531,7 +515,6 @@ export class KnowledgeIndex {
   }
 
   #remove(id) {
-    this.#terms = null;
     this.#sql("DELETE FROM words WHERE rowid = ?", id);
     this.#sql("DELETE FROM items WHERE id = ?", id);
     this.#items?.delete(id);
@@ -576,8 +559,6 @@ export class KnowledgeIndex {
     sql.exec("CREATE INDEX IF NOT EXISTS staleItems ON items (stale) WHERE stale = 1");
     sql.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title, body, content='', contentless_delete=1,
       detail=column, tokenize='ascii')`);
-    // A view of the words above, which stores nothing itself.
-    sql.exec("CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5vocab(words, col)");
     sql.exec(`CREATE TABLE IF NOT EXISTS found (ki TEXT NOT NULL, day INTEGER NOT NULL, count INTEGER NOT NULL,
       number TEXT NOT NULL, url TEXT, PRIMARY KEY (ki, day))`);
     return sql.exec(query, ...values).toArray();

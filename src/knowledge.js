@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { excerpt, matchesInPart, scoreByWords, textParts, words, wordWeights } from "./knowledge-text.js";
+import { excerpt, matchesInPart, rankScore, scoreByWords, textParts, words, wordWeights } from "./knowledge-text.js";
 
 export const knowledgeList = "GET /services/knowledge-base-v1/knowledgeItems";
 export const knowledgeRead = knowledgeList + "/{identifier}";
@@ -17,7 +17,7 @@ const unseen = new Set([403, 404]);
 // The titles of a page of 1,000 items are far below what the client accepts, and most tenants have a few pages.
 const titlePage = 1000;
 const maxTitlePages = 10;
-const maxTitleMatches = 25;
+const maxMatches = 25;
 
 export const knowledgeInput = z.strictObject({
   query: z.string().trim().min(1).max(1000)
@@ -29,7 +29,7 @@ export const knowledgeInstructions = "Before you help solve an incident, change 
   "with find_knowledge_items, and name the numbers of the ones you use. It also finds items by title, which list_knowledge_items can't.";
 
 /**
- * Finds knowledge items by the words in their title, keywords and number, without an index. TOPdesk's API
+ * Finds knowledge items by the words in their title, keywords and number. TOPdesk's API
  * can't filter on those, so this reads the titles of all items in bulk, in every language, as the caller.
  * Returns matches like `searchKnowledge`, and `complete` is false when there were too many items to read.
  */
@@ -42,7 +42,7 @@ async function searchTitles(call, query, signal) {
   let complete = true;
   for (const language of languages) {
     if (done.has(language)) continue;
-    for (let start = 0, more = true; more; start += titlePage) {
+    for (let start = 0, more = true; more;) {
       if (++pages > maxTitlePages) {
         complete = false;
         break;
@@ -57,7 +57,8 @@ async function searchTitles(call, query, signal) {
       // TOPdesk may refuse a language that it doesn't have.
       if (status === 400 && language) break;
       if (!ok) throw new Error("TOPdesk answered with an error (HTTP " + status + ").");
-      for (const { id, number = "", modificationDate, availableTranslations = [], translation } of data?.item ?? []) {
+      const listed = data?.item ?? [];
+      for (const { id, number = "", modificationDate, availableTranslations = [], translation } of listed) {
         const { title = "", keywords = "" } = translation?.content ?? {};
         titles.push({
           id, language: translation?.language ?? language, updated: translation?.modificationDate ?? modificationDate ?? "",
@@ -66,30 +67,39 @@ async function searchTitles(call, query, signal) {
         if (translation?.language) done.add(translation.language);
         for (const available of availableTranslations) languages.add(available);
       }
-      more = Boolean(data?.next) || data?.item?.length === titlePage;
+      start += listed.length;
+      more = listed.length > 0 && (Boolean(data.next) || listed.length === titlePage);
     }
   }
-  const found = words(query).flatMap(word => {
-    const whole = titles.filter(title => title.words.includes(word));
-    const inPart = titles.filter(title => !title.words.includes(word) && title.words.some(term => matchesInPart(word, term)));
-    return [new Map(whole.map(title => [title, wordWeights.title])), new Map(inPart.map(title => [title, wordWeights.titleInPart]))];
-  });
+  const weight = (title, word) => title.words.includes(word) ? wordWeights.title
+    : title.words.some(term => matchesInPart(word, term)) ? wordWeights.titleInPart : 0;
+  const found = words(query).map(word =>
+    new Map(titles.map(title => [title, weight(title, word)]).filter(([, weight]) => weight)));
   const ranked = [...scoreByWords(found, titles.length)]
     .sort(([a, scoreA], [b, scoreB]) => scoreB - scoreA || b.updated.localeCompare(a.updated));
-  const best = new Map(ranked.reverse().map(([{ id, language }]) => [id, { id, language }]));
-  return { matches: [...best.values()].reverse().slice(0, maxTitleMatches), complete };
+  const best = new Map();
+  for (const [{ id, language }] of ranked) if (!best.has(id)) best.set(id, { id, language });
+  return { matches: [...best.values()].slice(0, maxMatches), complete };
 }
 
 /**
- * Finds knowledge items for a `query`. `search(query)`, if there is an index, asks it for matches, see
- * `searchKnowledge`. Without one, or while it's being built or can't answer, titles are searched instead.
+ * Finds knowledge items for a `query`, by title and, with semantic search on, in the index:
+ * `search(query)` asks it for matches, see `searchKnowledge`. Titles are always searched as the caller, who
+ * may see items that the index's environment can't. If one of the two fails, the other one still answers.
  * Each match is then read with `call`, as the caller, and only what TOPdesk returns to them comes back, so
  * the index never shows that something they can't open exists. `count(items)` hears which ones those were.
  */
 export async function findKnowledgeItems({ search, count, call, url }, { query }, signal) {
-  const indexed = await search?.(query);
-  const titles = indexed?.complete ? null : await searchTitles(call, query, signal);
-  const matches = [...new Map([...indexed?.matches ?? [], ...titles?.matches ?? []].map(match => [match.id, match])).values()];
+  const [indexed, titles] = await Promise.all([search?.(query), searchTitles(call, query, signal).catch(error => ({ error }))]);
+  if (titles.error && !indexed) throw titles.error;
+  const scores = new Map();
+  for (const ranked of [indexed?.matches ?? [], titles.matches ?? []]) {
+    ranked.forEach((match, rank) => {
+      const known = scores.get(match.id);
+      scores.set(match.id, { ...match, ...known, score: (known?.score ?? 0) + rankScore(rank) });
+    });
+  }
+  const matches = [...scores.values()].sort((a, b) => b.score - a.score).slice(0, maxMatches);
   const read = async ({ id, language, part }) => {
     try {
       const reply = await call({
@@ -124,6 +134,6 @@ export async function findKnowledgeItems({ search, count, call, url }, { query }
   return {
     results: found.map(({ id, ...result }) => result),
     ...(indexed && !indexed.complete && { note: "The search index is still being built, so knowledge items may be missing." }),
-    ...(titles && !titles.complete && { note: "There are too many knowledge items to search all titles, so some may be missing." })
+    ...(titles.complete === false && { note: "There are too many knowledge items to search all titles, so some may be missing." })
   };
 }

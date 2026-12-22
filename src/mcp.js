@@ -93,7 +93,7 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     return { dryRun: true, result, previews };
   });
   if (knowledge) {
-    const looksIn = knowledgeSearch ? "meaning and by the words in their title, keywords, number and text"
+    const looksIn = knowledgeSearch ? "meaning, by the words in their text, and by the words in their title, keywords and number, also in part"
       : "the words in their title, keywords and number, also in part";
     tool("find_knowledge_items", "Find knowledge items by " + looksIn + ". Returns at most 5 with number, title, an excerpt, the date of the last update and a link. Read the whole item with get_knowledge_item.", knowledgeInput, async (args, signal) => {
       let target = null;
