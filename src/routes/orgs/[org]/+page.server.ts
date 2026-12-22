@@ -28,10 +28,10 @@ export const load: PageServerLoad = async (event) => {
       store.connectedEnvironments(user),
     ]);
   const flash = event.url.searchParams;
+  // Admins also see environments they can manage but not use.
+  const visible = environments.filter(({ scopes }) => isAdmin || scopes.length);
   return {
-    // Admins also see environments they can manage but not use.
-    environments: environments
-      .filter(({ scopes }) => isAdmin || scopes.length)
+    environments: visible
       .map(({ scopes, ...item }) => ({
         ...item,
         usable: scopes.length > 0,
@@ -39,8 +39,8 @@ export const load: PageServerLoad = async (event) => {
       }))
       .sort((a, b) => a.label.localeCompare(b.label)),
     connectedLabel:
-      environments.find((item) => item.envId === flash.get("connected"))
-        ?.label ?? null,
+      visible.find((item) => item.envId === flash.get("connected"))?.label ??
+      null,
     topdeskStatus: flash.get("topdesk"),
   };
 };

@@ -160,17 +160,19 @@
                         {/snippet}
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Content align="end">
-                        <DropdownMenu.Item>
-                          {#snippet child({ props })}
-                            <button
-                              {...props}
-                              type="submit"
-                              form={"reconnect-" + environment.envId}
-                            >
-                              Reconnect
-                            </button>
-                          {/snippet}
-                        </DropdownMenu.Item>
+                        {#if environment.usable}
+                          <DropdownMenu.Item>
+                            {#snippet child({ props })}
+                              <button
+                                {...props}
+                                type="submit"
+                                form={"reconnect-" + environment.envId}
+                              >
+                                Reconnect
+                              </button>
+                            {/snippet}
+                          </DropdownMenu.Item>
+                        {/if}
                         <DropdownMenu.Item>
                           {#snippet child({ props })}
                             <button

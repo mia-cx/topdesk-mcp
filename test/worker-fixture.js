@@ -64,6 +64,7 @@ export function fakeWorkos(users) {
         return Response.json(member);
       }
       if (method === "DELETE") {
+        if (this.failRemovals) return new Response(null, { status: 500 });
         assert.ok(memberships.delete(recordId));
         return new Response(null, { status: 204 });
       }
@@ -91,6 +92,8 @@ export function fakeWorkos(users) {
   }
 
   return {
+    /** Set to make WorkOS refuse to delete memberships. */
+    failRemovals: false,
     organizations, memberships, invitations, handle,
     /** Accepts a pending invite the way AuthKit would. */
     accept(email) {

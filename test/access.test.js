@@ -135,6 +135,16 @@ test("admins decide which members may use an environment, and with which scopes"
   assert.equal(await setAccess({ userId: "user_STRANGER", access: "none" }), 404);
   assert.equal(await setAccess([["userId", "user_BO"], ["access", "custom"], ["scopes", "tasks.write"]]), 400);
 
+  // A removal that fails at WorkOS signs their clients out but keeps the limits on their access.
+  await setAccess({ access: "all" });
+  await setAccess([["userId", "user_BO"], ["access", "none"]]);
+  workos.failRemovals = true;
+  assert.equal((await post(org + "/members?/remove", ada, { membershipId: membership.id })).status, 500);
+  workos.failRemovals = false;
+  assert.deepEqual((await approval(bo)).choices, []);
+  assert.doesNotMatch((await page(org + "?connected=" + environment.envId, bo)).html, /Triage bot/);
+  await setAccess({ access: "none" });
+
   // A member who leaves and comes back starts with the default.
   await setAccess([["userId", "user_BO"], ["access", "custom"], ["scopes", "tasks.read"]]);
   await post(org + "/members?/remove", ada, { membershipId: membership.id });

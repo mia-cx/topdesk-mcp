@@ -267,11 +267,15 @@ export class TopdeskConnectionStore {
     return this.credentials(envId, userId);
   }
 
-  /** Disconnects a removed member everywhere and revokes every MCP grant they hold. */
-  removeMember(userId) {
+  /**
+   * Disconnects a removed member everywhere and revokes every MCP grant they hold. Pass `left` once WorkOS
+   * no longer lists them, to also forget the access chosen for them. Until then they keep its limits.
+   */
+  removeMember(userId, left = false) {
     return this.ctx.storage.transaction(async storage => {
       await storage.put("revoked:" + userId, Date.now());
       await this.#deleteUserTokens(storage, key => key.endsWith(":" + userId));
+      if (!left) return;
       for (const [key, record] of await storage.list({ prefix: "env:" })) {
         if (!record.members?.[userId]) continue;
         const { [userId]: _, ...members } = record.members;
