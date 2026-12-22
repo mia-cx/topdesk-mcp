@@ -27,6 +27,10 @@ test("a person and a header token each have their own allowance, and TOPdesk get
   assert.ok(sent <= 310, "sent " + sent);
   assert.match(refused[0], /wasn't sent. Wait a minute, then fetch in bulk/);
 
+  // The environment's own sign-in doesn't count, so the next request also hears why it has to wait.
+  const { content: [{ text }] } = await use(boHeaders, "call", { operation: "GET /tas/api/operatorChanges", query: { pageStart: 9998 } });
+  assert.match(text, /"status":429.*wasn't sent/);
+
   // Other people and the header token aren't affected.
   const change = { operation: "GET /tas/api/operatorChanges", query: { pageStart: 9999 } };
   for (const headers of [adaHeaders, { "X-Topdesk-Connection-Token": environment.token }]) {
