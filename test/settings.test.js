@@ -651,8 +651,8 @@ test("agents are told to read the admins' instructions first, and only get that 
   assert.equal((await save(bo, "Mine")).status, 403);
   assert.equal((await save(ada, "x".repeat(20_001))).status, 400);
 
-  const text = "# Planning\nOnly trust the target date of \"Scheduled\" incidents.";
-  assert.equal((await save(ada, text.replace("\n", "\r\n"))).status, 303);
+  const text = "    code\n# Planning\nOnly trust the target date of \"Scheduled\" incidents.";
+  assert.equal((await save(ada, text.replaceAll("\n", "\r\n") + "\r\n")).status, 303);
   const { tools, instructions } = await told();
   // First, because clients cut off what's too long.
   assert.match(instructions, /^Before you first use TOPdesk in a conversation, call get_custom_instructions/);

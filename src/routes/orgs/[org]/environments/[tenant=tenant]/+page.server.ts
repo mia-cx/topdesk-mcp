@@ -150,10 +150,12 @@ export const actions = {
     redirect(303, event.url.pathname);
   },
   instructions: async (event) => {
-    const { env, user, orgId, field } = await formActor(event);
+    const { env, user, orgId, form } = await formActor(event);
     await adminMembership(env, user, orgId);
-    // Browsers send every line break as two characters.
-    const instructions = field("instructions").replaceAll("\r\n", "\n");
+    // Browsers send every line break as two characters. Spaces at the start can mean something in Markdown.
+    const instructions = String(form.get("instructions") ?? "")
+      .replaceAll("\r\n", "\n")
+      .trimEnd();
     const { error: message, changed } = await orgStore(
       env,
       orgId,
