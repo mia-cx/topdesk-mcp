@@ -52,3 +52,15 @@ test("an address that keeps registering clients or signing in has to wait", asyn
   assert.equal(refused.headers.get("Retry-After"), "60");
   assert.equal((await from("192.0.2.2", "/auth/login")).status, 303);
 });
+
+test("a script with direct credentials can't send TOPdesk token requests without end", async t => {
+  let signIns = 0;
+  const { use } = await organisation(t, () => {
+    signIns++;
+    return Response.json({ access_token: "app-token", expires_in: 3600 });
+  });
+  const headers = { "X-Topdesk-Environment": "acme", "X-Topdesk-Client-Id": "app", "X-Topdesk-Client-Secret": "secret", "X-Topdesk-Allow-Writes": "true" };
+  await times(20, () => use(headers, "execute", { code: `
+    for (let index = 0; index < 20; index++) await call({ operation: "POST /oauth/token", body: { grant_type: "client_credentials" } });` }));
+  assert.ok(signIns > 100 && signIns <= 130, "signed in " + signIns);
+});

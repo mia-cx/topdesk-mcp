@@ -19,7 +19,8 @@ async function within(env, limit, key) {
   return !limiter || (await limiter.limit({ key })).success;
 }
 
-// An application integration signs in before its first request. Refusing that would hide the real reason.
+// An application integration signs in at most once per MCP request. Those sign-ins are counted apart, because
+// refusing one for too many TOPdesk requests would hide the real reason.
 const isSignIn = url => new URL(url).pathname === "/oauth/token";
 
 const tooMany = message => Response.json({ error: "rate_limited", message },
@@ -46,7 +47,9 @@ export function connectionLimits(env, request, actor) {
   return {
     refusal: async () => await within(env, requests, "mcp:" + key) ? null
       : tooMany("Too many MCP requests. Try again in a minute."),
-    send: async (url, init) => isSignIn(url) || await within(env, calls, "topdesk:" + key) ? fetch(url, init)
+    send: async (url, init) => await (isSignIn(url)
+      ? within(env, requests, "topdesk-sign-in:" + key)
+      : within(env, calls, "topdesk:" + key)) ? fetch(url, init)
       : tooMany("This connection made too many TOPdesk requests, so this one wasn't sent. Wait a minute, then fetch in bulk.")
   };
 }
