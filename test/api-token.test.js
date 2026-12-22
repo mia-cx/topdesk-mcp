@@ -144,10 +144,10 @@ test("a member keeps control of their API token while the environment changes ar
   await saveToken("bo", "bo-token");
   await post(org + "/environments/" + envId + "?/access", ada, { userId: "user_BO", access: "none" });
   const { html } = await page(org, bo);
-  assert.match(html, /No access[^]*API token added/);
+  assert.match(html, /User-delegated[^]*No access[^]*API token added/);
   assert.doesNotMatch(html, /Add API token for/);
   await removeToken();
-  assert.doesNotMatch((await page(org, bo)).html, /acme\.topdesk\.net/);
+  assert.doesNotMatch((await page(org, bo)).html, /User-delegated/);
 });
 
 test("a personal API token goes with the member, and with the tenant and client ID it was added for", async t => {
