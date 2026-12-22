@@ -225,7 +225,12 @@ export class TopdeskConnectionStore {
     });
     if (!name) return false;
     const index = knowledgeIndex(this.env, name);
-    await index.setZeroRetention(this.retention.on);
+    let on;
+    do {
+      on = this.retention.on;
+      await index.setZeroRetention(on);
+      // An admin may have changed it during that call.
+    } while (on !== this.retention.on);
     await index.startKnowledge(organizationId, envId);
     return true;
   }

@@ -38,9 +38,9 @@ class ConnectionObject extends DurableObject {
 
   /** Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. */
   async changeZeroRetention(on) {
-    await this.store.setIndexRetention(on);
     await this.retention.setZeroRetention(on);
     if (on) this.audit.clearAudit();
+    await this.store.setIndexRetention(on);
   }
 
   async alarm() {
@@ -147,11 +147,11 @@ async function route(request, env, ctx) {
   // Direct credentials belong to no organisation, so there's no log for them.
   let actor = null;
   let knowledge = null;
+  let zeroRetention = false;
   if (authorization !== null) {
-    ({ config, actor, knowledge } = await verifyAccessToken(env, authorization) ?? {});
+    ({ config, actor, knowledge, zeroRetention } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    let zeroRetention;
     ({ config, actor, knowledge, zeroRetention } = await storedConnection(env, token) ?? {});
     if (zeroRetention) stopReports();
     if (!config) {
@@ -173,7 +173,8 @@ async function route(request, env, ctx) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
-  const log = actor && auditLog(env, actor);
+  // Decided now, so that a request made without a log stays out of it when an admin turns the log on meanwhile.
+  const log = actor && !zeroRetention && auditLog(env, actor);
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
     cache: tenantReads(env, config), log, send: limits.send, monitor: connectionMonitor(actor),
     searchKnowledge: knowledge && (query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
