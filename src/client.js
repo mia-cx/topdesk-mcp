@@ -136,7 +136,11 @@ export function createClient(env, send = fetch, cache = null) {
     const body = { grant_type: "client_credentials" };
     // The exchange has its own timeout. Cancelling one reader must not cancel other readers.
     const result = await request({ operation, body }, lookup(operation), new AbortController().signal);
-    if (!result.ok) throw new Error("TOPdesk OAuth token request failed (HTTP " + result.status + ")");
+    if (!result.ok) {
+      throw Object.assign(new Error("TOPdesk OAuth token request failed (HTTP " + result.status + ")"), {
+        refused: [400, 401, 403].includes(result.status)
+      });
+    }
   }
 
   async function request(input, detail, signal, preview = false) {

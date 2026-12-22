@@ -27,6 +27,7 @@
         { "name": "LIMIT_1000", "namespace_id": "730103", "simple": { "limit": 1000, "period": 60 } }
       ],
       "worker_loaders": [{ "binding": "LOADER" }],
+      "ai": { "binding": "AI" },
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     },
     "production": {
@@ -43,6 +44,7 @@
         { "name": "LIMIT_1000", "namespace_id": "730203", "simple": { "limit": 1000, "period": 60 } }
       ],
       "worker_loaders": [{ "binding": "LOADER" }],
+      "ai": { "binding": "AI" },
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     }
   }
