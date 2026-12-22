@@ -1,15 +1,17 @@
 import { fixedValue, kinds, knownFields, settingTypes } from "./settings.js";
-import { closedKey, settingsKey } from "./worker-connections.js";
+import { closedKey, instructionsKey, settingsKey } from "./worker-connections.js";
 
 const maxDescriptionLength = 500;
 const maxNameLength = 64;
+// About ten pages, well within what a tool may return.
+const maxInstructionsLength = 20_000;
 const settingName = /^[a-z][a-z0-9_]{0,63}$/i;
 
 /** The field a setting changes. Two settings of one record type can't share it. */
 const fieldOf = ({ type, field, tab, kind, number }) => [type, field ?? [tab, kind, number].join(" ")].join(" ");
 
 /**
- * The custom settings of an organisation's environments, stored per TOPdesk host. `TopdeskConnectionStore`
+ * The custom settings of an organisation's environments and their instructions for agents, stored per TOPdesk host. `TopdeskConnectionStore`
  * hands them to MCP with the credentials, and deletes them with the environment. A setting is `{ id, name,
  * description, type, kind, tab, number, field, behaviour, choose, fields }`: an asset has a `field` ID, any other
  * record type a `tab` and `number`. `behaviour` is "keep" for a value that stays, "change" for one that's put
@@ -22,9 +24,26 @@ export class SettingsStore {
     this.ctx = ctx;
   }
 
-  /** The environment's settings, and the record types and kinds of fields that a new one can be for. */
+  /** The environment's settings and instructions, and the record types and kinds of fields that a new setting can be for. */
   async environmentSettings(host) {
-    return { settings: await this.ctx.storage.get(settingsKey(host)) ?? [], types: settingTypes };
+    const [settings = [], instructions = ""] = await Promise.all([settingsKey, instructionsKey].map(key => this.ctx.storage.get(key(host))));
+    return { settings, instructions, types: settingTypes };
+  }
+
+  /** Saves how agents should work in this environment, or removes that when it's empty. Returns whether it `changed`, or an `error` for the admin. */
+  saveInstructions(host, instructions) {
+    if (instructions.length > maxInstructionsLength) return { error: "Enter up to " + maxInstructionsLength.toLocaleString("en-GB") + " characters." };
+    return this.ctx.storage.transaction(async storage => {
+      const key = instructionsKey(host);
+      const [closed, previous = ""] = await Promise.all([storage.get(closedKey), storage.get(key)]);
+      if (closed || !await this.#exists(storage, host)) return { error: "This environment was deleted." };
+      await (instructions ? storage.put(key, instructions) : storage.delete(key));
+      return { changed: instructions !== previous };
+    });
+  }
+
+  async #exists(storage, host) {
+    return [...(await storage.list({ prefix: "env:" })).values()].some(({ url }) => new URL(url).host === host);
   }
 
   /**
@@ -38,8 +57,7 @@ export class SettingsStore {
     return this.ctx.storage.transaction(async storage => {
       const [closed, stored = []] = await Promise.all([storage.get(closedKey), storage.get(settingsKey(host))]);
       const previous = stored.find(other => other.id === id);
-      const methods = [...(await storage.list({ prefix: "env:" })).values()];
-      if (closed || (id && !previous) || !methods.some(({ url }) => new URL(url).host === host)) return { error: "This setting or environment was deleted." };
+      if (closed || (id && !previous) || !await this.#exists(storage, host)) return { error: "This setting or environment was deleted." };
       const others = stored.filter(other => other.id !== id);
       if (others.some(other => other.type === saved.type && other.name.toLowerCase() === saved.name.toLowerCase())) {
         return { error: "There's already a setting by that name for these records." };

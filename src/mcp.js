@@ -24,6 +24,7 @@ export const instructions = [
   "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
+const instructionsTool = "get_custom_instructions";
 const quoted = names => names.map(name => JSON.stringify(name)).join(" or ");
 
 /** What the client hears about the shared sign-in methods it may also act as. */
@@ -52,10 +53,12 @@ function identity({ env, name = null, log, send, monitor, access = connectionAcc
  * `knowledgeSearch` when semantic search is on: the index's `search(query)` and `count(items)`, see
  * `findKnowledgeItems`. `others` are the shared sign-in methods that the member let this client act as, each
  * with a `name`, `env`, `log`, `send` and `monitor` of its own. The client picks one per call with `as`.
- * `settings` are the environment's custom settings and `keepAlive(promise)` lets a change finish after the
+ * `settings` are the environment's custom settings, `keepAlive(promise)` lets a change finish after the
  * client is gone, and `turns` keep changes to one record apart between requests, see `customSettings`.
+ * `customInstructions` is what the admins wrote about working in this environment. It gets a tool of its own,
+ * because clients cut off long instructions, and every other tool refers to it.
  */
-export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [], settings: defined, keepAlive, turns } = {}) {
+export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [], settings: defined, customInstructions, keepAlive, turns } = {}) {
   const { version } = manifest;
   const settings = customSettings(defined, { keepAlive, turns });
   const others = shared.map(other => identity(other, cache, settings));
@@ -72,7 +75,9 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
   const anyone = (operation, family) => Boolean(access?.allows(operation, family)) || others.some(({ access }) => access.allows(operation, family));
   const settingsHere = settings.summary(anyone);
   const server = new McpServer({ name: "topdesk", version }, {
-    instructions: [instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others),
+    instructions: [
+      customInstructions && "Before you first use TOPdesk in a conversation, call " + instructionsTool + " and follow it. It's how this team works, written by its admins.",
+      instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others),
       settings.instructions(anyone)].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
@@ -111,8 +116,9 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
   }
 
   function tool(name, description, inputSchema, handler, { readOnlyHint = false, backedByCall = false } = {}) {
+    const first = customInstructions && name !== instructionsTool ? " Call " + instructionsTool + " first, once per conversation." : "";
     server.registerTool(name, {
-      description, inputSchema, annotations: { readOnlyHint }
+      description: description + first, inputSchema, annotations: { readOnlyHint }
     }, async (args, { signal }) => {
       monitor?.tool(name);
       try {
@@ -139,6 +145,10 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     return discovery;
   }
 
+  if (customInstructions) {
+    tool(instructionsTool, "How this team works in TOPdesk, written by its admins. Call this once per conversation, before you first use another TOPdesk tool, and follow what it says.",
+      z.strictObject({}), () => ({ instructions: customInstructions }), { readOnlyHint: true });
+  }
   tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", withAs(searchInput), discover, { readOnlyHint: true });
   tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", withSettings(withAs(callInput), settingsHere && {
     type: "object", description: "Settings an admin added for changing records: " + settingsHere + ". Use search with the operation for what they do."

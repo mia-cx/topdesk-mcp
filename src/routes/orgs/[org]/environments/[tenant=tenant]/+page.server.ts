@@ -70,15 +70,18 @@ export const load: PageServerLoad = async (event) => {
     : null;
   const {
     settings,
+    instructions,
     types,
   }: {
     settings: CustomSetting[];
+    instructions: string;
     types: { type: string; label: string }[];
   } = await orgStore(env, event.params.org).environmentSettings(
     event.params.tenant,
   );
   return {
     host: event.params.tenant,
+    instructions,
     settings: settings.map((setting) => {
       const { id, name, description, type, kind, value } = setting;
       const fixed =
@@ -144,6 +147,28 @@ export const actions = {
           target: reader.label,
         });
     }
+    redirect(303, event.url.pathname);
+  },
+  instructions: async (event) => {
+    const { env, user, orgId, field } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    // Browsers send every line break as two characters.
+    const instructions = field("instructions").replaceAll("\r\n", "\n");
+    const { error: message, changed } = await orgStore(
+      env,
+      orgId,
+    ).saveInstructions(event.params.tenant, instructions);
+    if (message) return fail(400, { message, instructions });
+    if (changed)
+      await audit(
+        env,
+        orgId,
+        user,
+        instructions
+          ? "Changed the instructions for agents"
+          : "Removed the instructions for agents",
+        { environment: event.params.tenant },
+      );
     redirect(303, event.url.pathname);
   },
   delete: async (event) => {

@@ -32,8 +32,9 @@
     <li>
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client
       IDs or API login names, and the matching secrets. Secrets are encrypted
-      before they're stored. Also the custom settings your admins add, with
-      their names, descriptions and fixed values.
+      before they're stored. Also the instructions your admins write for agents,
+      and the custom settings they add, with their names, descriptions and fixed
+      values.
     </li>
     <li>
       Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are
@@ -100,11 +101,11 @@
 
   <h2>Deleting data</h2>
   <p>
-    Deleting an environment deletes its credentials and custom settings, and its
-    members' TOPdesk sign-ins and API tokens. Turning off semantic search
-    deletes its index, and so does deleting the environment or the sign-in
-    method it reads with. Removing a member deletes theirs. Deleting an
-    organisation deletes everything stored for it.
+    Deleting an environment deletes its credentials, custom settings and
+    instructions, and its members' TOPdesk sign-ins and API tokens. Turning off
+    semantic search deletes its index, and so does deleting the environment or
+    the sign-in method it reads with. Removing a member deletes theirs. Deleting
+    an organisation deletes everything stored for it.
   </p>
 
   <h2>Contact</h2>
