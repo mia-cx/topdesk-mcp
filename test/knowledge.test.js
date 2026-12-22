@@ -109,7 +109,7 @@ async function fixture(t, items) {
 }
 
 test("members find knowledge items by meaning and by word, but no hint of ones TOPdesk won't show them", async t => {
-  const { ada, bo, org, post, page, rpc, turn, indexed, find, semantic, stored, header, connectTopdesk, connect } =
+  const { ada, bo, org, post, page, rpc, turn, indexed, find, semantic, stored, header, connectTopdesk, connect, use } =
     await fixture(t, [password, outlook, payroll, warehouse]);
   await post(org + "/environments/new?/save", ada, {
     name: "Own accounts", url: "https://acme.topdesk.net", mode: "delegated", id: "app", secret: "secret", everyone: "on", scopes: "knowledge-items.read"
@@ -138,6 +138,12 @@ test("members find knowledge items by meaning and by word, but no hint of ones T
 
   // By meaning: no word of the question is in the item, and only one language of it comes back.
   assert.deepEqual((await find(member, "inloggen mislukt")).results.map(({ number }) => number), ["KI 0001"]);
+  // Without a TOPdesk session the member hears that, rather than that nothing was found.
+  await post(org + "?/disconnect", bo, { envId });
+  for (const query of ["inloggen mislukt", "Zandkasteel"]) {
+    assert.match((await use(member, "find_knowledge_items", { query })).content[0].text, /connect TOPdesk again/);
+  }
+  await connectTopdesk(bo, { envId }, "code");
   // By word: an error code however it's written, a word without its accent, and the item's number.
   const [found] = (await find(member, "Melding 0X8004010f")).results;
   assert.deepEqual(found, {

@@ -193,6 +193,8 @@ export function createClient(env, send = fetch, cache = null, access = connectio
         await pendingGrant;
         signal.throwIfAborted();
       }
+      // Also when there's a personal API token, because disconnecting TOPdesk stops everything a client does there.
+      if (env.TOPDESK_SIGNED_OUT) throw new Error(env.TOPDESK_SIGNED_OUT);
       const auth = login ? initialAuth : apiToken ? basicAuth(env) : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME with TOPDESK_API_KEY or TOPDESK_APPLICATION_PASSWORD, or configure OAuth");
       headers.set("authorization", auth);
