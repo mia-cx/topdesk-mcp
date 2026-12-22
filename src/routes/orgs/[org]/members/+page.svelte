@@ -137,7 +137,7 @@
                     {/snippet}
                   </DropdownMenu.Trigger>
                   <DropdownMenu.Content align="end">
-                    <DropdownMenu.Item>
+                    <DropdownMenu.Item class="w-full">
                       {#snippet child({ props })}
                         <button
                           {...props}
@@ -148,7 +148,7 @@
                         </button>
                       {/snippet}
                     </DropdownMenu.Item>
-                    <DropdownMenu.Item variant="destructive">
+                    <DropdownMenu.Item variant="destructive" class="w-full">
                       {#snippet child({ props })}
                         <button
                           {...props}
