@@ -53,11 +53,11 @@ function identity({ env, name = null, log, send, monitor, access = connectionAcc
  * `findKnowledgeItems`. `others` are the shared sign-in methods that the member let this client act as, each
  * with a `name`, `env`, `log`, `send` and `monitor` of its own. The client picks one per call with `as`.
  * `settings` are the environment's custom settings and `keepAlive(promise)` lets a change finish after the
- * client is gone, see `customSettings`.
+ * client is gone, and `turns` keep changes to one record apart between requests, see `customSettings`.
  */
-export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [], settings: defined, keepAlive } = {}) {
+export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [], settings: defined, keepAlive, turns } = {}) {
   const { version } = manifest;
-  const settings = customSettings(defined, keepAlive);
+  const settings = customSettings(defined, { keepAlive, turns });
   const others = shared.map(other => identity(other, cache, settings));
   const base = env && connectionAccess(env);
   const access = base && {

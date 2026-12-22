@@ -25,7 +25,8 @@ export const recordTypes = {
 const assets = "/tas/api/assetmgmt/assets";
 const assetWrites = [
   "POST " + assets, "POST " + assets + "/{assetId}",
-  "POST " + assets + "/templateId/{templateId}", "PATCH " + assets + "/templateId/{templateId}/{assetId}"
+  "POST " + assets + "/templateId/{templateId}", "PATCH " + assets + "/templateId/{templateId}/{assetId}",
+  "POST " + assets + "/gridFieldAsset"
 ];
 
 const changing = operations.filter(operation => !isRead(operation, lookup(operation).family));
@@ -39,7 +40,10 @@ const recordPath = ({ collections }) => new RegExp("^\\w+ /tas/api/(?<requester>
  * their schema, under the body's name for the tab. Assets have none. `patch` says the body is a JSON Patch.
  */
 export const writes = new Map();
-/** For each operation, the record in its path as `{ type, param, route }`. A `route` can `read` and `update` one record. */
+/**
+ * For each operation, the record in its path as `{ type, param, route }`, or in its query with `place`. A `route` can
+ * `read` and `update` one record.
+ */
 const inPath = new Map();
 /** Per type, the route that takes an ID, which is all that TOPdesk's answer to a creation gives. */
 export const routeById = {};
@@ -76,6 +80,9 @@ for (const [type, { collections }] of Object.entries(recordTypes)) {
   }
 }
 
+// A row of a grid is an asset of its own.
+inPath.set("POST " + assets + "/gridFieldAsset", { type: "asset", param: "assetId", place: "query", route: routeById.asset });
+
 const byType = type => (...ids) => ids.flat().filter(id => id !== undefined && id !== null).map(value => ({ type, value }));
 const asset = byType("asset");
 /** A task that assets are linked to, by the name that Asset Management has for its type. */
@@ -87,7 +94,7 @@ const task = (name, id) => {
 const elsewhere = {
   ["PUT " + assets + "/assignments"]: ({ body }) => asset(body?.assetIds),
   ["POST " + assets + "/delete"]: ({ body }) => asset(body?.unids),
-  ["POST " + assets + "/gridFieldAsset"]: ({ query }) => asset(query?.assetId, query?.hostAssetId),
+  ["POST " + assets + "/gridFieldAsset"]: ({ query }) => asset(query?.hostAssetId),
   ["POST " + assets + "/deleteGridFieldAsset"]: ({ query, body }) => asset(query?.assetId, query?.hostAssetId, body?.unid),
   ["POST " + assets + "/linkedKnowledgeItem"]: ({ body }) => asset(body?.assetIds),
   ["POST " + assets + "/linkedService"]: ({ body }) => asset(body?.assetIds),
@@ -107,16 +114,17 @@ const elsewhere = {
 
 /** The records of these types that a request changes, as `{ type, value, route }`, where `value` is an ID or number. */
 export function changedRecords(args) {
-  const { operation, path } = args;
+  const { operation } = args;
   const named = inPath.get(operation);
+  const value = named && args[named.place ?? "path"]?.[named.param];
   const records = [
-    ...(named && path?.[named.param] !== undefined ? [{ ...named, value: path[named.param] }] : []),
+    ...(value !== undefined ? [{ ...named, value }] : []),
     ...(elsewhere[operation]?.(args) ?? []).map(record => ({ ...record, route: routeById[record.type] }))
   ];
   return records.filter(({ type, value }, index) => records.findIndex(other => other.type === type && other.value === value) === index);
 }
 
-/** The record in the path alone, or undefined for an operation without one, such as a creation. */
+/** The one record that an operation is about, or undefined for an operation without one, such as a creation. */
 export const pathRecord = operation => inPath.get(operation);
 
 /** Whether the body says which records a request changes. */

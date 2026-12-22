@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Response } from "miniflare";
 import { lookup, operations, requestFields } from "../src/catalog.js";
+import { RecordTurns } from "../src/record-turns.js";
 import { isRead, sessions } from "../src/scopes.js";
 import { customSettings, settingTypes } from "../src/settings.js";
 import { organisation } from "./organisation-fixture.js";
@@ -222,6 +223,38 @@ test("changes to one record at the same time wait for each other, by ID or by nu
   assert.deepEqual(mails, []);
 });
 
+test("changes in separate requests also wait for each other", async t => {
+  const { use, headers, sent, on, incident, mails } = await fixture(t);
+  const change = (status, suppressMail) => use(headers, "update_incident",
+    { id: incidentId, body: { processingStatus: { name: status } }, settings: { suppressMail } });
+  const release = Promise.withResolvers();
+  on.answer = async ({ body }) => { if (body?.processingStatus?.name === "One") await release.promise; };
+  const both = [change("One", true)];
+  await until(() => sent.some(({ body }) => body?.processingStatus));
+  both.push(change("Two", false));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(sent.filter(({ method }) => method === "GET").length, 1);
+  release.resolve();
+  await Promise.all(both);
+  const steps = sent.map(({ body }) => body ? body.processingStatus?.name ?? body.optionalFields2.boolean1 : "read");
+  assert.deepEqual(steps, ["read", true, "One", false, "read", "Two"]);
+  assert.equal(incident.optionalFields2.boolean1, false);
+  assert.equal(mails.length, 1);
+});
+
+test("a turn that never ended doesn't last", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turns = new RecordTurns();
+  await turns.takeTurn([{ type: "incident", value: "I 1" }]);
+  await turns.takeTurn([{ type: "incident", value: "I 2" }]);
+  let taken = false;
+  const next = turns.takeTurn([{ type: "incident", value: "i1" }]).then(() => { taken = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(taken, false);
+  t.mock.timers.tick(90_000);
+  await next;
+});
+
 test("agents have to choose where an admin says so, whichever tool they use", async t => {
   const { run, told, requests } = await fixture(t, [
     { ...mail, choose: "fields", fields: "processingStatus, closed" },
@@ -313,8 +346,29 @@ test("every kind of record can be changed with a setting, in the way TOPdesk tak
     ["GET", "assetmgmt/assets/" + id], ["POST", "assetmgmt/assets/" + id, { "weight-in-kg": "2" }],
     ["PATCH", "assetmgmt/assets/templateId/t/" + id, { name: "x" }], ["POST", "assetmgmt/assets/" + id, { "weight-in-kg": "1.5" }]
   ]);
+  // The first request checks the version that the client has, because after it there's a new one.
+  await run("call", { operation: "POST /tas/api/assetmgmt/assets/{assetId}", path: { assetId: id }, body: { name: "y", "@etag": "V1" }, settings: { weight: 2 } });
+  assert.deepEqual(requests().slice(1), [
+    ["POST", "assetmgmt/assets/" + id, { "weight-in-kg": "2", "@etag": "V1" }], ["POST", "assetmgmt/assets/" + id, { name: "y" }],
+    ["POST", "assetmgmt/assets/" + id, { "weight-in-kg": "1.5" }]
+  ]);
+  // A row of a grid is an asset too.
+  await run("call", { operation: "POST /tas/api/assetmgmt/assets/gridFieldAsset", query: { assetId: id, hostAssetId: "host" }, body: { name: "z" }, settings: { weight: 2 } });
+  assert.deepEqual(requests(), [
+    ["GET", "assetmgmt/assets/" + id], ["POST", "assetmgmt/assets/" + id, { "weight-in-kg": "2" }],
+    ["POST", "assetmgmt/assets/gridFieldAsset", { name: "z" }], ["POST", "assetmgmt/assets/" + id, { "weight-in-kg": "1.5" }]
+  ]);
   await run("call", { operation: "POST /tas/api/assetmgmt/assets", body: { type_id: "t" }, settings: { weight: 2 } });
   assert.deepEqual(requests().map(([method, , body]) => [method, body]), [["POST", { type_id: "t", "weight-in-kg": "2" }], ["POST", { "weight-in-kg": null }]]);
+});
+
+test("a JSON Patch that only compares a field doesn't change it, so it needs no choice", async t => {
+  const { run, records } = await fixture(t, [{ ...mail, type: "change", name: "why", kind: "text", choose: "fields", fields: "status" }]);
+  records.set("C 1", { id: incidentId });
+  const patch = body => run("call", { operation: "PATCH /tas/api/operatorChanges/{identifier}", path: { identifier: "C 1" }, body });
+  const isOpen = { op: "test", path: "/status", value: "open" };
+  assert.equal((await patch([isOpen, { op: "replace", path: "/briefDescription", value: "x" }])).ok, true);
+  assert.match(await patch([isOpen, { op: "replace", path: "/status", value: "closed" }]), /Choose a value in settings first for why/);
 });
 
 test("a dry run shows every request of the change and sends none", async t => {

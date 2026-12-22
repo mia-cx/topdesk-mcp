@@ -1,5 +1,6 @@
 import { lookup, requestFields, schemaFields } from "./catalog.js";
-import { normalize } from "./incidents.js";
+import { Fault } from "./fault.js";
+import { RecordTurns } from "./record-turns.js";
 import { changedRecords, namesInBody, pathRecord, recordTypes, routeById, writes } from "./setting-routes.js";
 
 /** A custom field's kind, by the name TOPdesk gives its fields: `boolean1`, `memo3` and so on. */
@@ -59,6 +60,21 @@ function sent(write, setting, value) {
   return setting.kind === "searchlist" && asText ? value.id ?? value.name : value;
 }
 
+/**
+ * Splits off what makes a change depend on the version of the record that the client has: an asset's `@etag`
+ * or an If-Match header. The first request has to carry it, because that one already gives the record a new version.
+ */
+function splitVersion({ body, headers, ...change }) {
+  const isMatch = ([name]) => name.toLowerCase() === "if-match";
+  const given = Object.entries(headers ?? {});
+  const hasTag = Boolean(body) && !Array.isArray(body) && Object.hasOwn(body, "@etag");
+  const { "@etag": tag, ...rest } = hasTag ? body : {};
+  return {
+    version: { body: hasTag ? { "@etag": tag } : {}, headers: Object.fromEntries(given.filter(isMatch)) },
+    change: { ...change, body: hasTag ? rest : body, ...(headers && { headers: Object.fromEntries(given.filter(entry => !isMatch(entry))) }) }
+  };
+}
+
 /** `body` with each `[setting, value]` in its field. */
 function withValues(write, body, chosen) {
   if (!chosen.length) return body;
@@ -84,9 +100,12 @@ function withValues(write, body, chosen) {
 const isJson = (body, contentType) => (body === undefined || Boolean(body && typeof body === "object")) &&
   (contentType === undefined || /^[^;]*[/+]json\s*(;|$)/i.test(contentType));
 
+/** The steps of a JSON Patch that change something. A test only compares. */
+const patchChanges = body => (Array.isArray(body) ? body : []).filter(step => step?.op !== "test");
+
 /** The names of the top-level fields that a body changes. */
 const changedFields = (write, body) => write.patch
-  ? (Array.isArray(body) ? body : []).map(change => String(change?.path).split("/")[1])
+  ? patchChanges(body).map(change => String(change?.path).split("/")[1])
   : Object.keys(body && typeof body === "object" ? body : {});
 
 /** Whether the body itself already writes the setting's field. */
@@ -94,7 +113,7 @@ function writesField(write, body, setting) {
   if (write.type === "asset") return Object.hasOwn(body ?? {}, setting.field);
   const tab = tabName(write, setting);
   if (!write.patch) return Object.hasOwn(body?.[tab] ?? {}, fieldName(setting));
-  return Array.isArray(body) && body.some(change => ["/" + tab, "/" + tab + "/" + fieldName(setting)].includes(change?.path));
+  return patchChanges(body).some(change => ["/" + tab, "/" + tab + "/" + fieldName(setting)].includes(change?.path));
 }
 
 /** The setting's value in a record that TOPdesk returned: null when empty, undefined when the record doesn't show the field. */
@@ -147,9 +166,10 @@ const requirement = ({ choose, fields }) =>
  * can carry it, without a word to the agent.
  *
  * A change with a value that TOPdesk only gets for the moment goes on when the client is gone, so that the
- * record gets its own value back. The hosted server keeps the request alive for it with `keepAlive`.
+ * record gets its own value back. The hosted server keeps the request alive for it with `keepAlive`. Changes to
+ * one record take `turns`, which that server shares between requests.
  */
-export function customSettings(defined = [], keepAlive = () => {}) {
+export function customSettings(defined = [], { keepAlive = () => {}, turns = new RecordTurns() } = {}) {
   const parameters = defined.filter(({ behaviour }) => behaviour === "keep" || behaviour === "change");
   const fixed = defined.filter(({ behaviour }) => behaviour === "fill");
   const blocks = defined.filter(({ behaviour }) => behaviour === "block");
@@ -232,25 +252,14 @@ export function customSettings(defined = [], keepAlive = () => {}) {
     }
   }
 
-  const turns = new Set();
-  /**
-   * Runs `work` after the earlier changes to any of the same records, which would otherwise see each other's
-   * temporary values. A record can be named by ID or by number, so those wait for each other too.
-   */
+  /** Runs `work` after the earlier changes to any of the same records, see `RecordTurns`. */
   async function inTurn(records, work) {
-    const keys = records.map(({ type, value }) => ({ type, value: normalize(value), byId: /^[0-9a-f]{32}$/.test(normalize(value)) }));
-    const overlaps = turn => turn.keys.some(other => keys.some(({ type, value, byId }) =>
-      other.type === type && (other.byId !== byId || other.value === value)));
-    const earlier = [...turns].filter(overlaps);
-    const { promise, resolve } = Promise.withResolvers();
-    const turn = { keys, done: promise };
-    turns.add(turn);
+    const id = await turns.takeTurn(records.map(({ type, value }) => ({ type, value: String(value) })));
     try {
-      await Promise.all(earlier.map(({ done }) => done));
       return await work();
     } finally {
-      turns.delete(turn);
-      resolve();
+      // The change is done, so its answer counts. The turn also ends by itself.
+      await Promise.resolve(turns.endTurn(id)).catch(error => console.error(new Fault("Ending a turn failed", { cause: error })));
     }
   }
 
@@ -348,7 +357,10 @@ export function customSettings(defined = [], keepAlive = () => {}) {
       signal?.throwIfAborted();
       // From here on nothing is cut off, because a request that was may still have changed the record.
       const failed = "The change wasn't sent, because " + names(before) + " couldn't be set first.";
-      const set = await call(updateOf(record, differing)).catch(async error => {
+      const { version, change } = splitVersion(main);
+      const first = updateOf(record, differing);
+      const versioned = Array.isArray(first.body) ? first : { ...first, body: { ...first.body, ...version.body } };
+      const set = await call({ ...versioned, headers: version.headers }).catch(async error => {
         throw new Error(joined(failed, error.message, await putBack(record, before)), { cause: error });
       });
       if (!set.ok) {
@@ -357,7 +369,7 @@ export function customSettings(defined = [], keepAlive = () => {}) {
       let result;
       try {
         signal?.throwIfAborted();
-        result = await call(main);
+        result = await call(change);
       } catch (error) {
         const problem = await putBack(record, before);
         throw problem ? new Error(joined(error.message, problem), { cause: error }) : error;
