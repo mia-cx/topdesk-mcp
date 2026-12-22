@@ -1,5 +1,6 @@
 import { error, redirect, type RequestEvent } from "@sveltejs/kit";
 import { orgStore, storageReady } from "../../worker-connections.js";
+import { copiedAccount, copiedDirectory } from "../../workos-copy.js";
 import { authReady, getMembership, userSession } from "../../workos.js";
 
 type Env = Record<string, any>;
@@ -32,6 +33,12 @@ export type Method = {
   knowledge: boolean;
 };
 
+export type Account = { email: string | null; memberships: Membership[] };
+export type Directory = {
+  members: { id: string; userId: string; role: Role; email: string }[];
+  invitations: { id: string; email: string }[];
+};
+
 /** The platform env when WorkOS sign-in and storage are configured, else null. */
 export function dashboardEnv(event: RequestEvent): Env | null {
   const env = event.platform?.env ?? {};
@@ -45,6 +52,37 @@ export async function signedIn(event: RequestEvent) {
   const session = await userSession(event.request, env);
   if (!session) redirect(303, "/auth/login");
   return { env, user: session.user as string };
+}
+
+const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
+  event.platform?.ctx.waitUntil(promise);
+
+/** The signed-in user's email and memberships, from the copy. Asked once per request. */
+export async function account(event: RequestEvent): Promise<Account> {
+  const { env, user } = await signedIn(event);
+  return (event.locals.account ??= copiedAccount(env, waitUntil(event), user));
+}
+
+/** The people in the route's organisation, from the copy. Check that the visitor is one of them first. */
+export function directory(event: RequestEvent): Promise<Directory> {
+  return copiedDirectory(
+    event.platform?.env,
+    waitUntil(event),
+    event.params.org,
+  );
+}
+
+/** The email address of someone who may have left the organisation, from the copy. */
+export async function emailOf(
+  event: RequestEvent,
+  userId: string,
+): Promise<string> {
+  const { email }: Account = await copiedAccount(
+    event.platform?.env,
+    waitUntil(event),
+    userId,
+  );
+  return email ?? userId;
 }
 
 /** Like `signedIn`, for form actions: rejects cross-site posts and expired sessions. */
@@ -84,7 +122,7 @@ export function audit(
   return orgStore(env, orgId).recordAudit([{ userId, action, ...about }]);
 }
 
-/** The user's membership in the route's organisation; 404 for everyone else. */
+/** The user's membership in the route's organisation, asked from WorkOS itself; 404 for everyone else. */
 export async function membership(
   env: Env,
   user: string,

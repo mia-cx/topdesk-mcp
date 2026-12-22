@@ -11,7 +11,7 @@
     Users,
   } from "@lucide/svelte";
   import { afterNavigate } from "$app/navigation";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
@@ -65,11 +65,12 @@
         ]
       : [],
   );
+  // The page that was clicked counts at once, while it's still loading.
+  let path = $derived((navigating.to?.url ?? page.url).pathname);
   const isActive = (href: string) =>
     href.split("/").length === 3
-      ? page.url.pathname === href ||
-        page.url.pathname.startsWith(href + "/environments")
-      : page.url.pathname.startsWith(href);
+      ? path === href || path.startsWith(href + "/environments")
+      : path.startsWith(href);
 </script>
 
 <Sidebar.Root>

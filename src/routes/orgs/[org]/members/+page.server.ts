@@ -2,14 +2,16 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import {
   adminMembership,
   audit,
+  directory,
+  emailOf,
   formActor,
   signedIn,
   type Membership,
 } from "$lib/server/dashboard";
 import { orgStore } from "../../../../worker-connections.js";
+import { forget } from "../../../../workos-copy.js";
 import {
   deleteMembership,
-  getUser,
   listInvitations,
   listOrgMemberships,
   revokeInvitation,
@@ -23,31 +25,15 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
-  const { env, user } = await signedIn(event);
-  const orgId = event.params.org;
-  const [memberships, invitations]: [
-    Membership[],
-    { id: string; email: string }[],
-  ] = await Promise.all([
-    listOrgMemberships(env, orgId),
-    isAdmin ? listInvitations(env, orgId) : [],
-  ]);
-  const members = await Promise.all(
-    memberships.map(async ({ id, user_id, role }) => ({
-      id,
-      role,
-      email: await emailOf(env, user_id),
-      isYou: user_id === user,
-    })),
-  );
+  const { user } = await signedIn(event);
+  const { members, invitations } = await directory(event);
   return {
-    members: members.sort((a, b) => a.email.localeCompare(b.email)),
-    invitations: invitations.map(({ id, email }) => ({ id, email })),
+    members: members
+      .map(({ userId, ...member }) => ({ ...member, isYou: userId === user }))
+      .sort((a, b) => a.email.localeCompare(b.email)),
+    invitations: isAdmin ? invitations : [],
   };
 };
-
-const emailOf = async (env: Record<string, any>, userId: string) =>
-  ((await getUser(env, userId))?.email as string | undefined) ?? userId;
 
 /** Finds a member of this organisation by membership ID; the last admin can't be removed or demoted. */
 async function otherMember(
@@ -77,6 +63,7 @@ export const actions = {
       return fail(400, { message: "Enter a valid email address." });
     if (!roles.includes(role)) return fail(400, { message: "Choose a role." });
     await sendInvitation(env, orgId, email, user, role);
+    await forget(env, orgId);
     await audit(env, orgId, user, "Invited a member", {
       target: email,
       detail: role,
@@ -94,6 +81,7 @@ export const actions = {
     if (!invitation)
       return fail(404, { message: "This invite is no longer pending." });
     await revokeInvitation(env, invitation.id);
+    await forget(env, orgId);
     await audit(env, orgId, user, "Revoked an invite", {
       target: invitation.email,
     });
@@ -114,8 +102,9 @@ export const actions = {
         message: "An organisation needs at least one admin.",
       });
     await updateMembershipRole(env, target.id, role);
+    await forget(env, orgId, target.user_id);
     await audit(env, orgId, user, "Changed a member's role", {
-      target: await emailOf(env, target.user_id),
+      target: await emailOf(event, target.user_id),
       detail: role,
     });
     back(orgId);
@@ -137,9 +126,10 @@ export const actions = {
     const store = orgStore(env, orgId);
     await store.removeMember(target.user_id);
     await deleteMembership(env, target.id);
+    await forget(env, orgId, target.user_id);
     await store.removeMember(target.user_id, true);
     await audit(env, orgId, user, "Removed a member", {
-      target: await emailOf(env, target.user_id),
+      target: await emailOf(event, target.user_id),
     });
     if (target.user_id === user) redirect(303, "/orgs");
     back(orgId);

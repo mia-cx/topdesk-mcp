@@ -25,7 +25,7 @@ async function workosRequest(env, path, { method = "GET", body, allowMissing = f
 }
 
 async function list(env, path, filters) {
-  const params = new URLSearchParams(filters);
+  const params = new URLSearchParams({ ...filters, limit: "100" });
   const data = [];
   do {
     const page = await workosRequest(env, path + "?" + params);
@@ -96,6 +96,11 @@ export async function getUser(env, userId) {
   } catch {
     return null;
   }
+}
+
+/** Everyone in an organisation, each with an `id` and `email`. */
+export function listOrgUsers(env, organizationId) {
+  return list(env, "user_management/users", { organization_id: organizationId });
 }
 
 export function sendInvitation(env, organizationId, email, inviterUserId, role) {
@@ -181,7 +186,7 @@ export async function finishSignIn(request, env, params) {
     user: user.id, email: typeof user.email === "string" ? user.email.toLowerCase() : null
   }, 3600));
   const returnTo = flow.returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/orgs";
-  return { status: 303, cookies, returnTo };
+  return { status: 303, cookies, returnTo, user: user.id };
 }
 
 export async function userSession(request, env) {

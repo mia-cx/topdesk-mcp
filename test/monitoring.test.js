@@ -29,7 +29,7 @@ test("a client gets a code for a fault, and only the message when it can do some
 test("Sentry gets faults and timings, but nothing about tickets, people or credentials", async t => {
   const envelopes = [];
   const traced = [];
-  const { bo, org, workos, page, addEnvironment, connect, use } = await organisation(t, async (request, url) => {
+  const { bo, stranger, org, workos, page, addEnvironment, connect, use } = await organisation(t, async (request, url) => {
     if (url.hostname === "o1.ingest.de.sentry.io") {
       envelopes.push(await request.text());
       return Response.json({});
@@ -48,7 +48,7 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
   // The error page shows a code that finds the report, also when the same thing breaks again.
   const codes = [];
   for (let time = 0; time < 2; time++) {
-    const { status, html } = await page(org + "/members?q=private-search", bo);
+    const { status, html } = await page(org + "/members?q=private-search", stranger);
     assert.equal(status, 500);
     codes.push(html.match(/\b[0-9a-f]{32}\b/)[0]);
   }
@@ -79,7 +79,7 @@ test("Sentry gets faults and timings, but nothing about tickets, people or crede
 
 test("a report says what was going on, in names and numbers only", async t => {
   const reports = [];
-  const { bo, org, workos, page, addEnvironment, connect, use } = await organisation(t, async (request, url) => {
+  const { bo, stranger, org, workos, page, addEnvironment, connect, use } = await organisation(t, async (request, url) => {
     if (url.hostname === "o1.ingest.de.sentry.io") {
       reports.push(...(await request.text()).split("\n").filter(line => line.includes('"exception"')).map(line => JSON.parse(line)));
       return Response.json({});
@@ -118,7 +118,7 @@ test("a report says what was going on, in names and numbers only", async t => {
   assert.match(contexts.connection.scopes, /assets\.read/);
 
   workos.failing = true;
-  const dashboard = await report(() => page(org + "/members?/private-search", bo));
+  const dashboard = await report(() => page(org + "/members?/private-search", stranger));
   assert.equal(dashboard.tags.organisation, orgId);
   assert.deepEqual(dashboard.contexts.page, { route: "/orgs/[org]/members" });
 });
@@ -133,7 +133,7 @@ test("what TOPdesk puts in a header or a language only reaches Sentry in a known
 test("with zero data retention an organisation has no audit log and nothing reaches Sentry", async t => {
   const envelopes = [];
   let held;
-  const { ada, bo, org, workos, post, page, addEnvironment, connect, refresh, use } = await organisation(t, async (request, url) => {
+  const { ada, bo, stranger, org, workos, post, page, addEnvironment, connect, refresh, use } = await organisation(t, async (request, url) => {
     if (url.hostname === "o1.ingest.de.sentry.io") {
       envelopes.push(await request.text());
       return Response.json({});
@@ -159,7 +159,7 @@ test("with zero data retention an organisation has no audit log and nothing reac
     }
     await post(environment.tenantPath + "?/knowledge", ada, { search: "on" });
     workos.failing = true;
-    const { status, html } = await page(org + "/members", ada);
+    const { status, html } = await page(org + "/members", stranger);
     workos.failing = false;
     assert.equal(status, 500);
     // Timings are sent half a second after a request.

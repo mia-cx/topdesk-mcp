@@ -6,6 +6,7 @@ import {
   deleteOrganization,
   orgId,
 } from "../../workos.js";
+import { forget } from "../../workos-copy.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const maxNameLength = 100;
@@ -36,6 +37,7 @@ export const actions = {
       await deleteOrganization(env, organisation.id);
       throw cause;
     }
+    await forget(env, user);
     redirect(303, "/orgs/" + organisation.id);
   },
 } satisfies Actions;

@@ -4,11 +4,12 @@ import { fakeWorkos, origin, startWorker } from "./worker-fixture.js";
 
 export const users = {
   ada: { id: "user_ADA", email: "ada@example.com" },
-  bo: { id: "user_BO", email: "bo@example.com" }
+  bo: { id: "user_BO", email: "bo@example.com" },
+  stranger: { id: "user_STRANGER", email: "stranger@example.com" }
 };
 
 /**
- * An organisation where Ada is admin and Bo a member. `addEnvironment` adds a shared sign-in method, for
+ * An organisation where Ada is admin and Bo a member. The `stranger` is signed in but in no organisation. `addEnvironment` adds a shared sign-in method, for
  * acme.topdesk.net unless `url` says otherwise, that can read and write tasks or has the `scopes` given.
  * `tenantPath` is the page of the environment it belongs to. `connect` signs an MCP client in to it through the approval screen. A
  * user-delegated environment first needs `connectTopdesk`. `topdesk(request, url)` answers for TOPdesk.
@@ -20,10 +21,11 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   const worker = startWorker(t, workos, topdesk, extraEnv);
   const { post, page, request, cookie, signIn } = worker;
   const { session: ada } = await signIn("ada");
-  const { session: bo } = await signIn("bo");
   const org = (await post("/orgs", ada, { name: "Acme" })).headers.get("location");
   await post(org + "/members?/invite", ada, { email: users.bo.email, role: "member" });
   const membership = workos.accept(users.bo.email);
+  const { session: bo } = await signIn("bo");
+  const { session: stranger } = await signIn("stranger");
   const addEnvironment = async ({ scopes = ["tasks.read", "tasks.write"], ...fields }) => {
     const { host } = new URL(fields.url ?? "https://acme.topdesk.net");
     const saved = await post(org + "/environments/new?/save&environment=" + host, ada, [
@@ -101,5 +103,5 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   };
   const bearer = ({ access_token }) => tools({ Authorization: "Bearer " + access_token });
   const use = async (headers, name, args) => (await (await rpc(headers, "tools/call", { name, arguments: args })).json()).result;
-  return { request, cookie, exchange, runtime: worker.runtime, rpc, use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
+  return { request, cookie, exchange, runtime: worker.runtime, rpc, use, ada, bo, stranger, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
 }
