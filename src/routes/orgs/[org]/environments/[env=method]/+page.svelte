@@ -18,8 +18,12 @@
 
   let { data, form }: PageProps = $props();
   let base = $derived("/orgs/" + data.organisation.id);
+  let environment = $derived(
+    data.environment ??
+      (form && "environment" in form ? form.environment : null),
+  );
   let back = $derived(
-    data.environment ? base + "/environments/" + data.environment.host : base,
+    environment ? base + "/environments/" + environment.host : base,
   );
   let fields = $derived(form?.fields);
   // An environment has one user-delegated integration at most.
@@ -29,7 +33,7 @@
       data.method?.mode ??
       (hasDelegated ? "application" : "delegated"),
   );
-  let url = $derived(fields?.url ?? data.environment?.url ?? "");
+  let url = $derived(fields?.url ?? environment?.url ?? "");
   let id = $derived(fields?.id ?? data.method?.id ?? "");
   // A saved secret only works for the URL, mode and ID it was entered with.
   let saved = $derived(
@@ -93,7 +97,7 @@
 <PageHeader
   title={data.method
     ? data.method.label
-    : data.environment
+    : environment
       ? "Add sign-in method"
       : "Add environment"}
 />
@@ -125,15 +129,18 @@
       <Card.Content>
         <form
           method="POST"
-          action="?/save"
+          action={"?/save" +
+            (environment && !data.method
+              ? "&environment=" + environment.host
+              : "")}
           autocomplete="off"
           class="grid gap-6"
         >
-          {#if data.environment}
-            <input type="hidden" name="url" value={data.environment.url} />
+          {#if environment}
+            <input type="hidden" name="url" value={environment.url} />
             <p class="text-sm">
               For
-              <span class="font-medium break-all">{data.environment.host}</span>
+              <span class="font-medium break-all">{environment.host}</span>
             </p>
           {:else}
             <div class="grid gap-2">
@@ -254,7 +261,7 @@
             <Button type="submit">
               {data.method
                 ? "Save changes"
-                : data.environment
+                : environment
                   ? "Add sign-in method"
                   : "Add environment"}
             </Button>

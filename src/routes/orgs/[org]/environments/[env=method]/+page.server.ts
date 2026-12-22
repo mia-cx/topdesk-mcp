@@ -11,6 +11,7 @@ import {
 import { knownScopes } from "../../../../../scopes.js";
 import {
   environmentId,
+  isShared,
   methodName,
   modes,
   orgStore,
@@ -138,10 +139,29 @@ export const actions = {
       mode: fields.mode,
       id: fields.id.trim(),
     };
-    const result = await orgStore(env, orgId).saveMethod(
-      method?.envId ?? null,
-      { ...saved, scopes, everyone: fields.everyone, secret },
-    );
+    const store = orgStore(env, orgId);
+    // Someone who adds a new environment may not know that it's there already, and that everyone gets this method too.
+    if (
+      !method &&
+      isShared(fields.mode) &&
+      fields.everyone &&
+      event.url.searchParams.get("environment") !== url.host
+    ) {
+      const methods: Method[] = await store.listMethods();
+      if (methods.some(({ host }) => host === url.host))
+        return fail(409, {
+          fields: { ...fields, everyone: false },
+          environment: { url: url.origin, host: url.host },
+          message:
+            "This environment already exists, so this adds a sign-in method to it. Enter the secret again and choose who gets access.",
+        });
+    }
+    const result = await store.saveMethod(method?.envId ?? null, {
+      ...saved,
+      scopes,
+      everyone: fields.everyone,
+      secret,
+    });
     if (result.error === "duplicate")
       return fail(409, {
         fields,

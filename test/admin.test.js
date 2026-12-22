@@ -65,8 +65,9 @@ test("anyone can run organisations with members, roles and shared environments",
   const envPath = acme + "/environments/" + token.split(".")[1];
   // An environment can have several sign-in methods, told apart by name.
   const tenantPath = acme + "/environments/acme.topdesk.net";
-  assert.equal(await status(post(acme + "/environments/new?/save", ada, environment)), 409);
-  assert.match(await (await post(acme + "/environments/new?/save", ada, { ...environment, name: "Triage bot" })).text(),
+  const add = acme + "/environments/new?/save&environment=acme.topdesk.net";
+  assert.equal(await status(post(add, ada, environment)), 409);
+  assert.match(await (await post(add, ada, { ...environment, name: "Triage bot" })).text(),
     /MCP token for Triage bot/);
   assert.match((await page(tenantPath, ada)).html, />\s*Triage bot\s*</);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...environment, name: "x".repeat(101) })), 400);

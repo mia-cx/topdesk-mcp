@@ -177,9 +177,11 @@ export class TopdeskConnectionStore {
         .filter(record => record.envId !== id && record.url === config.url);
       const moved = !previous || previous.url !== config.url || previous.mode !== config.mode;
       if (moved && !isShared(config.mode) && siblings.some(({ mode }) => mode === config.mode)) return { error: "delegated" };
-      // Members and admins tell methods apart by label, so two in one environment can't share one.
+      // Members and admins tell methods apart by label, so two in one environment can't share one. Some already
+      // did when environments were combined, and those can still be saved as they are.
       const label = methodName(config).toLowerCase();
-      if (siblings.some(record => methodName(record).toLowerCase() === label)) return { error: "duplicate" };
+      const renamed = moved || methodName(previous).toLowerCase() !== label;
+      if (renamed && siblings.some(record => methodName(record).toLowerCase() === label)) return { error: "duplicate" };
       const keepsKnowledge = previous?.knowledge && isShared(config.mode) && previous.url === config.url &&
         config.scopes.includes(knowledgeScope);
       const kept = { knowledge: keepsKnowledge ? previous.knowledge : undefined };
@@ -204,14 +206,24 @@ export class TopdeskConnectionStore {
     return result;
   }
 
-  async removeMethod(envId) {
-    const knowledge = await this.ctx.storage.transaction(async storage => {
-      const record = await storage.get(envKey(envId));
-      await storage.delete(envKey(envId));
-      await this.#deleteUserTokens(storage, owner => owner.startsWith(envId + ":"));
-      return record?.knowledge;
+  removeMethod(envId) {
+    return this.#removeMethods(record => record.envId === envId);
+  }
+
+  /** Removes every sign-in method for this host. */
+  removeEnvironment(host) {
+    return this.#removeMethods(record => hostOf(record) === host);
+  }
+
+  /** Removes the methods that match, with their TOPdesk sign-ins and API tokens: all of them or, when it fails, none. */
+  async #removeMethods(matches) {
+    const removed = await this.ctx.storage.transaction(async storage => {
+      const records = [...(await storage.list({ prefix: "env:" })).values()].filter(matches);
+      await this.#deleteKeys(storage, records.map(({ envId }) => envKey(envId)));
+      await this.#deleteUserTokens(storage, owner => records.some(({ envId }) => owner.startsWith(envId + ":")));
+      return records;
     });
-    if (knowledge) await this.#eraseKnowledge(knowledge);
+    for (const { knowledge } of removed) if (knowledge) await this.#eraseKnowledge(knowledge);
   }
 
   /**

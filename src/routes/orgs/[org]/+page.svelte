@@ -105,6 +105,11 @@
               </Table.Cell>
               <Table.Cell class="whitespace-normal text-muted-foreground">
                 {#each own as environment (environment.envId)}
+                  {#if environment.name}
+                    <span class="block text-foreground">
+                      {environment.name}
+                    </span>
+                  {/if}
                   {#if !environment.usable}
                     No access
                   {:else if environment.connected}
@@ -119,7 +124,7 @@
                       size="sm"
                       variant="link"
                       class="flex px-0"
-                      aria-label={"Add API token for " + host}
+                      aria-label={"Add API token for " + environment.label}
                       onclick={() => tokenDialog.show(environment)}
                     >
                       Add API token
@@ -135,7 +140,12 @@
               </Table.Cell>
               <Table.Cell>
                 {#each own as environment (environment.envId)}
-                  <div class="flex justify-end gap-1">
+                  <div class="flex items-center justify-end gap-1">
+                    {#if environment.name}
+                      <span class="text-muted-foreground">
+                        {environment.name}
+                      </span>
+                    {/if}
                     {#if environment.usable && !environment.connected}
                       <form method="POST" action="?/connect">
                         <input

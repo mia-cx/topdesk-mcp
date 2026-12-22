@@ -25,12 +25,13 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   await post(org + "/members?/invite", ada, { email: users.bo.email, role: "member" });
   const membership = workos.accept(users.bo.email);
   const addEnvironment = async ({ scopes = ["tasks.read", "tasks.write"], ...fields }) => {
-    const saved = await post(org + "/environments/new?/save", ada, [
+    const { host } = new URL(fields.url ?? "https://acme.topdesk.net");
+    const saved = await post(org + "/environments/new?/save&environment=" + host, ada, [
       ...Object.entries({ url: "https://acme.topdesk.net", mode: "application", id: "app", secret: "secret", ...fields }),
       ...scopes.map(scope => ["scopes", scope])
     ]);
     const [, envId, secret] = (await saved.text()).match(/org_\w+\.(env_[a-f0-9]{24})\.([\w-]{43})/);
-    return { path: org + "/environments/" + envId, tenantPath: org + "/environments/" + new URL(fields.url ?? "https://acme.topdesk.net").host, envId, token: [org.slice("/orgs/".length), envId, secret].join(".") };
+    return { path: org + "/environments/" + envId, tenantPath: org + "/environments/" + host, envId, token: [org.slice("/orgs/".length), envId, secret].join(".") };
   };
   /** Signs a member in to TOPdesk for a user-delegated environment, with `code` as TOPdesk's authorization code. */
   const connectTopdesk = async (session, { envId }, code) => {

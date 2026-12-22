@@ -45,9 +45,20 @@ test("sign-in methods for the same TOPdesk are one environment", async t => {
   assert.equal((await addOwn({ url: "https://acme-test.topdesk.net" })).status, 303);
   assert.equal((await post(robot.path + "?/save", ada, { ...own, name: "Robot" })).status, 409);
 
+  // Whoever adds an environment that's there already is told so, before everyone gets access to a shared method.
+  const robot2 = { ...own, mode: "application", name: "Second robot", scopes: "tasks.read" };
+  const told = await post(org + "/environments/new?/save", ada, robot2);
+  assert.equal(told.status, 409);
+  const form = await told.text();
+  assert.match(form, /action="\?\/save&amp;environment=acme\.topdesk\.net"/);
+  assert.doesNotMatch(form, /name="everyone"[^>]*checked/);
+  const { everyone, ...forNobody } = robot2;
+  assert.equal((await post(org + "/environments/new?/save&environment=acme.topdesk.net", ada, forNobody)).status, 200);
+  assert.doesNotMatch(await overview(bo), /Application integration/);
+
   // Deleting a method leaves the others. Deleting the environment removes them all.
   await post(robot.path + "?/delete", ada, {});
-  assert.doesNotMatch((await page(robot.tenantPath, ada)).html, /Robot/);
+  assert.doesNotMatch((await page(robot.tenantPath, ada)).html, />\s*Robot\s*</);
   assert.equal((await page(org + "/environments/" + envId, ada)).status, 200);
   assert.equal((await post(robot.tenantPath + "?/delete", bo, {})).status, 403);
   await post(robot.tenantPath + "?/delete", ada, {});

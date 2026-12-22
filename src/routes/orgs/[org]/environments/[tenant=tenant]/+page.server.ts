@@ -128,9 +128,8 @@ export const actions = {
     const { env, user } = await actor(event);
     const orgId = event.params.org;
     await adminMembership(env, user, orgId);
-    const store = orgStore(env, orgId);
-    for (const { envId } of await methodsHere(env, event))
-      await store.removeMethod(envId);
+    await methodsHere(env, event);
+    await orgStore(env, orgId).removeEnvironment(event.params.tenant);
     await audit(env, orgId, user, "Deleted an environment", {
       environment: event.params.tenant,
     });

@@ -96,22 +96,23 @@ export const load: PageServerLoad = async (event) => {
   return {
     environments: hosts.map((host) => {
       const here = visible.filter((method) => method.host === host);
+      const own = here.filter(({ mode }) => !isShared(mode));
       return {
         host,
         modes: [...new Set(here.map(({ mode }) => mode))],
         outdated: outdated.get(host) ?? 0,
         /** The methods with which this member works as themselves, normally one. */
-        own: here
-          .filter(({ mode }) => !isShared(mode))
-          .map((method) => ({
-            envId: method.envId,
-            label: host,
-            url: method.url,
-            usable: method.scopes.length > 0,
-            connected: connected.includes(method.envId),
-            takesApiToken: takesApiToken(method),
-            hasApiToken: withToken.includes(method.envId),
-          })),
+        own: own.map((method) => ({
+          envId: method.envId,
+          label: own.length > 1 ? host + " (" + method.label + ")" : host,
+          /** Only when there are several, which can be from before environments were combined. */
+          name: own.length > 1 ? method.label : null,
+          url: method.url,
+          usable: method.scopes.length > 0,
+          connected: connected.includes(method.envId),
+          takesApiToken: takesApiToken(method),
+          hasApiToken: withToken.includes(method.envId),
+        })),
         /** The shared methods this member may use. */
         shared: here
           .filter(({ mode, scopes }) => isShared(mode) && scopes.length)
