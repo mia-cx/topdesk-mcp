@@ -36,6 +36,16 @@ const scrubText = text => text
 /** A page or request name without its query and IDs, so that one page has one name. */
 export const scrubName = name => name?.replace(/[?#].*$/, "").replace(/\/(org|env)_\w+/g, "/:$1");
 
+/**
+ * Stack frames of the Worker only have the path of its file, which becomes a URL that Sentry can look up a
+ * source map by. In the browser they have one already.
+ */
+const scrubFrame = frame => {
+  if (!frame.filename?.endsWith(".js") || /^https?:/.test(frame.filename)) return frame;
+  const file = "app:///" + frame.filename.split("/").at(-1);
+  return { ...frame, filename: file, abs_path: file };
+};
+
 export function scrubEvent(event) {
   const { exception, message, transaction, request, contexts, tags } = event;
   return {
@@ -48,7 +58,11 @@ export function scrubEvent(event) {
     ...(contexts?.trace && { contexts: { trace: pick(contexts.trace, traceFields) } }),
     ...(tags && { tags: pick(tags, ["organisation"]) }),
     ...(exception && {
-      exception: { values: exception.values?.map(value => ({ ...value, value: scrubText(value.value) })) }
+      exception: { values: exception.values?.map(value => ({
+        ...value, value: scrubText(value.value), ...(value.stacktrace && {
+          stacktrace: { ...value.stacktrace, frames: value.stacktrace.frames?.map(scrubFrame) }
+        })
+      })) }
     })
   };
 }
