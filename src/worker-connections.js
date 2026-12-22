@@ -276,10 +276,16 @@ export class TopdeskConnectionStore {
   /**
    * Records an MCP client a member connected, as `{ grantId, clientId, clientName, envId, version,
    * sessionId, issuedAt, expiresAt }`. `expiresAt` is when its newest token expires.
+   * Returns false when the environment changed or is gone, so the client has to start over.
    */
   saveGrant(userId, grant) {
     const now = Date.now();
-    return this.ctx.storage.put(grantKey(userId, grant.grantId), { ...grant, connectedAt: now, usedAt: now });
+    return this.ctx.storage.transaction(async storage => {
+      const [record, closed] = await Promise.all([storage.get(envKey(grant.envId)), storage.get(closedKey)]);
+      if (closed || record?.version !== grant.version) return false;
+      await storage.put(grantKey(userId, grant.grantId), { ...grant, connectedAt: now, usedAt: now });
+      return true;
+    });
   }
 
   renewGrant(userId, grantId, expiresAt) {

@@ -580,6 +580,8 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
 /** A token's claims for `liveGrant`. Tokens from before grants were recorded can't be revoked, so none match. */
 const issuedGrant = claims => ({ ...claims, grantId: claims.grantId ?? "" });
 
+const inactiveGrant = () => oauthError("invalid_grant", "TOPdesk connection is no longer active");
+
 /**
  * Before issuing tokens, confirms with WorkOS that the user is still a member, then checks the
  * grant itself. Returns `{ grant }` or `{ error }` with the OAuth error response.
@@ -593,7 +595,7 @@ async function memberGrant(env, record) {
     return { error: oauthError("server_error", "Failed to verify membership", 502) };
   }
   const grant = await liveGrant(env, record);
-  return grant ? { grant } : { error: oauthError("invalid_grant", "TOPdesk connection is no longer active") };
+  return grant ? { grant } : { error: inactiveGrant() };
 }
 
 export async function handleToken(request, env, url) {
@@ -646,7 +648,7 @@ export async function handleToken(request, env, url) {
     if (error) return error;
     const grantId = randomToken();
     const includeRefresh = client.grantTypes.includes("refresh_token");
-    await orgStore(env, record.orgId).saveGrant(record.userId, {
+    const saved = await orgStore(env, record.orgId).saveGrant(record.userId, {
       grantId,
       clientId: client.clientId,
       clientName: client.clientName,
@@ -656,6 +658,7 @@ export async function handleToken(request, env, url) {
       issuedAt: record.issuedAt,
       expiresAt: Date.now() + (includeRefresh ? refreshTokenMaxAge : accessTokenMaxAge) * 1000
     });
+    if (!saved) return inactiveGrant();
     return issueMcpTokens(env, {
       grantId,
       clientId: client.clientId,
@@ -692,7 +695,8 @@ export async function handleToken(request, env, url) {
     }
     const { grant, error } = await memberGrant(env, issuedGrant(record));
     if (error) return error;
-    await orgStore(env, record.orgId).renewGrant(record.userId, record.grantId, Date.now() + refreshTokenMaxAge * 1000);
+    const expiresAt = Date.now() + refreshTokenMaxAge * 1000;
+    if (!await orgStore(env, record.orgId).renewGrant(record.userId, record.grantId, expiresAt)) return inactiveGrant();
     return issueMcpTokens(env, {
       grantId: record.grantId,
       clientId: client.clientId,
