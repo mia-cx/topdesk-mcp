@@ -14,11 +14,12 @@ import {
   unauthorizedResponse,
   verifyAccessToken
 } from "./oauth.js";
-import { connectionMonitor, monitorObject, monitorWorker } from "./monitoring.js";
+import { connectionMonitor, monitorObject, monitorWorker, stopReports } from "./monitoring.js";
 import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { ZeroRetention } from "./zero-retention.js";
 
 /**
  * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
@@ -27,22 +28,38 @@ import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, T
 class ConnectionObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.store = new TopdeskConnectionStore(ctx, env);
+    this.retention = new ZeroRetention(ctx);
+    this.store = new TopdeskConnectionStore(ctx, env, this.retention);
     this.reads = new ReadCache();
-    this.audit = new AuditLog(ctx);
+    this.audit = new AuditLog(ctx, this.retention);
     this.knowledge = new KnowledgeIndex(ctx, env);
+    ctx.blockConcurrencyWhile(() => this.retention.loadZeroRetention());
+  }
+
+  /** Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. */
+  async changeZeroRetention(on) {
+    await this.store.setIndexRetention(on);
+    await this.retention.setZeroRetention(on);
+    if (on) this.audit.clearAudit();
   }
 
   async alarm() {
+    if (this.retention.on) stopReports();
     if (!await this.knowledge.continueKnowledge()) await this.audit.purgeAudit();
   }
 }
 
-// Expose every store, cache, log and index method over Durable Object RPC.
-for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex })) {
+// Expose every method of these parts over Durable Object RPC.
+const parts = {
+  store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention
+};
+for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
-    ConnectionObject.prototype[name] = function (...args) { return this[part][name](...args); };
+    ConnectionObject.prototype[name] = function (...args) {
+      if (this.retention.on) stopReports();
+      return this[part][name](...args);
+    };
   }
 }
 
@@ -134,7 +151,9 @@ async function route(request, env, ctx) {
     ({ config, actor, knowledge } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    ({ config, actor, knowledge } = await storedConnection(env, token) ?? {});
+    let zeroRetention;
+    ({ config, actor, knowledge, zeroRetention } = await storedConnection(env, token) ?? {});
+    if (zeroRetention) stopReports();
     if (!config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
     }

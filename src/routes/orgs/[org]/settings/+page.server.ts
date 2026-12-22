@@ -49,6 +49,17 @@ export const actions = {
     }
     redirect(303, "/orgs/" + orgId + "/settings");
   },
+  zeroRetention: async (event) => {
+    const { env, user, orgId, field } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    const on = field("retention") === "zero";
+    const store = orgStore(env, orgId);
+    if (on !== (await store.zeroRetention())) {
+      await store.changeZeroRetention(on);
+      if (!on) await audit(env, orgId, user, "Turned off zero data retention");
+    }
+    redirect(303, "/orgs/" + orgId + "/settings");
+  },
   delete: async (event) => {
     const { env, user, orgId } = await formActor(event);
     await adminMembership(env, user, orgId);

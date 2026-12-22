@@ -8,5 +8,6 @@ export const load: LayoutServerLoad = async (event) => {
   return {
     organisation: { id: event.params.org, name: member.organization_name },
     isAdmin: member.role === "admin",
+    zeroRetention: event.locals.zeroRetention ?? false,
   };
 };

@@ -36,7 +36,8 @@ export function knowledgeIndex(env, name) {
 
 /**
  * Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk client `config`,
- * the `actor` for the audit log and the name of the `knowledge` index it may search, if any.
+ * the `actor` for the audit log, the name of the `knowledge` index it may search, if any, and whether its
+ * organisation has `zeroRetention`.
  */
 export async function storedConnection(env, token) {
   if (!storageReady(env)) return null;
@@ -47,7 +48,8 @@ export async function storedConnection(env, token) {
   return credentials && {
     config: clientConfig(credentials),
     actor: { orgId: organizationId, envId, environment: credentials.label, client: "Header token" },
-    knowledge: credentials.knowledge
+    knowledge: credentials.knowledge,
+    zeroRetention: credentials.zeroRetention
   };
 }
 
@@ -105,9 +107,11 @@ const usedAtPrecisionMs = 3600_000;
  * revoke theirs.
  */
 export class TopdeskConnectionStore {
-  constructor(ctx, env) {
+  /** `retention` says whether the organisation has zero data retention, see `ZeroRetention`. */
+  constructor(ctx, env, retention) {
     this.ctx = ctx;
     this.env = env;
+    this.retention = retention;
   }
 
   /**
@@ -219,8 +223,18 @@ export class TopdeskConnectionStore {
       await storage.put(envKey(envId), { ...record, knowledge });
       return knowledge;
     });
-    if (name) await knowledgeIndex(this.env, name).startKnowledge(organizationId, envId);
-    return Boolean(name);
+    if (!name) return false;
+    const index = knowledgeIndex(this.env, name);
+    await index.setZeroRetention(this.retention.on);
+    await index.startKnowledge(organizationId, envId);
+    return true;
+  }
+
+  /** Passes zero data retention on to the organisation's search indexes. */
+  async setIndexRetention(on) {
+    const records = await this.ctx.storage.list({ prefix: "env:" });
+    await Promise.all([...records.values()].filter(({ knowledge }) => knowledge)
+      .map(({ knowledge }) => knowledgeIndex(this.env, knowledge).setZeroRetention(on)));
   }
 
   /** Turns knowledge search off and deletes its index. Returns whether it was on. */
@@ -271,7 +285,7 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge }`.
+   * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge, zeroRetention }`.
    * With a `userId`, only what that member may use, and null when that is nothing. `knowledge` names the
    * tenant's knowledge search index when it's on and in scope.
    */
@@ -288,7 +302,7 @@ export class TopdeskConnectionStore {
     const { url, mode, id, version } = record;
     const others = scopes.includes(knowledgeScope) ? [...(await this.ctx.storage.list({ prefix: "env:" })).values()] : [];
     const knowledge = others.find(other => other.knowledge && other.url === url)?.knowledge ?? null;
-    return { envId, label: environmentLabel(record), url, mode, id, secret, version, scopes, knowledge };
+    return { envId, label: environmentLabel(record), url, mode, id, secret, version, scopes, knowledge, zeroRetention: this.retention.on };
   }
 
   async resolveToken(envId, token) {

@@ -32,4 +32,6 @@
 
 **Index**: What **knowledge search** stores about a tenant's **knowledge items** to find them: embeddings, which are numbers that stand for what a text means, and which words occur in which item. It never holds the text.
 
+**Zero data retention**: An **organisation**'s choice to keep no audit log and send nothing about it to Sentry. What MCP needs to work stays stored: **environments**, sign-ins, MCP clients and the **index** of **knowledge search**.
+
 **Shared**: Describes a **mode** where every member acts as the same TOPdesk identity. Shared environments also get a header token for MCP clients without OAuth.
