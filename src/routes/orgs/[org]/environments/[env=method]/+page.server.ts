@@ -3,6 +3,8 @@ import {
   actor,
   adminMembership,
   audit,
+  directory,
+  emailOf,
   formActor,
   signedIn,
   type Membership,
@@ -17,7 +19,7 @@ import {
   orgStore,
   tenantName,
 } from "../../../../../worker-connections.js";
-import { getUser, listOrgMemberships } from "../../../../../workos.js";
+import { listOrgMemberships } from "../../../../../workos.js";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
 const maxCredentialLength = 1024;
@@ -57,20 +59,14 @@ export const load: PageServerLoad = async (event) => {
     others: others.map(({ mode }) => mode),
   };
   if (!method) return { ...place, method, members: [] };
-  const memberships: Membership[] = await listOrgMemberships(
-    env,
-    event.params.org,
-  );
-  const members = await Promise.all(
-    memberships.map(async ({ user_id: userId }) => ({
-      userId,
-      email:
-        ((await getUser(env, userId))?.email as string | undefined) ?? userId,
-      scopes:
-        method.members[userId]?.filter((id) => method.scopes.includes(id)) ??
-        null,
-    })),
-  );
+  const people = await directory(event);
+  const members = people.members.map(({ userId, email }) => ({
+    userId,
+    email,
+    scopes:
+      method.members[userId]?.filter((id) => method.scopes.includes(id)) ??
+      null,
+  }));
   return {
     ...place,
     method,
@@ -252,11 +248,7 @@ export const actions = {
       );
       await audit(env, orgId, user, "Changed a member's access", {
         ...about,
-        target:
-          (((await getUser(env, userId))?.email as string | undefined) ??
-            userId) +
-          " for " +
-          method.label,
+        target: (await emailOf(event, userId)) + " for " + method.label,
         detail:
           access === "default"
             ? "default"

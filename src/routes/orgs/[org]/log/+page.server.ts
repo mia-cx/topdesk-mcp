@@ -1,7 +1,6 @@
 import { error } from "@sveltejs/kit";
-import { signedIn } from "$lib/server/dashboard";
+import { directory, emailOf, signedIn } from "$lib/server/dashboard";
 import { orgStore } from "../../../../worker-connections.js";
-import { getUser } from "../../../../workos.js";
 import type { PageServerLoad } from "./$types";
 
 type Entry = {
@@ -52,14 +51,13 @@ export const load: PageServerLoad = async (event) => {
     before,
     reads,
   });
-  const userIds = [...new Set(entries.map(({ userId }) => userId))];
-  const emails = new Map(
-    await Promise.all(
-      userIds.map(
-        async (id) =>
-          [id, id && ((await getUser(env, id))?.email ?? id)] as const,
-      ),
-    ),
+  const { members } = await directory(event);
+  const emails = new Map(members.map(({ userId, email }) => [userId, email]));
+  const former = new Set(
+    entries.map(({ userId }) => userId).filter((id) => id && !emails.has(id)),
+  );
+  await Promise.all(
+    [...former].map(async (id) => emails.set(id!, await emailOf(event, id!))),
   );
   return {
     reads,
@@ -68,7 +66,7 @@ export const load: PageServerLoad = async (event) => {
     paged: before !== null,
     entries: entries.map((entry) => ({
       ...entry,
-      who: (emails.get(entry.userId) as string | null) ?? null,
+      who: (entry.userId && emails.get(entry.userId)) || null,
       result: result(entry),
     })),
   };

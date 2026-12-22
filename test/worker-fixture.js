@@ -28,6 +28,7 @@ export function fakeWorkos(users) {
   };
 
   async function handle(request, url) {
+    this.asked++;
     if (this.failing) return new Response(null, { status: 500 });
     const { method } = request;
     if (url.pathname === "/user_management/authenticate") {
@@ -75,6 +76,10 @@ export function fakeWorkos(users) {
         .every(key => !url.searchParams.has(key) || url.searchParams.get(key) === member[key]));
       return Response.json({ data, list_metadata: {} });
     }
+    if (resource === "users" && !recordId) {
+      const inside = [...memberships.values()].filter(member => member.organization_id === url.searchParams.get("organization_id"));
+      return Response.json({ data: Object.values(users).filter(({ id }) => inside.some(member => member.user_id === id)), list_metadata: {} });
+    }
     if (resource === "users") return Response.json(Object.values(users).find(user => user.id === recordId));
     if (resource === "invitations") {
       if (action === "revoke") {
@@ -93,6 +98,8 @@ export function fakeWorkos(users) {
   }
 
   return {
+    /** How many requests WorkOS got. */
+    asked: 0,
     /** Set to make every WorkOS request fail. */
     failing: false,
     /** Set to make WorkOS refuse to delete memberships. */

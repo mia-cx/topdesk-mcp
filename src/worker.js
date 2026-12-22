@@ -20,11 +20,13 @@ import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { WorkosCopy } from "./workos-copy.js";
 import { ZeroRetention } from "./zero-retention.js";
 
 /**
  * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
  * caches its reads. One per organisation and tenant, from `knowledgeIndex`, holds its semantic search index.
+ * One per user and one per organisation keep a copy of what WorkOS says about them, see `WorkosCopy`.
  */
 class ConnectionObject extends DurableObject {
   constructor(ctx, env) {
@@ -34,6 +36,7 @@ class ConnectionObject extends DurableObject {
     this.reads = new ReadCache();
     this.audit = new AuditLog(ctx, this.retention);
     this.knowledge = new KnowledgeIndex(ctx, env);
+    this.workos = new WorkosCopy(ctx);
     ctx.blockConcurrencyWhile(() => Promise.all([this.retention.loadZeroRetention(), this.knowledge.loadKnowledge()]));
   }
 
@@ -50,7 +53,8 @@ class ConnectionObject extends DurableObject {
 
   async alarm() {
     await prepareReports(this);
-    if (!await this.knowledge.continueKnowledge()) await this.audit.purgeAudit();
+    if (await this.knowledge.continueKnowledge() || await this.workos.expireWorkos()) return;
+    await this.audit.purgeAudit();
   }
 }
 
@@ -63,7 +67,8 @@ async function prepareReports({ knowledge, retention }) {
 
 // Expose every method of these parts over Durable Object RPC.
 const parts = {
-  store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention
+  store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention,
+  workos: WorkosCopy
 };
 for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {

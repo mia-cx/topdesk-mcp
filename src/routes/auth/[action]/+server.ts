@@ -4,6 +4,7 @@ import {
   signOut,
   startSignIn,
 } from "../../../workos.js";
+import { copyAtSignIn } from "../../../workos-copy.js";
 import { storageReady } from "../../../worker-connections.js";
 import type { RequestHandler } from "./$types";
 
@@ -41,13 +42,20 @@ export const GET: RequestHandler = async ({
     const { location, cookie } = await startSignIn(env, next);
     return response(303, null, location, [cookie]);
   }
-  const { status, cookies, returnTo } = await finishSignIn(
+  const { status, cookies, returnTo, user } = await finishSignIn(
     request,
     env,
     url.searchParams,
   );
-  if (status === 303)
+  if (status === 303) {
+    // The page they go to needs this copy. Without it that page asks WorkOS itself.
+    await copyAtSignIn(
+      env,
+      (promise: Promise<unknown>) => platform?.ctx.waitUntil(promise),
+      user,
+    ).catch(() => {});
     return response(status, null, returnTo ?? "/orgs", cookies);
+  }
   return response(
     status,
     status === 403

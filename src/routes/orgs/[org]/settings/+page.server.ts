@@ -5,12 +5,24 @@ import {
   audit,
   formActor,
   signedIn,
+  type Membership,
 } from "$lib/server/dashboard";
 import { orgStore } from "../../../../worker-connections.js";
-import { deleteOrganization, renameOrganization } from "../../../../workos.js";
+import { forget } from "../../../../workos-copy.js";
+import {
+  deleteOrganization,
+  listOrgMemberships,
+  renameOrganization,
+} from "../../../../workos.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const maxNameLength = 100;
+
+/** The IDs of the organisation's members, whose copies name it. */
+async function memberIds(env: Record<string, any>, orgId: string) {
+  const memberships: Membership[] = await listOrgMemberships(env, orgId);
+  return memberships.map(({ user_id }) => user_id);
+}
 
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
@@ -30,6 +42,7 @@ export const actions = {
         message: `Enter a name of up to ${maxNameLength} characters.`,
       });
     await renameOrganization(env, orgId, name);
+    await forget(env, ...(await memberIds(env, orgId)));
     await audit(env, orgId, user, "Renamed the organisation", { target: name });
     redirect(303, "/orgs/" + orgId + "/settings");
   },
@@ -66,6 +79,7 @@ export const actions = {
     // Close storage so nothing can be saved or used, delete in WorkOS, then erase.
     // If WorkOS refuses, reopen: the organisation keeps its environments.
     const store = orgStore(env, orgId);
+    const members = await memberIds(env, orgId);
     await store.close();
     try {
       await deleteOrganization(env, orgId);
@@ -74,6 +88,7 @@ export const actions = {
       throw cause;
     }
     await store.removeAll();
+    await forget(env, orgId, ...members);
     redirect(303, "/orgs");
   },
 } satisfies Actions;

@@ -25,7 +25,9 @@
   <ul>
     <li>
       Your account: your email address and name, and which organisations you
-      belong to or are invited to. WorkOS stores these to handle sign-in.
+      belong to or are invited to. WorkOS stores these to handle sign-in. This
+      service keeps a copy for up to a day after you last used it, so that pages
+      open quickly.
     </li>
     <li>
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client
