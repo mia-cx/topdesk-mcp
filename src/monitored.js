@@ -1,10 +1,10 @@
 import { lookup } from "./catalog.js";
 
-function isKnown(operation) {
+function details(operation) {
   try {
-    return Boolean(lookup(operation));
+    return lookup(operation);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -15,19 +15,32 @@ function isKnown(operation) {
 const isFault = error => error?.constructor !== Error && !["ZodError", "AbortError"].includes(error?.name);
 
 /**
- * Wraps `call` to time each TOPdesk operation and report faults. `monitor` has `time(name, run)` and
- * `report(error)`, which returns a code to find the report by, or null. The client gets that code too.
+ * Wraps `call` to time each TOPdesk operation and report faults. `monitor` has `time(name, run)`,
+ * `done({ operation, outcome, milliseconds })`, which hears how each call went, and `report(error, call)`,
+ * which returns a code to find the report by, or null. The client gets that code too.
  */
 export function monitored(call, monitor) {
-  async function run(args, signal) {
+  async function run(args, signal, operation, parameters) {
+    const started = Date.now();
+    const done = outcome => monitor.done({ operation, outcome, milliseconds: Date.now() - started });
     try {
-      return await call(args, signal);
+      const result = await call(args, signal);
+      done((result.status ?? "dry run") + (result.headers?.age ? " from cache" : ""));
+      return result;
     } catch (error) {
-      const code = isFault(error) && monitor.report(error);
+      const code = isFault(error) && monitor.report(error, {
+        operation, milliseconds: Date.now() - started, parameters, dryRun: Boolean(args.dryRun)
+      });
+      done(code ? "fault" : "refused");
       throw code ? new Error(error.message + " (error code " + code + ")") : error;
     }
   }
-  const timed = (args, signal) =>
-    monitor.time(isKnown(args.operation) ? args.operation : "Unknown operation", () => run(args, signal));
+  const timed = (args, signal) => {
+    const known = details(args.operation);
+    const operation = known ? args.operation : "Unknown operation";
+    // Only the names that TOPdesk documents. The values can say what someone was looking for.
+    const parameters = known?.parameters?.map(({ name }) => name).filter(name => Object.hasOwn(args.query ?? {}, name));
+    return monitor.time(operation, () => run(args, signal, operation, parameters));
+  };
   return call.recall ? Object.assign(timed, { recall: call.recall }) : timed;
 }

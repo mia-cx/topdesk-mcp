@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createClient } from "./client.js";
+import { Fault } from "./fault.js";
 import { contentFields, knowledgeList, knowledgeRead, modifiedFields } from "./knowledge.js";
 import { embeddingTexts, textParts, words } from "./knowledge-text.js";
 import { clientConfig, orgStore } from "./worker-connections.js";
@@ -272,7 +273,12 @@ export class KnowledgeIndex {
     } catch (error) {
       if (!current()) return true;
       // What an admin can solve is on the environment's page.
-      if (!error.shown && !error.refused) console.error("Knowledge index failed: " + error.message);
+      if (!error.shown && !error.refused) {
+        const { kind, start, size, todo } = state.pass ?? {};
+        console.error(new Fault("Knowledge index failed", {
+          cause: error, pass: kind ?? "single item", language: todo?.[0], start, size, failures: state.failures
+        }));
+      }
       this.#client = null;
       state.failures++;
       state.failure = error.shown ? error.message : error.refused ? refusedCredentials : "TOPdesk didn't answer.";
@@ -295,11 +301,8 @@ export class KnowledgeIndex {
   async searchKnowledge(query) {
     const state = await this.ctx.storage.get(stateKey);
     if (!state) return null;
-    const [vector] = await this.#embed([query]).catch(error => {
-      // Words still work without the model.
-      console.error("Knowledge search by meaning failed: " + error.message);
-      return [];
-    });
+    // Words still work without the model, and `#embed` has reported what went wrong.
+    const [vector] = await this.#embed([query]).catch(() => []);
     const items = this.#load();
     const newest = this.#newest(items.values());
     const byMeaning = ranking((vector ? this.#byMeaning(items, vector) : [])
@@ -531,13 +534,15 @@ export class KnowledgeIndex {
 
   async #embed(text) {
     let data;
+    let cause;
     try {
       ({ data } = await this.env.AI.run(model, { text }));
     } catch (error) {
-      console.error("Embedding failed: " + error.message);
+      cause = error;
     }
-    if (data?.length !== text.length) throw problem("The model that indexes knowledge items didn't answer.");
-    return data;
+    if (data?.length === text.length) return data;
+    console.error(new Fault("Embedding failed", { cause, texts: text.length }));
+    throw problem("The model that indexes knowledge items didn't answer.");
   }
 
   #load() {

@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { Fault } from "./fault.js";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 import { apiTokenScopes, knowledgeScope, readScopes, scopeSetting } from "./scopes.js";
 import { orgId } from "./workos.js";
@@ -47,7 +48,7 @@ export async function storedConnection(env, token) {
   const credentials = await orgStore(env, organizationId).resolveToken(envId, secret);
   return credentials && {
     config: clientConfig(credentials),
-    actor: { orgId: organizationId, envId, environment: credentials.label, client: "Header token" },
+    actor: { orgId: organizationId, envId, mode: credentials.mode, environment: credentials.label, client: "Header token" },
     knowledge: credentials.knowledge,
     zeroRetention: credentials.zeroRetention
   };
@@ -232,7 +233,7 @@ export class TopdeskConnectionStore {
     const records = await this.ctx.storage.list({ prefix: "env:" });
     await Promise.all([...records.values()].filter(({ knowledge }) => knowledge).map(({ knowledge }) =>
       knowledgeIndex(this.env, knowledge).forgetFound()
-        .catch(error => console.error("Couldn't delete the counts of a knowledge index: " + error.message))));
+        .catch(error => console.error(new Fault("Couldn't delete the counts of a knowledge index", { cause: error })))));
   }
 
   /** Turns knowledge search off and deletes its index. Returns whether it was on. */
@@ -258,7 +259,7 @@ export class TopdeskConnectionStore {
     try {
       await knowledgeIndex(this.env, name).eraseKnowledge();
     } catch (error) {
-      console.error("Couldn't erase a knowledge index: " + error.message);
+      console.error(new Fault("Couldn't erase a knowledge index", { cause: error }));
     }
   }
 

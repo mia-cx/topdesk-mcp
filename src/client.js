@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lookup } from "./catalog.js";
-import { encode, decode, TopdeskFault } from "./body.js";
+import { encode, decode } from "./body.js";
+import { Fault, TopdeskFault } from "./fault.js";
 import { incidentList, incidentLookup, incidentRead, unlinkedIncident, writtenIncident } from "./incidents.js";
 import { connectionAccess, isRead, sessions } from "./scopes.js";
 
@@ -201,12 +202,20 @@ export function createClient(env, send = fetch, cache = null) {
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
     };
     // The connection can fail or time out before the answer starts, and also halfway through it.
-    const received = answer => answer.catch(cause => {
+    const received = (answer, details) => answer.catch(cause => {
       signal.throwIfAborted();
-      if (cause.tooLarge || cause instanceof TopdeskFault) throw cause;
-      throw new TopdeskFault(cause.name === "TimeoutError" ? "TOPdesk didn't answer within 20 seconds." : "Couldn't reach TOPdesk.", { cause });
+      if (cause.tooLarge) throw cause;
+      const fault = cause instanceof TopdeskFault ? cause : new TopdeskFault(cause.name === "TimeoutError"
+        ? "TOPdesk didn't answer within 20 seconds." : "Couldn't reach TOPdesk.", { cause });
+      // The request can be another one than the caller asked for, such as a sign-in.
+      Object.assign(fault.details, details, { request: operation });
+      throw fault;
     });
-    const response = await received(send(url, init));
+    const response = await received(send(url, init), { step: "waiting for an answer" });
+    const reading = {
+      step: "reading the answer", status: response.status,
+      contentType: response.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
+    };
     const unchanged = method === "GET" && response.status === 304 && headers.has("if-none-match");
     const result = { status: response.status, ok: response.ok || unchanged, headers: {} };
     for (const name of responseHeaders) {
@@ -216,7 +225,7 @@ export function createClient(env, send = fetch, cache = null) {
     if (sessions.has(operation)) {
       result.headers = {};
       if (response.ok && (token || login)) {
-        const data = await received(decode(response));
+        const data = await received(decode(response), reading);
         if (token && typeof data?.access_token === "string" && data.access_token) {
           const lifetime = data.expires_in ?? 900;
           if (!Number.isSafeInteger(lifetime) || lifetime <= 0) throw new Error("Invalid OAuth token lifetime");
@@ -244,7 +253,7 @@ export function createClient(env, send = fetch, cache = null) {
         result.data = consent && result.ok ? { browserUrl: url.href } : null;
       }
     } else {
-      result.data = await received(decode(response, input.binary));
+      result.data = await received(decode(response, input.binary), reading);
       if (response.status === 403) result.note = forbiddenNote;
       if (response.status === 401 && apiToken) result.note = refusedTokenNote;
     }
@@ -255,7 +264,7 @@ export function createClient(env, send = fetch, cache = null) {
     try {
       return await step();
     } catch (error) {
-      console.error("TOPdesk read cache failed: " + error.message);
+      console.error(new Fault("TOPdesk read cache failed", { cause: error }));
     }
   }
 

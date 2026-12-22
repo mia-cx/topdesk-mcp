@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as Sentry from "@sentry/cloudflare";
 import { dataCollection, scrubEvent, scrubName, scrubSpan } from "./lib/scrub.js";
 
@@ -24,7 +25,7 @@ const options = env => ({
   // TOPdesk and WorkOS don't get Sentry's trace headers.
   tracePropagationTargets: [],
   maxBreadcrumbs: 0,
-  beforeSend: event => event.tags?.[silentTag] ? null : scrubEvent(event),
+  beforeSend: (event, hint) => event.tags?.[silentTag] ? null : scrubEvent(event, hint),
   beforeSendSpan: scrubSpan
 });
 
@@ -56,11 +57,39 @@ export function stopReports() {
 /** Whether faults in what's running now reach Sentry, so that a code can be given for them. */
 export const isReporting = () => Sentry.isEnabled() && !Sentry.getIsolationScope().getScopeData().tags[silentTag];
 
-/** What `monitored` needs, for one MCP request. `actor` is null for direct TOPdesk credentials. */
-export function connectionMonitor(actor) {
-  if (actor) Sentry.setTag("organisation", actor.orgId);
+/** Labels the reports of what's running now with the organisation it's for. */
+export const reportFor = orgId => Sentry.getIsolationScope().setTag("organisation", orgId);
+
+// Anyone can register a client under any name, so only these are sent as they are.
+const knownClients = ["Claude", "ChatGPT", "Copilot", "Cursor", "Visual Studio Code", "Windsurf", "Zed", "Gemini", "MCP Inspector"];
+const clientName = name => name && (knownClients.find(known => name.includes(known)) ?? "Other");
+
+const maxEarlier = 20;
+
+/**
+ * What `monitored` needs, for one MCP request. Its reports say how the client is connected and what it did
+ * before. `actor` is null for direct TOPdesk credentials, and `config` is the TOPdesk client config.
+ */
+export function connectionMonitor(actor, config, knowledgeSearch) {
+  const scope = Sentry.getIsolationScope();
+  // Calls from a script come in from its own isolate, where Sentry doesn't know this request.
+  const inRequest = AsyncLocalStorage.snapshot();
+  const earlier = [];
+  if (actor) reportFor(actor.orgId);
+  scope.setTags({ connection: actor ? actor.userId ? "MCP sign-in" : "Header token" : "Own credentials", mode: actor?.mode });
+  scope.setContext("connection", {
+    environment: actor?.envId, client: actor?.userId && clientName(actor.client), scopes: config?.TOPDESK_SCOPES,
+    apiToken: Boolean(actor?.mode === "delegated" && config.TOPDESK_API_KEY), knowledgeSearch
+  });
   return {
-    time: (name, run) => Sentry.startSpan({ name, op: "topdesk" }, run),
-    report: error => isReporting() ? Sentry.captureException(error) : null
+    tool: name => scope.setTag("tool", name),
+    time: (name, run) => inRequest(() => Sentry.startSpan({ name, op: "topdesk" }, run)),
+    done({ operation, outcome, milliseconds }) {
+      earlier.push(operation + ": " + outcome + " in " + milliseconds + " ms");
+      if (earlier.length > maxEarlier) earlier.shift();
+    },
+    report: (error, { operation, ...call }) => isReporting()
+      ? Sentry.captureException(error, { tags: { operation }, contexts: { call: { ...call, earlier: [...earlier] } } })
+      : null
   };
 }

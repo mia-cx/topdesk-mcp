@@ -88,8 +88,9 @@
     <li>WorkOS handles sign-in, organisations and invites.</li>
     <li>
       Sentry receives reports when something breaks, and how long requests take,
-      in the EU. They name the page or kind of request and your organisation's
-      ID, never what a ticket says, what you searched for or who you are. An
+      in the EU. They name the page or kind of request, the MCP client, how the
+      environment is set up, and your organisation's and environment's IDs,
+      never what a ticket says, what you searched for or who you are. An
       organisation with zero data retention isn't in them.
     </li>
   </ul>

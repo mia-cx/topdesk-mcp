@@ -25,11 +25,16 @@ Sentry.init({
   integrations: (defaults) =>
     defaults.filter(({ name }) => integrations.includes(name)),
   maxBreadcrumbs: 0,
-  beforeSend: (event) =>
-    isSilent() ? null : (scrubEvent(event) as Sentry.ErrorEvent),
+  beforeSend: (event, hint) =>
+    isSilent() ? null : (scrubEvent(event, hint) as Sentry.ErrorEvent),
 });
 
 export const handleError: HandleClientError = ({ error, status, message }) =>
   status < 500 || !Sentry.isEnabled() || isSilent()
     ? { message }
-    : { message, code: Sentry.captureException(error) };
+    : {
+        message,
+        code: Sentry.captureException(error, {
+          contexts: { page: { route: page.route.id } },
+        }),
+      };

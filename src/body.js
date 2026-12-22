@@ -1,3 +1,5 @@
+import { TopdeskFault } from "./fault.js";
+
 function bytes(base64) {
   if (typeof base64 !== "string" || !/^[a-zA-Z0-9+/]*={0,2}$/.test(base64) || base64.length % 4 !== 0) {
     throw new Error("Expected padded base64 file data");
@@ -39,11 +41,6 @@ export function encode(body, media, headers) {
   return bytes(body?.base64);
 }
 
-/** TOPdesk couldn't be reached, didn't answer in time or sent something unreadable. */
-export class TopdeskFault extends Error {
-  name = "TopdeskFault";
-}
-
 export async function decode(response, binary = false) {
   if (!response.body) return null;
   const chunks = [];
@@ -63,7 +60,7 @@ export async function decode(response, binary = false) {
     try {
       return JSON.parse(data.toString());
     } catch {
-      throw new TopdeskFault("Invalid JSON from TOPdesk (HTTP " + response.status + ")");
+      throw new TopdeskFault("Invalid JSON from TOPdesk (HTTP " + response.status + ")", { bytes: size });
     }
   }
   if (type.startsWith("text/") || type.endsWith("xml")) return data.toString();
