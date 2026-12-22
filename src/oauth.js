@@ -369,7 +369,8 @@ export async function validateAuthorizeRequest(env, url) {
 /**
  * Issues a one-time code for the chosen environment, bound to the credential version the user
  * approved and, when delegated, to the TOPdesk session connected at approval. `grant.checkedAt`
- * is when membership was read, so a removal after that check still revokes the grant.
+ * is when membership was read, so a removal after that check still revokes the grant. `grant.also` lists
+ * the `{ envId, version }` of shared methods that the client may act as too.
  */
 export async function issueAuthorizationCode(env, flow, userId, grant) {
   const code = randomToken();
@@ -386,6 +387,7 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
     envId: grant.envId,
     version: grant.version,
     sessionId: grant.sessionId,
+    also: grant.also,
     issuedAt: grant.checkedAt
   });
   await codeStore(env, codeHash).saveOAuthCode(sealedRecord, expiresAt);
@@ -574,7 +576,8 @@ async function issueMcpTokens(env, { clientId, scope, resource, includeRefresh, 
  * credential version and, when delegated, the member's TOPdesk session is live (refreshing it if
  * needed). A code being exchanged has no `grantId` yet; every token must have one.
  * Returns the TOPdesk client config, the session the grant is bound to, the actor for the audit log, the
- * name of the knowledge index it may search and whether the organisation has zero data retention, or null.
+ * name of the knowledge index it may search, whether the organisation has zero data retention and the
+ * `others` it may act as, each with a `name`, `config` and `actor`, or null.
  */
 async function liveGrant(env, { orgId, envId, userId, version, issuedAt, sessionId = null, grantId = null }) {
   if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
@@ -583,8 +586,10 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   const { knowledge, zeroRetention } = credentials;
   if (zeroRetention) stopReports();
   else reportFor(orgId);
-  const actor = { orgId, envId, userId, mode: credentials.mode, environment: credentials.label, client: credentials.client };
-  if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor, knowledge, zeroRetention };
+  const actorFor = ({ envId, mode, label }) => ({ orgId, envId, userId, mode, environment: label, client: credentials.client });
+  const actor = actorFor(credentials);
+  const others = credentials.others.map(other => ({ name: other.name, config: clientConfig(other), actor: actorFor(other) }));
+  if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor, knowledge, zeroRetention, others };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;
   const apiToken = apiTokenScopes(credentials.mode, credentials.scopes).length
@@ -595,7 +600,8 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
     sessionId: userToken.sessionId,
     actor,
     knowledge,
-    zeroRetention
+    zeroRetention,
+    others
   };
 }
 
@@ -677,12 +683,14 @@ export async function handleToken(request, env, url) {
       envId: record.envId,
       version: record.version,
       sessionId: grant.sessionId,
+      also: record.also ?? [],
       issuedAt: record.issuedAt,
       expiresAt: Date.now() + (includeRefresh ? refreshTokenMaxAge : accessTokenMaxAge) * 1000
     });
     if (!saved) return inactiveGrant();
     await orgStore(env, record.orgId).recordAudit([{
-      userId: record.userId, action: "Connected an MCP client", environment: grant.actor.environment, target: client.clientName
+      userId: record.userId, action: "Connected an MCP client", environment: grant.actor.environment, target: client.clientName,
+      detail: saved.also.length ? "also as " + saved.also.join(", ") : null
     }]);
     return issueMcpTokens(env, {
       grantId,
@@ -781,7 +789,7 @@ async function liveUserTopdeskToken(env, orgId, credentials, userId, expectedSes
   return refreshUserTopdeskToken(store, credentials, userId, userToken);
 }
 
-/** The TOPdesk client `config`, audit log `actor`, `knowledge` index name and `zeroRetention` behind an MCP access token, or null. */
+/** What `liveGrant` returns for the grant behind an MCP access token, or null. */
 export async function verifyAccessToken(env, authorizationHeader) {
   if (!storageReady(env) || typeof authorizationHeader !== "string") return null;
   const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());

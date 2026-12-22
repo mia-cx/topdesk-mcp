@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Ellipsis, Plus } from "@lucide/svelte";
+  import HostName from "$lib/components/HostName.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import { Badge } from "$lib/components/ui/badge/index.js";
@@ -22,11 +23,6 @@
   );
   let tokenDialog: ApiTokenDialog;
 </script>
-
-<!-- A narrow screen breaks the host before its domain, not in the middle of a word. -->
-{#snippet name(host: string)}
-  {host.split(".")[0]}<wbr />{host.slice(host.indexOf("."))}
-{/snippet}
 
 <PageHeader title="Environments">
   {#if data.isAdmin}
@@ -80,10 +76,10 @@
               <Table.Cell class="font-medium break-words whitespace-normal">
                 {#if data.isAdmin}
                   <a href={link} class="hover:underline">
-                    {@render name(host)}
+                    <HostName {host} />
                   </a>
                 {:else}
-                  {@render name(host)}
+                  <HostName {host} />
                 {/if}
                 {#if outdated}
                   <a

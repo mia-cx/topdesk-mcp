@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import HostName from "$lib/components/HostName.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import type { PageProps } from "./$types";
@@ -9,6 +10,7 @@
   let ready = $derived(
     data.environments.find(({ key }) => key === chosen)?.ready ?? true,
   );
+  const access = (writes: boolean) => (writes ? "Read and write" : "Read only");
   let problem = $derived(
     form?.message ??
       (data.topdeskStatus === "denied"
@@ -44,32 +46,58 @@
           <fieldset class="grid gap-2">
             <legend class="sr-only">TOPdesk environment</legend>
             {#each data.environments as env (env.key)}
-              <label
-                class="flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm hover:bg-muted has-checked:border-primary"
+              <div
+                class="rounded-lg border text-sm has-[input[type=radio]:checked]:border-primary"
               >
-                <input
-                  type="radio"
-                  name="environment"
-                  value={env.key}
-                  checked={env.key === data.selected}
-                  onchange={() => (chosen = env.key)}
-                  required
-                  class="accent-primary"
-                />
-                <span class="grid min-w-0 flex-1">
-                  <span class="font-medium break-all">{env.host}</span>
-                  <span class="break-words text-muted-foreground">
-                    {env.organisation}{env.as ? " · as " + env.as : ""}
+                <label
+                  class="flex cursor-pointer items-center gap-3 rounded-lg p-3 hover:bg-muted"
+                >
+                  <input
+                    type="radio"
+                    name="environment"
+                    value={env.key}
+                    checked={env.key === data.selected}
+                    onchange={() => (chosen = env.key)}
+                    required
+                    class="accent-primary"
+                  />
+                  <span class="grid min-w-0 flex-1">
+                    <span class="font-medium break-words">
+                      <HostName host={env.host} />
+                    </span>
+                    <span class="break-words text-muted-foreground">
+                      {env.organisation}{env.as ? " · as " + env.as : ""}
+                    </span>
                   </span>
-                </span>
-                <span class="shrink-0 text-xs text-muted-foreground">
-                  {#if !env.ready}
-                    Not connected yet
-                  {:else}
-                    {env.writes ? "Read and write" : "Read only"}
-                  {/if}
-                </span>
-              </label>
+                  <span class="shrink-0 text-xs text-muted-foreground">
+                    {#if !env.ready}
+                      Not connected yet
+                    {:else}
+                      {access(env.writes)}
+                    {/if}
+                  </span>
+                </label>
+                {#if env.key === chosen && env.ready}
+                  {#each env.also as other (other.key)}
+                    <label
+                      class="flex cursor-pointer items-center gap-3 rounded-lg p-3 pt-2 hover:bg-muted"
+                    >
+                      <input
+                        type="checkbox"
+                        name="also"
+                        value={other.key}
+                        class="accent-primary"
+                      />
+                      <span class="min-w-0 flex-1 break-words">
+                        Also let {data.clientName} act as {other.name}
+                      </span>
+                      <span class="shrink-0 text-xs text-muted-foreground">
+                        {access(other.writes)}
+                      </span>
+                    </label>
+                  {/each}
+                {/if}
+              </div>
             {/each}
           </fieldset>
         </form>

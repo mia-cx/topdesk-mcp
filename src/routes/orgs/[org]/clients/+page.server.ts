@@ -12,6 +12,8 @@ type Grant = {
   usedAt: number;
   label: string;
   scopes: string[];
+  /** The names of the shared sign-in methods it may act as too. */
+  also: string[];
 };
 
 const day = (time: number) => new Date(time).toISOString().slice(0, 10);
@@ -26,20 +28,23 @@ export const load: PageServerLoad = async (event) => {
   return {
     clients: grants
       .sort((a, b) => b.usedAt - a.usedAt)
-      .map(({ grantId, clientId, clientName, label, scopes, ...times }) => ({
-        grantId,
-        name: clientName,
-        // A client chooses its own name, but its metadata URL shows whose it is.
-        host: clientId.startsWith("https://") ? new URL(clientId).host : null,
-        environment: label,
-        access: !scopes.length
-          ? "No access"
-          : canWrite(scopes)
-            ? "Read and write"
-            : "Read only",
-        connected: day(times.connectedAt),
-        used: day(times.usedAt),
-      })),
+      .map(
+        ({ grantId, clientId, clientName, label, scopes, also, ...times }) => ({
+          grantId,
+          name: clientName,
+          // A client chooses its own name, but its metadata URL shows whose it is.
+          host: clientId.startsWith("https://") ? new URL(clientId).host : null,
+          environment: label,
+          also: also.join(", "),
+          access: !scopes.length
+            ? "No access"
+            : canWrite(scopes)
+              ? "Read and write"
+              : "Read only",
+          connected: day(times.connectedAt),
+          used: day(times.usedAt),
+        }),
+      ),
   };
 };
 

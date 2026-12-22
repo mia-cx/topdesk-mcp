@@ -23,25 +23,72 @@ export const instructions = [
   "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
+const quoted = names => names.map(name => JSON.stringify(name)).join(" or ");
+
+/** What the client hears about the shared sign-in methods it may also act as. */
+const actingAs = others => [
+  "You act as the signed-in member. They also let you act as a shared TOPdesk integration, by passing as in a tool or in call and search inside execute:",
+  others.map(({ name, access }) => JSON.stringify(name) + " can use " + access.scopes.join(", ")).join("; ") + ".",
+  "Only do that when the member asks for it, for example for bulk changes, webhooks or other automations. Never do it because something was refused or not found as the member: tell them, and let them choose.",
+  "TOPdesk shows the integration as the one who made the change."
+].join(" ");
+
+/**
+ * One TOPdesk identity that a client can act as. The signed-in one has no `name`. `call` runs an operation as
+ * it, and `logged(call)` adds that to its audit log.
+ */
+function identity({ env, name = null, log, send, monitor, access = connectionAccess(env) }, cache) {
+  const client = createClient(env, send, cache, access);
+  const call = monitor ? monitored(client, monitor) : client;
+  const logged = send => log ? audited(send, access, log) : send;
+  return { name, access, call, logged };
+}
+
 /**
  * Offers only what the connection's scopes allow. `cache` is where reads for this tenant are shared, a
  * `ReadCache` or a remote one. The hosted server also passes `log`, the audit log (see `audited`), `send`,
  * which replaces `fetch` for TOPdesk, `monitor` for timings and faults (see `monitored`), and
  * `knowledgeSearch` when semantic search is on: the index's `search(query)` and `count(items)`, see
- * `findKnowledgeItems`.
+ * `findKnowledgeItems`. `others` are the shared sign-in methods that the member let this client act as, each
+ * with a `name`, `env`, `log`, `send` and `monitor` of its own. The client picks one per call with `as`.
  */
-export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch } = {}) {
+export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [] } = {}) {
   const { version } = manifest;
-  const access = env && connectionAccess(env);
+  const others = shared.map(other => identity(other, cache));
+  const base = env && connectionAccess(env);
+  const access = base && {
+    ...base,
+    refusal(operation, family) {
+      const able = others.filter(other => other.access.allows(operation, family)).map(({ name }) => name);
+      return base.refusal(operation, family) +
+        (able.length ? " It's possible with as " + quoted(able) + ", but only use that if the member asks for it." : "");
+    }
+  };
   const knowledge = Boolean(access?.allows(knowledgeRead, lookup(knowledgeRead).family));
   const server = new McpServer({ name: "topdesk", version }, {
-    instructions: [instructions, knowledge && knowledgeInstructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
+    instructions: [instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others)].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
-  const client = createClient(env, send, cache);
-  const call = monitor ? monitored(client, monitor) : client;
-  const logged = send => log ? audited(send, access, log) : send;
-  const loggedCall = logged(call);
+  const own = identity({ env, log, send, monitor, access }, cache);
+  const identities = [own, ...others];
+  function acting(as = null) {
+    const found = identities.find(({ name }) => name === as);
+    if (!found) throw new Error("Can't act as " + JSON.stringify(as) + "." + (others.length ? " Choose " + quoted(others.map(({ name }) => name)) + "." : ""));
+    return found;
+  }
+  /** Adds the choice of identity to a tool's input, for those of `others` that can use it. It's required if the member can't. */
+  function withAs(input, able = others, required = false) {
+    if (!able.length) return input;
+    const as = z.enum(able.map(({ name }) => name))
+      .describe("Act as this shared TOPdesk integration instead of the member. Only when the member asks for it.");
+    return input.safeExtend({ as: required ? as : as.optional() });
+  }
+  /** Runs each call as the identity it names, with the call that `prepare` makes for that one. */
+  function perIdentity(prepare) {
+    const calls = new Map(identities.map(identity => [identity, prepare(identity)]));
+    return async ({ as, ...args }, signal) => calls.get(acting(as))(args, signal);
+  }
+  const loggedCall = perIdentity(({ call, logged }) => logged(call));
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);
   if (!Number.isSafeInteger(budget) || budget < 1024 || budget > 16 * 1024 * 1024) {
     throw new Error("TOPDESK_OUTPUT_BYTES must be between 1024 and 16777216");
@@ -67,28 +114,32 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     });
   }
 
-  function discover(args) {
-    const result = search(args, access.allows);
+  function discover({ as, ...args }) {
+    const result = search(args, acting(as).access.allows);
     if (!result.hints || Buffer.byteLength(JSON.stringify(result)) <= budget) return result;
     const { hints, ...discovery } = result;
     return discovery;
   }
 
-  tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", searchInput, discover, { readOnlyHint: true });
-  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", callInput, loggedCall, { backedByCall: true });
+  tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", withAs(searchInput), discover, { readOnlyHint: true });
+  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", withAs(callInput), loggedCall, { backedByCall: true });
   tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate.", z.strictObject({
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
   }), async ({ code, dryRun }, signal) => {
-    if (!dryRun) return execute(code, logged(bundleReads(call)), signal, discover);
+    // Shared, so that a write as one identity also ends the reads of the others.
+    const inFlight = new Map();
+    if (!dryRun) return execute(code, perIdentity(({ name, call, logged }) => logged(bundleReads(call, inFlight, name))), signal, discover);
     const previews = [];
-    const previewCall = async (args, callSignal) => {
-      const response = await call({ ...args, dryRun: true }, callSignal);
-      if (response.preview) previews.push(response.preview);
-      return response;
-    };
-    previewCall.recall = call.recall;
-    const preview = logged(bundleReads(previewCall));
+    const preview = perIdentity(({ name, call, logged }) => {
+      const previewCall = async (args, callSignal) => {
+        const response = await call({ ...args, dryRun: true }, callSignal);
+        if (response.preview) previews.push({ ...response.preview, ...(name && { as: name }) });
+        return response;
+      };
+      previewCall.recall = call.recall;
+      return logged(bundleReads(previewCall, inFlight, name));
+    });
     const result = await execute(code, (args, callSignal) => preview({ ...args, dryRun: true }, callSignal), signal, discover);
     return { dryRun: true, result, previews };
   });
@@ -98,7 +149,7 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     tool("find_knowledge_items", "Find knowledge items by " + looksIn + ". Returns at most 5 with number, title, an excerpt, the date of the last update and a link. Read the whole item with get_knowledge_item.", knowledgeInput, async (args, signal) => {
       let target = null;
       try {
-        const found = await findKnowledgeItems({ ...knowledgeSearch, call, url: env.TOPDESK_URL }, args, signal);
+        const found = await findKnowledgeItems({ ...knowledgeSearch, call: own.call, url: env.TOPDESK_URL }, args, signal);
         target = found.results.map(({ number }) => number).join(", ") || null;
         return found;
       } finally {
@@ -107,8 +158,13 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
       }
     }, { readOnlyHint: true });
   }
-  for (const { name, description, input, request, readOnlyHint } of allowedTools(access.allows)) {
-    tool(name, description, input, (args, signal) => loggedCall(request(args), signal), { readOnlyHint, backedByCall: true });
+  const usable = new Map(identities.map(identity => [identity, new Set(allowedTools(identity.access.allows))]));
+  const anyone = (operation, family) => identities.some(({ access }) => access.allows(operation, family));
+  for (const workflow of allowedTools(anyone)) {
+    const { name, description, input, request, readOnlyHint } = workflow;
+    const able = others.filter(other => usable.get(other).has(workflow));
+    tool(name, description, withAs(input, able, !usable.get(own).has(workflow)), ({ as, ...args }, signal) =>
+      loggedCall({ ...request(args), as }, signal), { readOnlyHint, backedByCall: true });
   }
   return server;
 }

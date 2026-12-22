@@ -140,8 +140,8 @@ export function scopeSetting(mode, ids, granted) {
 
 /**
  * What a connection may use. `TOPDESK_SCOPES` lists it as `<area>.<access>` pairs; without it, everything
- * can be read and `TOPDESK_ALLOW_WRITES` turns on the rest. `refusal` explains a refused operation and
- * `summary` tells the client what to expect.
+ * can be read and `TOPDESK_ALLOW_WRITES` turns on the rest. `refusal` explains a refused operation,
+ * `summary` tells the client what to expect, and `scopes` lists the pairs, if they're set.
  *
  * `TOPDESK_API_TOKEN_SCOPES` lists the scopes that a user-delegated connection has only through the
  * member's personal API token, so not at all without one. An operation uses that token
@@ -156,6 +156,7 @@ export function connectionAccess(env) {
     const covers = (scopes, operation, family) =>
       requiredScopes(operation, family).some(needed => needed.every(scope => scopes.includes(scope)));
     return {
+      scopes,
       allows: (operation, family) => covers(scopes, operation, family),
       usesApiToken: (operation, family) => covers(scopes, operation, family) && !covers(withoutToken, operation, family),
       refusal: (operation, family) => covers(chosen, operation, family)
