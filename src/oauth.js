@@ -133,10 +133,6 @@ function clientStore(env, clientId) {
   return env.TOPDESK_CONNECTIONS.getByName("oauth-client:" + clientId);
 }
 
-function codeStore(env, codeHash) {
-  return env.TOPDESK_CONNECTIONS.getByName("oauth-code:" + codeHash);
-}
-
 async function fetchCimdClient(url, clientId) {
   let response;
   try {
@@ -373,7 +369,8 @@ export async function validateAuthorizeRequest(env, url) {
  * the `{ envId, version }` of shared methods that the client may act as too.
  */
 export async function issueAuthorizationCode(env, flow, userId, grant) {
-  const code = randomToken();
+  // It names the organisation, whose storage keeps it.
+  const code = grant.orgId + "." + randomToken();
   const codeHash = base64url(await digest(code));
   const expiresAt = Date.now() + authCodeMaxAge * 1000;
   const sealedRecord = await seal(env.TOPDESK_STORAGE_PASSWORD, "oauth-code:" + codeHash, {
@@ -390,7 +387,7 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
     also: grant.also,
     issuedAt: grant.checkedAt
   });
-  await codeStore(env, codeHash).saveOAuthCode(sealedRecord, expiresAt);
+  await orgStore(env, grant.orgId).saveOAuthCode(codeHash, sealedRecord, expiresAt);
   return code;
 }
 
@@ -451,6 +448,9 @@ async function exchangeTopdeskToken(credentials, params) {
   }
 }
 
+/** Whether WorkOS says the user is in this organisation now, or null when it doesn't answer. */
+const isMember = (env, userId, organizationId) => getMembership(env, userId, organizationId).then(Boolean, () => null);
+
 export async function handleOAuthCallback(request, env, url) {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
   const flow = storageReady(env)
@@ -486,11 +486,8 @@ export async function handleOAuthCallback(request, env, url) {
   // Anyone holding the flow can put text in `error`, and a description can say anything, so only OAuth error codes are logged.
   const errorCode = error => /^[a-z_]{1,64}$/.test(error ?? "") ? error : error ? "unrecognised error" : "";
   if (upstreamError || !upstreamCode) return fail("TOPdesk returned no code", errorCode(upstreamError));
-  try {
-    if (!await getMembership(env, session.user, flow.orgId)) return fail("not a member of the organisation");
-  } catch {
-    return fail("WorkOS membership check failed");
-  }
+  // Checked before anything is saved, while TOPdesk answers.
+  const checking = isMember(env, session.user, flow.orgId);
   const store = orgStore(env, flow.orgId);
   const credentials = await store.credentials(flow.envId, session.user);
   if (credentials?.mode !== "delegated") return fail("environment missing, not user-delegated or no access");
@@ -504,6 +501,8 @@ export async function handleOAuthCallback(request, env, url) {
   if (!ok || typeof data?.access_token !== "string" || !data.access_token) {
     return fail("token exchange", [status, errorCode(data?.error)].filter(Boolean).join(" "));
   }
+  const member = await checking;
+  if (!member) return fail(member === null ? "WorkOS membership check failed" : "not a member of the organisation");
   // Saving checks the version again, so credentials changed mid-exchange discard this session.
   const saved = await store.saveUserToken(flow.envId, session.user, flow.version, {
     sessionId: randomToken(),
@@ -615,13 +614,10 @@ const inactiveGrant = () => oauthError("invalid_grant", "TOPdesk connection is n
  * grant itself. Returns `{ grant }` or `{ error }` with the OAuth error response.
  */
 async function memberGrant(env, record) {
-  try {
-    if (!await getMembership(env, record.userId, record.orgId)) {
-      return { error: oauthError("invalid_grant", "User is no longer a member of this organisation") };
-    }
-  } catch {
-    return { error: oauthError("server_error", "Failed to verify membership", 502) };
-  }
+  // First, because checking the grant can refresh the member's TOPdesk session.
+  const member = await isMember(env, record.userId, record.orgId);
+  if (member === null) return { error: oauthError("server_error", "Failed to verify membership", 502) };
+  if (!member) return { error: oauthError("invalid_grant", "User is no longer a member of this organisation") };
   const grant = await liveGrant(env, record);
   return grant ? { grant } : { error: inactiveGrant() };
 }
@@ -654,7 +650,8 @@ export async function handleToken(request, env, url) {
       return oauthError("invalid_grant", "Invalid code_verifier");
     }
     const codeHash = base64url(await digest(code));
-    const sealed = await codeStore(env, codeHash).consumeOAuthCode();
+    const [organisation] = code.split(".");
+    const sealed = orgIdPattern.test(organisation) && await orgStore(env, organisation).consumeOAuthCode(codeHash);
     if (!sealed) return oauthError("invalid_grant", "Authorization code is invalid or expired");
     const record = await open(env.TOPDESK_STORAGE_PASSWORD, "oauth-code:" + codeHash, sealed);
     if (!record || record.clientId !== client.clientId || record.redirectUri !== redirectUri) {

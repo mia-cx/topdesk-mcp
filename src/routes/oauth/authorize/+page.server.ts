@@ -9,7 +9,7 @@ import {
   topdeskConnectCookieName,
   validateAuthorizeRequest,
 } from "../../../oauth.js";
-import type { Membership } from "$lib/server/dashboard";
+import { account, signedIn } from "$lib/server/dashboard";
 import { stopReports } from "../../../monitoring.js";
 import { canWrite } from "../../../scopes.js";
 import {
@@ -17,12 +17,8 @@ import {
   orgStore,
   storageReady,
 } from "../../../worker-connections.js";
-import {
-  userSession,
-  authReady,
-  listUserMemberships,
-} from "../../../workos.js";
-import type { Actions, PageServerLoad } from "./$types";
+import { userSession, authReady } from "../../../workos.js";
+import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
 const flowCookieOptions = {
   path: "/",
@@ -43,15 +39,17 @@ type OwnMethod = {
 };
 
 /**
- * Every environment the user has access to in their organisations, and how MCP would sign in to it: as
+ * Every environment the user has access to in their organisations, and how MCP would sign in to it. The
+ * memberships are from the copy, because the client's request for tokens checks WorkOS itself. It's as
  * themselves if they can, or else with each shared method they may use, which `as` names. Someone who
  * hasn't connected their TOPdesk account yet isn't `ready`, and connects it before approving.
  * `also` lists the shared methods they may let the client act as too, next to working as themselves.
  * Each `key` includes the credential version, so approving after an admin changed the
  * method fails instead of granting access to credentials the user never saw.
  */
-async function choicesForUser(env: Record<string, unknown>, user: string) {
-  const memberships: Membership[] = await listUserMemberships(env, user);
+async function choicesForUser(event: RequestEvent) {
+  const { env, user } = await signedIn(event);
+  const { memberships } = await account(event);
   const perOrg = await Promise.all(
     memberships.map(async ({ organization_id: orgId, organization_name }) => {
       const store = orgStore(env, orgId);
@@ -142,7 +140,7 @@ export const load: PageServerLoad = async (event) => {
     redirect(303, "/auth/login?next=/oauth/authorize");
   }
 
-  const environments = await choicesForUser(env, session.user);
+  const environments = await choicesForUser(event);
   const query = event.url.searchParams;
   const justConnected = environments.find(
     ({ envId, ready }) => ready && envId === query.get("connected"),
@@ -199,7 +197,7 @@ export const actions = {
       );
     }
     const checkedAt = Date.now();
-    const environments = await choicesForUser(env, session.user);
+    const environments = await choicesForUser(event);
     const match = environments.find(
       (item) => item.key === form.get("environment"),
     );

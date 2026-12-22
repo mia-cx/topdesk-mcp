@@ -24,7 +24,7 @@
     "build:web": "vite build",
     "sourcemaps": "node scripts/sourcemaps.js",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "lint": "prettier --plugin prettier-plugin-svelte --check 'src/**/*.svelte' 'src/routes/**/*.ts' 'src/lib/**/*.ts' src/hooks.server.ts src/app.css src/app.d.ts",
+    "lint": "prettier --plugin prettier-plugin-svelte --check 'src/**/*.svelte' 'src/routes/**/*.ts' 'src/lib/**/*.ts' static/pending.js src/hooks.server.ts src/app.css src/app.d.ts",
     "pretest": "npm run build",
     "test": "node --test",
     "test:stdio": "node --test test/mcp.test.js",

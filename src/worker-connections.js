@@ -111,6 +111,7 @@ const userTokenPrefix = "userToken:";
 const userTokenKey = (envId, userId) => userTokenPrefix + envId + ":" + userId;
 const apiTokenPrefix = "apiToken:";
 const apiTokenKey = (envId, userId) => apiTokenPrefix + envId + ":" + userId;
+const codePrefix = "oauth-code:";
 const grantKey = (userId, grantId) => "grant:" + userId + ":" + grantId;
 // Members see the day a client was last used, so storing it once an hour is enough.
 const usedAtPrecisionMs = 3600_000;
@@ -561,15 +562,21 @@ export class TopdeskConnectionStore {
     return (await this.ctx.storage.get("oauthClient")) ?? null;
   }
 
-  saveOAuthCode(sealedPayload, expiresAt) {
-    return this.ctx.storage.put("oauthCode", { sealed: sealedPayload, expiresAt });
+  /** Keeps a one-time code for an MCP client, under its hash, and deletes the ones that expired unused. */
+  saveOAuthCode(codeHash, sealed, expiresAt) {
+    return this.ctx.storage.transaction(async storage => {
+      if (await storage.get(closedKey)) return;
+      const codes = await storage.list({ prefix: codePrefix });
+      await this.#deleteKeys(storage, [...codes].filter(([, code]) => code.expiresAt <= Date.now()).map(([key]) => key));
+      await storage.put(codePrefix + codeHash, { sealed, expiresAt });
+    });
   }
 
-  async consumeOAuthCode() {
+  consumeOAuthCode(codeHash) {
     return this.ctx.storage.transaction(async storage => {
-      const record = await storage.get("oauthCode");
+      const record = await storage.get(codePrefix + codeHash);
       if (!record) return null;
-      await storage.delete("oauthCode");
+      await storage.delete(codePrefix + codeHash);
       return record.expiresAt > Date.now() ? record.sealed : null;
     });
   }
