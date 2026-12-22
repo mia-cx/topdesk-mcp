@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Response } from "miniflare";
 import { createClient } from "../src/client.js";
+import { Fault } from "../src/fault.js";
+import { scrubEvent } from "../src/lib/scrub.js";
 import { monitored } from "../src/monitored.js";
 import { organisation } from "./organisation-fixture.js";
 
@@ -116,9 +118,16 @@ test("a report says what was going on, in names and numbers only", async t => {
   assert.match(contexts.connection.scopes, /assets\.read/);
 
   workos.failing = true;
-  const dashboard = await report(() => page(org + "/members?q=private-search", bo));
+  const dashboard = await report(() => page(org + "/members?/private-search", bo));
   assert.equal(dashboard.tags.organisation, orgId);
   assert.deepEqual(dashboard.contexts.page, { route: "/orgs/[org]/members" });
+});
+
+test("what TOPdesk puts in a header or a language only reaches Sentry in a known form", () => {
+  const details = values => scrubEvent({}, { originalException: new Fault("Broken", { cause: new Fault("Cause", values) }) }).contexts.details;
+  const known = { contentType: "application/x.topdesk-kb-ki-list-v1+json", language: "nl-BE", status: 502 };
+  assert.deepEqual(details({ ...known, secret: "private" }), known);
+  assert.deepEqual(details({ contentType: "text/private-text", language: "private" }), { contentType: "other", language: "other" });
 });
 
 test("with zero data retention an organisation has no audit log and nothing reaches Sentry", async t => {

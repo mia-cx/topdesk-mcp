@@ -214,7 +214,7 @@ export function createClient(env, send = fetch, cache = null) {
     const response = await received(send(url, init), { step: "waiting for an answer" });
     const reading = {
       step: "reading the answer", status: response.status,
-      contentType: response.headers.get("content-type")?.split(";")[0].slice(0, 100)
+      contentType: response.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
     };
     const unchanged = method === "GET" && response.status === 304 && headers.has("if-none-match");
     const result = { status: response.status, ok: response.ok || unchanged, headers: {} };

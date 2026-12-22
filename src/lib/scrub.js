@@ -35,6 +35,14 @@ const contextFields = {
   details: ["step", "request", "status", "contentType", "bytes", "pass", "language", "start", "size", "failures", "texts"]
 };
 
+/** What these may look like, because TOPdesk decides what's in them. Anything else becomes "other". */
+const patterns = {
+  contentType: /^(application\/(json|xml|pdf|octet-stream|x\.topdesk-[a-z0-9-]{1,40}\+json)|text\/(html|plain|xml))$/,
+  language: /^[a-z]{2,3}(-([A-Z]{2}|[A-Z][a-z]{3}))?$/
+};
+const checked = values => Object.fromEntries(Object.entries(values)
+  .map(([key, value]) => [key, patterns[key]?.test(value) === false ? "other" : value]));
+
 const pick = (object, keys) =>
   Object.fromEntries(keys.filter(key => object[key] !== undefined).map(key => [key, object[key]]));
 
@@ -77,7 +85,7 @@ export function scrubEvent(event, hint) {
     ...(transaction && { transaction: scrubName(transaction) }),
     ...(request && { request: { method: request.method, url: scrubName(request.url) } }),
     contexts: Object.fromEntries(Object.entries(contextFields).filter(([name]) => contexts[name])
-      .map(([name, fields]) => [name, pick(contexts[name], fields)])),
+      .map(([name, fields]) => [name, checked(pick(contexts[name], fields))])),
     ...(tags && { tags: pick(tags, tagFields) }),
     ...(exception && {
       exception: { values: exception.values?.map(value => ({

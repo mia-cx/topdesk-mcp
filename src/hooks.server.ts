@@ -41,8 +41,11 @@ export const handleError: HandleServerError = ({
 }) => {
   if (status < 500) return { message };
   if (isReporting()) {
-    // A form's action is in the query, such as `?/save`.
-    const action = event.url.search.match(/^\?\/(\w{1,30})/)?.[1];
+    // A form's action is in the query, such as `?/save`. For a page that only opens, anything can be there.
+    const action =
+      event.request.method === "POST"
+        ? event.url.search.match(/^\?\/(\w{1,30})/)?.[1]
+        : undefined;
     const contexts = { page: { route: event.route.id, action } };
     return { message, code: Sentry.captureException(error, { contexts }) };
   }
