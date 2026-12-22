@@ -79,7 +79,7 @@ Each HTTP request runs independently. A separate MCP cancellation notification c
 
 3. Restart your client and ask it to **find the incident list operation and show the numbers of five incidents**. Discovery also works offline with an empty environment.
 
-The server starts **read-only**. It permits GET requests outside session management and the Knowledge Base GraphQL read endpoint. Set `TOPDESK_ALLOW_WRITES=true` to enable other methods, including POST searches and authentication changes. Until then, tools that write aren't listed and `search` leaves write operations out. A dry run can still preview one. TOPdesk enforces the configured account's access rights.
+The server starts **read-only**. It permits GET requests outside session management, the Knowledge Base GraphQL read endpoint and the asset filter. Set `TOPDESK_ALLOW_WRITES=true` to enable everything else, including authentication changes. Until then, tools that write aren't listed and `search` leaves write operations out. A dry run can still preview one. TOPdesk enforces the configured account's access rights.
 
 ## Choose a tool
 

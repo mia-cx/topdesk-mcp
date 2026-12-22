@@ -8,6 +8,7 @@ import {
   validateAuthorizeRequest,
 } from "../../../oauth.js";
 import type { Membership } from "$lib/server/dashboard";
+import { canWrite } from "../../../scopes.js";
 import {
   isShared,
   orgStore,
@@ -46,23 +47,27 @@ async function environmentsForUser(env: Record<string, unknown>, user: string) {
           url: string;
           mode: string;
           version: string;
+          scopes: string[];
         }[],
         string[],
       ] = await Promise.all([
         store.listEnvironments(),
         store.connectedEnvironments(user),
       ]);
-      return environments.map(({ envId, label, url, mode, version }) => ({
-        key: [orgId, envId, version].join("/"),
-        orgId,
-        envId,
-        mode,
-        version,
-        organisation: organization_name,
-        label,
-        url,
-        ready: isShared(mode) || connected.includes(envId),
-      }));
+      return environments.map(
+        ({ envId, label, url, mode, version, scopes }) => ({
+          key: [orgId, envId, version].join("/"),
+          orgId,
+          envId,
+          mode,
+          version,
+          organisation: organization_name,
+          label,
+          url,
+          writes: canWrite(scopes),
+          ready: isShared(mode) || connected.includes(envId),
+        }),
+      );
     }),
   );
   return perOrg

@@ -197,6 +197,7 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   assert.doesNotMatch(authPage.headers.get("Content-Security-Policy"), /form-action/);
   const authHtml = await authPage.text();
   assert.match(authHtml, /Connect Claude Desktop/);
+  assert.deepEqual(authHtml.match(/Read and write|Read only/g), ["Read and write", "Read only"]);
   const [acmeKey, betaKey] = Array.from(authHtml.matchAll(/name="environment" value="([^"]+)"/g), m => m[1]);
   assert.ok(acmeKey.startsWith(orgId + "/" + envIds.acme + "/"));
   assert.ok(betaKey.startsWith(orgId + "/" + envIds.beta + "/"));

@@ -2,8 +2,11 @@
 export const sessions = new Set(["GET /tas/api/login/operator", "GET /tas/api/login/person", "GET /tas/api/logout",
   "GET /services/oauth/authorize", "POST /oauth/token"]);
 
+// The same as GET /assets, for filters too long for a URL.
+const assetFilter = "POST /tas/api/assetmgmt/assets/filter";
+
 export const isRead = (operation, family) =>
-  operation.startsWith("GET ") && !sessions.has(operation) || family === "knowledgebase-graphql";
+  operation.startsWith("GET ") && !sessions.has(operation) || family === "knowledgebase-graphql" || operation === assetFilter;
 
 const areas = {
   incident: "incidents",
@@ -16,12 +19,27 @@ const areas = {
   ...Object.fromEntries(["services", "assets", "supporting-files", "reservations", "visitors"].map(name => [name, name]))
 };
 
-/** What an operation needs, as `<area>.<access>`. TOPdesk names its user-delegated scopes the same way. */
-export function requiredScope(operation, family) {
-  if (sessions.has(operation)) return "session";
+// General operations that show or change records of another area, or list the names those records use.
+const anyTaskRead = [["incidents.read"], ["changes.read"], ["other.read"]];
+const exceptions = new Map(Object.entries({
+  "GET /tas/api/search": [["incidents.read"]],
+  "GET /tas/api/emails/id/{id}": [["incidents.read", "changes.read"]],
+  "DELETE /tas/api/emails/id/{id}": [["incidents.write", "changes.write"]],
+  "GET /tas/api/archiving-reasons": anyTaskRead,
+  "GET /tas/api/timespent-reasons": anyTaskRead,
+  "GET /tas/api/categories": anyTaskRead
+}));
+
+/**
+ * What an operation needs: any one of the returned lists, each of `<area>.<access>` pairs that are all
+ * required. TOPdesk names its user-delegated scopes the same way.
+ */
+function requiredScopes(operation, family) {
+  if (sessions.has(operation)) return [];
+  if (exceptions.has(operation)) return exceptions.get(operation);
   const area = operation.includes("/services/action-v1/") ? "webhooks" : areas[family] ?? "other";
   const access = isRead(operation, family) ? "read" : /\/(un)?archive$/.test(operation) ? "archive" : "write";
-  return area + "." + access;
+  return [[area + "." + access]];
 }
 
 /** One scope an admin can turn on, giving MCP every `<area>.<access>` in `grants`. */
@@ -79,6 +97,9 @@ export const knownScopes = (mode, ids) => modeScopes(mode).map(({ id }) => id).f
 /** What an environment starts with, and what one saved before scopes existed has: reading only. */
 export const readScopes = mode => modeScopes(mode).map(({ id }) => id).filter(id => id.endsWith(".read"));
 
+/** Whether these scopes let MCP change anything. */
+export const canWrite = ids => ids.some(id => !id.endsWith(".read"));
+
 /**
  * The `TOPDESK_SCOPES` setting for an environment's scopes. `granted` is the space-separated scope of a
  * user-delegated TOPdesk token, which leaves out what TOPdesk didn't grant. It is empty for integrations
@@ -99,7 +120,8 @@ export function connectionAccess(env) {
   if (env.TOPDESK_SCOPES !== undefined) {
     const scopes = env.TOPDESK_SCOPES.split(" ").filter(Boolean);
     return {
-      allows: (operation, family) => scopes.includes(requiredScope(operation, family)),
+      allows: (operation, family) =>
+        requiredScopes(operation, family).some(needed => needed.every(scope => scopes.includes(scope))),
       refusal: "This connection's scopes don't include it. An organisation admin chooses them in the dashboard, within what TOPdesk grants.",
       summary: "This connection can use " + (scopes.join(", ") || "no operations") + ". Anything else is refused and left out of search."
     };

@@ -156,8 +156,9 @@ test("a client is offered only what its connection can use", async t => {
   const scoped = await connect({ TOPDESK_SCOPES: "incidents.read incidents.write" });
   assert.match(scoped.client.getInstructions(), /can use incidents\.read, incidents\.write\./);
   assert.deepEqual(scoped.tools, ["list_incidents", "get_incident", "create_incident", "update_incident"]);
+  // The general family holds the ticket search and archiving reasons.
   const overview = await scoped.search({});
-  assert.deepEqual([overview.families, overview.workflowTools], [["incident"], scoped.tools]);
+  assert.deepEqual([overview.families, overview.workflowTools], [["incident", "general"], scoped.tools]);
   assert.equal((await scoped.search({ query: "archive" })).total, 0);
   const refused = await scoped.client.callTool({ name: "call", arguments: { operation: "GET /tas/api/operatorChanges" } });
   assert.match(refused.content[0].text, /scopes don't include it/);
@@ -174,6 +175,24 @@ test("every scope an admin can tick unlocks something, and an API account's scop
   // Only the five sign-in operations stay out of reach.
   const all = scopeGroups.account.flatMap(group => group.scopes.map(scope => scope.id));
   assert.equal(usable("account", all), search({}).operations - 5);
+});
+
+test("operations that reach another area's records need that area's scope", () => {
+  const search = "GET /tas/api/search";
+  const email = "GET /tas/api/emails/id/{id}";
+  const reasons = "GET /tas/api/archiving-reasons";
+  const filter = "POST /tas/api/assetmgmt/assets/filter";
+  for (const [scopes, allowed] of [
+    ["other.read", [reasons]],
+    ["incidents.read", [search, reasons]],
+    ["incidents.read changes.read", [search, email, reasons]],
+    ["assets.write", []],
+    ["assets.read", [filter]]
+  ]) {
+    const { allows } = connectionAccess({ TOPDESK_SCOPES: scopes });
+    assert.deepEqual([search, email, reasons, filter].filter(operation =>
+      allows(operation, operation === filter ? "assets" : "general")), allowed, scopes);
+  }
 });
 
 test("a refusal by TOPdesk tells the client not to retry", async () => {
