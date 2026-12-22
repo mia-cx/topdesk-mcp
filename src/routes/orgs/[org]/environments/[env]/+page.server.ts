@@ -78,7 +78,7 @@ export const actions = {
       return fail(400, { fields, message: "Choose how TOPdesk acts." });
     if (
       !fields.id.trim() ||
-      !secret ||
+      (!secret && !environment) ||
       fields.id.length > maxCredentialLength ||
       secret.length > maxCredentialLength
     )
@@ -107,6 +107,12 @@ export const actions = {
         fields,
         message:
           "Another environment already goes by that name. Give this one a name of its own.",
+      });
+    if (result.error === "secret")
+      return fail(400, {
+        fields,
+        message:
+          "Enter the secret or password again, because the URL, mode or ID changed.",
       });
     if (result.error === "missing") error(404, "Environment not found.");
     if (!result.token) redirect(303, "/orgs/" + orgId);

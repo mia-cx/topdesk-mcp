@@ -73,10 +73,15 @@ export class TopdeskConnectionStore {
     }));
   }
 
+  /**
+   * Creates or changes an environment. Without `config.secret` it keeps the saved secret, version and
+   * header token, so nobody is signed out. A saved secret only works for the URL, mode and ID it was
+   * entered with, which also keeps it from being sent to another tenant.
+   */
   async saveEnvironment(envId, config) {
     const id = envId ?? "env_" + Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString("hex");
-    const token = isShared(config.mode) ? randomToken() : null;
-    const secret = await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
+    const token = config.secret && isShared(config.mode) ? randomToken() : null;
+    const secret = config.secret && await seal(this.env.TOPDESK_STORAGE_PASSWORD, envKey(id), config.secret);
     const tokenHash = token && base64url(await digest(token));
     return this.ctx.storage.transaction(async storage => {
       if (await storage.get(closedKey)) return { error: "missing" };
@@ -88,7 +93,13 @@ export class TopdeskConnectionStore {
       if ([...others.values()].some(record => record.envId !== id && environmentLabel(record).toLowerCase() === label)) {
         return { error: "duplicate" };
       }
-      if (previous && (previous.url !== config.url || previous.id !== config.id || previous.mode !== config.mode)) {
+      const sameAccount = previous && ["url", "id", "mode"].every(key => previous[key] === config[key]);
+      if (!secret) {
+        if (!sameAccount) return { error: "secret" };
+        await storage.put(envKey(id), { ...previous, name: config.name });
+        return { envId: id, token };
+      }
+      if (previous && !sameAccount) {
         await this.#deleteUserTokens(storage, key => key.startsWith(userTokenKey(id, "")));
       }
       await storage.put(envKey(id), {

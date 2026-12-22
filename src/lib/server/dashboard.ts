@@ -18,11 +18,12 @@ export function dashboardEnv(event: RequestEvent): Env | null {
   return authReady(env, event.url.origin) && storageReady(env) ? env : null;
 }
 
-/** The signed-in user, or a redirect to the organisations page that offers sign-in. */
+/** The signed-in user, or a redirect to sign in. */
 export async function signedIn(event: RequestEvent) {
   const env = dashboardEnv(event);
-  const session = env && (await userSession(event.request, env));
-  if (!env || !session) redirect(303, "/orgs");
+  if (!env) redirect(303, "/orgs");
+  const session = await userSession(event.request, env);
+  if (!session) redirect(303, "/auth/login");
   return { env, user: session.user as string };
 }
 

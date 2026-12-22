@@ -15,13 +15,15 @@
   let { data, form }: PageProps = $props();
   let base = $derived("/orgs/" + data.organisation.id);
   let fields = $derived(form?.fields);
-  let initialMode = $derived(
-    fields?.mode ?? data.environment?.mode ?? "delegated",
+  let mode = $derived(fields?.mode ?? data.environment?.mode ?? "delegated");
+  let url = $derived(fields?.url ?? data.environment?.url ?? "");
+  let id = $derived(fields?.id ?? data.environment?.id ?? "");
+  // A saved secret only works for the URL, mode and ID it was entered with.
+  let saved = $derived(
+    data.environment?.mode === mode &&
+      data.environment.url === url.trim().replace(/\/$/, "") &&
+      data.environment.id === id.trim(),
   );
-  let mode = $state("");
-  $effect.pre(() => {
-    mode = initialMode;
-  });
   const modes = [
     {
       value: "delegated",
@@ -39,7 +41,7 @@
       description:
         "Every member works through one integration client with the permissions a TOPdesk administrator gives it.",
       setup:
-        "In TOPdesk, create one under Connected applications → Application integrations and tick the permissions MCP may use.",
+        "In TOPdesk, create one under Connected applications → Application integrations and tick the permissions MCP may use. Nobody signs in: MCP connects with the client ID and secret alone.",
       id: "Client ID",
       secret: "Client secret",
     },
@@ -111,7 +113,7 @@
               type="url"
               name="url"
               placeholder="https://example.topdesk.net"
-              value={fields?.url ?? data.environment?.url ?? ""}
+              bind:value={url}
               maxlength={128}
               required
             />
@@ -157,7 +159,7 @@
             <Input
               id="env-id"
               name="id"
-              value={fields?.id ?? data.environment?.id ?? ""}
+              bind:value={id}
               maxlength={1024}
               required
             />
@@ -172,14 +174,17 @@
               data-1p-ignore
               data-lpignore="true"
               maxlength={1024}
-              required
+              placeholder={saved ? "Leave empty to keep the saved one" : null}
+              aria-describedby={data.environment ? "env-secret-note" : null}
+              required={!saved}
             />
+            {#if data.environment}
+              <p id="env-secret-note" class="text-sm text-muted-foreground">
+                Entering a new one signs out MCP clients connected to this
+                environment.
+              </p>
+            {/if}
           </div>
-          {#if data.environment}
-            <p class="text-sm text-muted-foreground">
-              Saving signs out MCP clients connected to this environment.
-            </p>
-          {/if}
           <div class="flex gap-2">
             <Button type="submit">
               {data.environment ? "Save changes" : "Add environment"}
