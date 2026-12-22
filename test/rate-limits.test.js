@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Response } from "miniflare";
+import { createClient } from "../src/client.js";
+import { connectionLimits } from "../src/rate-limits.js";
+import { connectionAccess } from "../src/scopes.js";
+import { customSettings } from "../src/settings.js";
 import { organisation } from "./organisation-fixture.js";
 
 /** Waits for the next minute when this one is nearly over, because the counters start again with it. */
@@ -72,4 +76,20 @@ test("a script with direct credentials can't send TOPdesk token requests without
   await times(20, () => use(headers, "execute", { code: `
     for (let index = 0; index < 20; index++) await call({ operation: "POST /oauth/token", body: { grant_type: "client_credentials" } });` }));
   assert.ok(signIns > 100 && signIns <= 130, "signed in " + signIns);
+});
+
+test("a record gets its own value back, also when the connection runs into its limit halfway", async t => {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
+    sent.push([method, body && JSON.parse(body)]);
+    return Response.json({ optionalFields1: { boolean1: false } });
+  });
+  let left = 2;
+  const limits = connectionLimits({ LIMIT_300: { limit: async () => ({ success: left-- > 0 }) } }, new Request("https://mcp.example"), null);
+  const env = { TOPDESK_URL: "https://acme.topdesk.net", TOPDESK_USERNAME: "bot", TOPDESK_API_KEY: "key", TOPDESK_ALLOW_WRITES: "true" };
+  const settings = customSettings([{ name: "suppressMail", description: "No e-mail.", type: "incident", kind: "boolean", tab: 1, number: 1, behaviour: "change", choose: "no" }]);
+  const call = settings.apply(createClient(env, limits.send), connectionAccess(env));
+  const result = await call({ operation: "PATCH /tas/api/incidents/id/{id}", path: { id: "1" }, body: { closed: true }, settings: { suppressMail: true } });
+  assert.equal(result.status, 429);
+  assert.deepEqual(sent, [["GET", undefined], ["PATCH", { optionalFields1: { boolean1: true } }], ["PATCH", { optionalFields1: { boolean1: false } }]]);
 });

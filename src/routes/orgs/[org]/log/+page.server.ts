@@ -20,6 +20,8 @@ type Entry = {
 function result({ operation, outcome }: Entry) {
   if (!operation) return { ok: true, text: "Done" };
   if (outcome === "refused") return { ok: false, text: "Outside scopes" };
+  if (outcome === "blocked") return { ok: false, text: "Blocked by a setting" };
+  if (outcome === "setting") return { ok: false, text: "Setting needed" };
   if (outcome === "failed") return { ok: false, text: "No answer" };
   if (outcome === "incomplete") return { ok: false, text: "Not fully done" };
   if (!outcome) return { ok: false, text: "Unknown" };

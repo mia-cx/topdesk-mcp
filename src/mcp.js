@@ -1,13 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { audited } from "./audited.js";
-import { allowedTools, lookup, search, searchInput } from "./catalog.js";
+import { allowedTools, lookup, search, searchInput, toolOperations } from "./catalog.js";
 import { bundleReads } from "./bundle.js";
 import { createClient, callInput } from "./client.js";
 import { findKnowledgeItems, knowledgeInput, knowledgeInstructions, knowledgeRead } from "./knowledge.js";
 import { monitored } from "./monitored.js";
 import { maxAgeSeconds } from "./read-cache.js";
 import { connectionAccess } from "./scopes.js";
+import { customSettings } from "./settings.js";
 import manifest from "../package.json" with { type: "json" };
 
 /**
@@ -35,12 +36,12 @@ const actingAs = others => [
 
 /**
  * One TOPdesk identity that a client can act as. The signed-in one has no `name`. `call` runs an operation as
- * it, and `logged(call)` adds that to its audit log.
+ * it, with the environment's custom `settings`, and `logged(call)` adds that to its audit log.
  */
-function identity({ env, name = null, log, send, monitor, access = connectionAccess(env) }, cache) {
+function identity({ env, name = null, log, send, monitor, access = connectionAccess(env) }, cache, settings) {
   const client = createClient(env, send, cache, access);
-  const call = monitor ? monitored(client, monitor) : client;
-  const logged = send => log ? audited(send, access, log) : send;
+  const call = settings.apply(monitor ? monitored(client, monitor) : client, access);
+  const logged = send => settings.finishing(log ? audited(send, access, log) : send);
   return { name, access, call, logged };
 }
 
@@ -51,10 +52,13 @@ function identity({ env, name = null, log, send, monitor, access = connectionAcc
  * `knowledgeSearch` when semantic search is on: the index's `search(query)` and `count(items)`, see
  * `findKnowledgeItems`. `others` are the shared sign-in methods that the member let this client act as, each
  * with a `name`, `env`, `log`, `send` and `monitor` of its own. The client picks one per call with `as`.
+ * `settings` are the environment's custom settings and `keepAlive(promise)` lets a change finish after the
+ * client is gone, and `turns` keep changes to one record apart between requests, see `customSettings`.
  */
-export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [] } = {}) {
+export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch, others: shared = [], settings: defined, keepAlive, turns } = {}) {
   const { version } = manifest;
-  const others = shared.map(other => identity(other, cache));
+  const settings = customSettings(defined, { keepAlive, turns });
+  const others = shared.map(other => identity(other, cache, settings));
   const base = env && connectionAccess(env);
   const access = base && {
     ...base,
@@ -65,11 +69,14 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     }
   };
   const knowledge = Boolean(access?.allows(knowledgeRead, lookup(knowledgeRead).family));
+  const anyone = (operation, family) => Boolean(access?.allows(operation, family)) || others.some(({ access }) => access.allows(operation, family));
+  const settingsHere = settings.summary(anyone);
   const server = new McpServer({ name: "topdesk", version }, {
-    instructions: [instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others)].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
+    instructions: [instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others),
+      settings.instructions(anyone)].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
-  const own = identity({ env, log, send, monitor, access }, cache);
+  const own = identity({ env, log, send, monitor, access }, cache, settings);
   const identities = [own, ...others];
   function acting(as = null) {
     const found = identities.find(({ name }) => name === as);
@@ -82,6 +89,15 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     const as = z.enum(able.map(({ name }) => name))
       .describe("Act as this shared TOPdesk integration instead of the member. Only when the member asks for it.");
     return input.safeExtend({ as: required ? as : as.optional() });
+  }
+  /**
+   * Adds the settings of an operation to a tool's input. They're checked where every tool's
+   * changes come together, so here they only tell the client what to pass.
+   */
+  function withSettings(input, schema) {
+    if (!schema) return input;
+    const extended = input.safeExtend({ settings: z.unknown().optional().meta(schema) });
+    return schema.required ? extended.meta({ required: [...z.toJSONSchema(input, { io: "input" }).required ?? [], "settings"] }) : extended;
   }
   /** Runs each call as the identity it names, with the call that `prepare` makes for that one. */
   function perIdentity(prepare) {
@@ -116,13 +132,17 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
 
   function discover({ as, ...args }) {
     const result = search(args, acting(as).access.allows);
+    const described = args.operation && !args.ref && settings.schema(args.operation);
+    if (described) result.settings = described;
     if (!result.hints || Buffer.byteLength(JSON.stringify(result)) <= budget) return result;
     const { hints, ...discovery } = result;
     return discovery;
   }
 
   tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", withAs(searchInput), discover, { readOnlyHint: true });
-  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", withAs(callInput), loggedCall, { backedByCall: true });
+  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", withSettings(withAs(callInput), settingsHere && {
+    type: "object", description: "Settings an admin added for changing records: " + settingsHere + ". Use search with the operation for what they do."
+  }), loggedCall, { backedByCall: true });
   tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate.", z.strictObject({
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
@@ -159,11 +179,11 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     }, { readOnlyHint: true });
   }
   const usable = new Map(identities.map(identity => [identity, new Set(allowedTools(identity.access.allows))]));
-  const anyone = (operation, family) => identities.some(({ access }) => access.allows(operation, family));
   for (const workflow of allowedTools(anyone)) {
     const { name, description, input, request, readOnlyHint } = workflow;
     const able = others.filter(other => usable.get(other).has(workflow));
-    tool(name, description, withAs(input, able, !usable.get(own).has(workflow)), ({ as, ...args }, signal) =>
+    const schema = settings.schema(toolOperations(workflow)[0]);
+    tool(name, description, withSettings(withAs(input, able, !usable.get(own).has(workflow)), schema), ({ as, ...args }, signal) =>
       loggedCall({ ...request(args), as }, signal), { readOnlyHint, backedByCall: true });
   }
   return server;

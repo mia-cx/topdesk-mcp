@@ -5,6 +5,8 @@ import {
   audit,
   formActor,
   signedIn,
+  typedValue,
+  type CustomSetting,
   type Method,
 } from "$lib/server/dashboard";
 import { knowledgeScope } from "../../../../../scopes.js";
@@ -66,8 +68,28 @@ export const load: PageServerLoad = async (event) => {
         knowledgeName(event.params.org, reader.url),
       ).knowledgeStatus()
     : null;
+  const {
+    settings,
+    types,
+  }: {
+    settings: CustomSetting[];
+    types: { type: string; label: string }[];
+  } = await orgStore(env, event.params.org).environmentSettings(
+    event.params.tenant,
+  );
   return {
     host: event.params.tenant,
+    settings: settings.map((setting) => {
+      const { id, name, description, type, kind, value } = setting;
+      const fixed =
+        kind === "boolean" ? (value ? "Yes" : "No") : typedValue(setting);
+      return {
+        id,
+        name,
+        description: description ?? "Always filled in with: " + fixed,
+        records: types.find((option) => option.type === type)?.label ?? type,
+      };
+    }),
     methods: methods.map(({ envId, label, mode, everyone, members }) => {
       const chosen = Object.values(members);
       const some = chosen.filter((scopes) => scopes.length).length;

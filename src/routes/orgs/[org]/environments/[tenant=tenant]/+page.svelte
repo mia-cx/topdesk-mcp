@@ -74,10 +74,65 @@
 
   <Card.Root>
     <Card.Header>
+      <Card.Title>Custom settings</Card.Title>
+      <Card.Description>
+        Let agents fill in custom fields, choose whether TOPdesk sends an
+        e-mail, or keep them from changing some records. Or mark everything they
+        change.
+      </Card.Description>
+    </Card.Header>
+    {#if data.settings.length}
+      <Card.Content>
+        <div class="rounded-lg border">
+          <Table.Root>
+            <Table.Header>
+              <Table.Row>
+                <Table.Head>Setting</Table.Head>
+                <Table.Head>Records</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each data.settings as setting (setting.id)}
+                <Table.Row>
+                  <Table.Cell
+                    class="[overflow-wrap:anywhere] whitespace-normal"
+                  >
+                    <a
+                      href={base + data.host + "/settings/" + setting.id}
+                      class="font-medium underline underline-offset-4"
+                    >
+                      {setting.name}
+                    </a>
+                    <span class="block text-muted-foreground">
+                      {setting.description}
+                    </span>
+                  </Table.Cell>
+                  <Table.Cell
+                    class="whitespace-normal text-muted-foreground first-letter:uppercase"
+                  >
+                    {setting.records}
+                  </Table.Cell>
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
+        </div>
+      </Card.Content>
+    {/if}
+    <Card.Footer>
+      <Button href={base + data.host + "/settings/new"} variant="outline">
+        <Plus /> Add setting
+      </Button>
+    </Card.Footer>
+  </Card.Root>
+
+  <Card.Root>
+    <Card.Header>
       <Card.Title>Delete environment</Card.Title>
       <Card.Description>
-        Deletes all its sign-in methods, disconnects every member's TOPdesk
-        account, deletes their API tokens and signs out all MCP clients.
+        Deletes all its sign-in methods and custom settings, disconnects every
+        member's TOPdesk account, deletes their API tokens and signs out all MCP
+        clients.
       </Card.Description>
     </Card.Header>
     <Card.Footer>

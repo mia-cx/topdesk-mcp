@@ -33,6 +33,36 @@ export type Method = {
   knowledge: boolean;
 };
 
+type FixedValue = string | number | boolean | { id?: string; name?: string };
+
+/** A custom field of a kind of record that agents can set, or that blocks them, see `SettingsStore`. */
+export type CustomSetting = {
+  id: string;
+  name: string;
+  /** For agents. A setting that fills in has none. */
+  description?: string;
+  type: string;
+  kind: string;
+  /** Where the custom field is: a tab and number, or the field's ID for an asset. */
+  tab?: number;
+  number?: number;
+  field?: string;
+  /** Whether a value stays, is put back after the change, blocks changes, or is always the same. */
+  behaviour: "keep" | "change" | "block" | "fill";
+  /** What a setting that fills in puts in the field. */
+  value?: FixedValue;
+  /** When agents have to give a value, if they can. */
+  choose?: "no" | "always" | "fields";
+  fields?: string[];
+};
+
+/** The fixed value of a setting that fills in, as an admin types it. */
+export function typedValue({ kind, value }: CustomSetting): string {
+  if (value === undefined) return "";
+  if (typeof value === "object") return value.id ?? value.name ?? "";
+  return kind === "date" ? String(value).slice(0, 10) : String(value);
+}
+
 export type Account = { email: string | null; memberships: Membership[] };
 export type Directory = {
   members: { id: string; userId: string; role: Role; email: string }[];

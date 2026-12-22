@@ -18,14 +18,16 @@ import {
 import { connectionMonitor, monitorObject, monitorWorker, reportFor, stopReports } from "./monitoring.js";
 import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
+import { RecordTurns } from "./record-turns.js";
+import { SettingsStore } from "./settings-store.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 import { WorkosCopy } from "./workos-copy.js";
 import { ZeroRetention } from "./zero-retention.js";
 
 /**
- * One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`,
- * caches its reads. One per organisation and tenant, from `knowledgeIndex`, holds its semantic search index.
+ * One object per organisation holds its connections, custom settings and audit log. One per TOPdesk tenant,
+ * from `tenantReads`, caches its reads and lets changes to one record take turns. One per organisation and tenant, from `knowledgeIndex`, holds its semantic search index.
  * One per user and one per organisation keep a copy of what WorkOS says about them, see `WorkosCopy`.
  */
 class ConnectionObject extends DurableObject {
@@ -34,9 +36,11 @@ class ConnectionObject extends DurableObject {
     this.retention = new ZeroRetention(ctx);
     this.store = new TopdeskConnectionStore(ctx, env, this.retention);
     this.reads = new ReadCache();
+    this.turns = new RecordTurns();
     this.audit = new AuditLog(ctx, this.retention);
     this.knowledge = new KnowledgeIndex(ctx, env);
     this.workos = new WorkosCopy(ctx);
+    this.settings = new SettingsStore(ctx);
     ctx.blockConcurrencyWhile(() => Promise.all([this.retention.loadZeroRetention(), this.knowledge.loadKnowledge()]));
   }
 
@@ -68,7 +72,7 @@ async function prepareReports({ knowledge, retention }) {
 // Expose every method of these parts over Durable Object RPC.
 const parts = {
   store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention,
-  workos: WorkosCopy
+  workos: WorkosCopy, settings: SettingsStore, turns: RecordTurns
 };
 for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
@@ -168,13 +172,14 @@ async function route(request, env, ctx) {
   // Direct credentials belong to no organisation, so there's no log for them.
   let actor = null;
   let knowledge = null;
+  let settings = [];
   let zeroRetention = false;
   let others = [];
   if (authorization !== null) {
-    ({ config, actor, knowledge, zeroRetention, others } = await verifyAccessToken(env, authorization) ?? {});
+    ({ config, actor, knowledge, settings, zeroRetention, others } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    ({ config, actor, knowledge, zeroRetention } = await storedConnection(env, token) ?? {});
+    ({ config, actor, knowledge, settings, zeroRetention } = await storedConnection(env, token) ?? {});
     if (zeroRetention) stopReports();
     if (!config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
@@ -202,7 +207,7 @@ async function route(request, env, ctx) {
     monitor: { ...monitor, report: (error, call) => monitor.report(error, { ...call, mode: actor.mode }) }
   }));
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
-    cache: tenantReads(env, config), log, send: limits.send, monitor, others: shared,
+    cache: tenantReads(env, config), turns: tenantReads(env, config), log, send: limits.send, monitor, others: shared, settings, keepAlive: promise => ctx.waitUntil(promise),
     knowledgeSearch: knowledge && {
       search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
         // Titles can still be searched without the index.

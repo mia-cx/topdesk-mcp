@@ -20,11 +20,11 @@ const isFault = error => error?.constructor !== Error && !["ZodError", "AbortErr
  * which returns a code to find the report by, or null. The client gets that code too.
  */
 export function monitored(call, monitor) {
-  async function run(args, signal, operation, parameters) {
+  async function run(args, signal, how, operation, parameters) {
     const started = Date.now();
     const done = outcome => monitor.done({ operation, outcome, milliseconds: Date.now() - started });
     try {
-      const result = await call(args, signal);
+      const result = await call(args, signal, how);
       done((result.status ?? "dry run") + (result.headers?.age ? " from cache" : ""));
       return result;
     } catch (error) {
@@ -35,12 +35,12 @@ export function monitored(call, monitor) {
       throw code ? new Error(error.message + " (error code " + code + ")") : error;
     }
   }
-  const timed = (args, signal) => {
+  const timed = (args, signal, how) => {
     const known = details(args.operation);
     const operation = known ? args.operation : "Unknown operation";
     // Only the names that TOPdesk documents. The values can say what someone was looking for.
     const parameters = known?.parameters?.map(({ name }) => name).filter(name => Object.hasOwn(args.query ?? {}, name));
-    return monitor.time(operation, () => run(args, signal, operation, parameters));
+    return monitor.time(operation, () => run(args, signal, how, operation, parameters));
   };
   return call.recall ? Object.assign(timed, { recall: call.recall }) : timed;
 }

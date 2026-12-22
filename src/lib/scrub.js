@@ -54,7 +54,7 @@ const scrubText = text => text
   .slice(0, 300);
 
 /** A page or request name without its query, IDs and TOPdesk hosts, so that one page has one name. */
-export const scrubName = name => name?.replace(/[?#].*$/, "").replace(/\/(org|env)_\w+/g, "/:$1")
+export const scrubName = name => name?.replace(/[?#].*$/, "").replace(/\/(org|env|set)_\w+/g, "/:$1")
   .replace(/\/[\w-]+(\.|%2e)topdesk(\.|%2e)net/gi, "/:tenant");
 
 /**

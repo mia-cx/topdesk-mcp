@@ -116,8 +116,9 @@ async function readKey(env, { operation, path, query, headers, contentType, bina
  * Returns `call(args, signal)`, which runs one TOPdesk operation with the credentials in `env`. With a
  * `cache` (see `ReadCache`), reads reuse recent answers, marked with an `age` header in seconds, and
  * `call.recall(args)` returns the recent answer alone, null when there is none, or undefined when this
- * read can't use the cache. A cache failure never fails a request. `access` says what the credentials may
- * do, see `connectionAccess`.
+ * read can't use the cache. A cache failure never fails a request. `call` also takes a third argument for
+ * the server's own requests: `fresh` reads from TOPdesk itself and `certain` isn't held back by rate
+ * limits. `access` says what the credentials may do, see `connectionAccess`.
  */
 export function createClient(env, send = fetch, cache = null, access = connectionAccess(env)) {
   const initialAuth = credentials(env);
@@ -144,7 +145,7 @@ export function createClient(env, send = fetch, cache = null, access = connectio
     }
   }
 
-  async function request(input, detail, signal, preview = false) {
+  async function request(input, detail, signal, { preview = false, certain = false } = {}) {
     const { operation, contentType } = input;
     const method = operation.split(" ")[0];
     const origin = preview ? "https://preview.invalid" : tenant(env.TOPDESK_URL);
@@ -163,7 +164,8 @@ export function createClient(env, send = fetch, cache = null, access = connectio
     if (preview) {
       checkRequired(detail, url, headers, body);
       encode(body, media, headers);
-      const fields = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      const fields = Array.isArray(body) ? body.map(change => change?.path).filter(path => typeof path === "string")
+        : body && typeof body === "object" ? Object.keys(body) : [];
       const query = {};
       if (!sessions.has(operation)) {
         for (const { name, in: location } of detail.parameters ?? []) {
@@ -211,7 +213,7 @@ export function createClient(env, send = fetch, cache = null, access = connectio
       Object.assign(fault.details, details, { request: operation });
       throw fault;
     });
-    const response = await received(send(url, init), { step: "waiting for an answer" });
+    const response = await received(send(url, init, { certain }), { step: "waiting for an answer" });
     const reading = {
       step: "reading the answer", status: response.status,
       contentType: response.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
@@ -314,10 +316,10 @@ export function createClient(env, send = fetch, cache = null, access = connectio
     return result;
   }
 
-  async function write(input, detail, signal) {
+  async function write(input, detail, signal, certain) {
     let result;
     try {
-      result = await request(input, detail, signal);
+      result = await request(input, detail, signal, { certain });
       return result;
     } finally {
       // Even a failed or timed-out write may have changed something, unless TOPdesk refused the credentials.
@@ -327,17 +329,19 @@ export function createClient(env, send = fetch, cache = null, access = connectio
     }
   }
 
-  async function call(args, signal = new AbortController().signal) {
+  async function call(args, signal = new AbortController().signal, { fresh = false, certain = false } = {}) {
     const input = callInput.parse(args);
     const detail = lookup(input.operation, input.family);
     const session = sessions.has(input.operation);
     const reads = isRead(input.operation, detail.family);
-    if (input.dryRun && !reads) return request(input, detail, signal, true);
+    // The server's own reads belong to a change, so a dry run of it doesn't send them either.
+    if (input.dryRun && (!reads || fresh)) return request(input, detail, signal, { preview: true });
     if (!access.allows(input.operation, detail.family)) {
       throw new Error("Can't use " + input.operation + ". " + access.refusal(input.operation, detail.family));
     }
     if (changingSession || (session && pendingGrant)) throw new Error("Wait for the authentication request to finish");
-    if (!session) return reads ? read(input, detail, signal) : write(input, detail, signal);
+    if (fresh) return request(input, detail, signal);
+    if (!session) return reads ? read(input, detail, signal) : write(input, detail, signal, certain);
     changingSession = true;
     sameIdentity = false;
     try {

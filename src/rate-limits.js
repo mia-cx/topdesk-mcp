@@ -38,7 +38,8 @@ export async function limitSignIn(env, request, { pathname }) {
  * The limits of one MCP connection. `actor` is who uses it (see `liveGrant` and `storedConnection`), or
  * null for direct TOPdesk credentials, which are limited per address. `refusal()` is the answer when it
  * makes too many MCP requests, or null, and `send` is `fetch` for TOPdesk, which answers 429 itself
- * instead of sending more than the connection may.
+ * instead of sending more than the connection may. A `certain` request always goes, because it completes
+ * one that was already sent.
  */
 export function connectionLimits(env, request, actor) {
   const { requests, calls } = allowances[actor && !actor.userId ? "service" : "person"];
@@ -47,9 +48,9 @@ export function connectionLimits(env, request, actor) {
   return {
     refusal: async () => await within(env, requests, "mcp:" + key) ? null
       : tooMany("Too many MCP requests. Try again in a minute."),
-    send: async (url, init) => await (isSignIn(url)
+    send: async (url, init, { certain = false } = {}) => await (isSignIn(url)
       ? within(env, requests, "topdesk-sign-in:" + key)
-      : within(env, calls, "topdesk:" + key)) ? fetch(url, init)
+      : within(env, calls, "topdesk:" + key)) || certain ? fetch(url, init)
       : tooMany("This connection made too many TOPdesk requests, so this one wasn't sent. Wait a minute, then fetch in bulk.")
   };
 }
