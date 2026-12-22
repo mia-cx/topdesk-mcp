@@ -559,13 +559,14 @@ async function issueMcpTokens(env, { clientId, scope, resource, includeRefresh, 
 }
 
 /**
- * Checks that a grant still holds: the environment exists with the same credential version and,
- * when delegated, the member's TOPdesk session is live (refreshing it if needed).
+ * Checks that a grant still holds: the member hasn't revoked it, the environment exists with the same
+ * credential version and, when delegated, the member's TOPdesk session is live (refreshing it if
+ * needed). A code being exchanged has no `grantId` yet; every token must have one.
  * Returns the TOPdesk client config and the session the grant is bound to, or null.
  */
-async function liveGrant(env, { orgId, envId, userId, version, issuedAt, sessionId = null }) {
+async function liveGrant(env, { orgId, envId, userId, version, issuedAt, sessionId = null, grantId = null }) {
   if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
-  const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt);
+  const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt, grantId);
   if (!credentials || credentials.version !== version) return null;
   if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
@@ -575,6 +576,9 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
     sessionId: userToken.sessionId
   };
 }
+
+/** A token's claims for `liveGrant`. Tokens from before grants were recorded can't be revoked, so none match. */
+const issuedGrant = claims => ({ ...claims, grantId: claims.grantId ?? "" });
 
 /**
  * Before issuing tokens, confirms with WorkOS that the user is still a member, then checks the
@@ -640,7 +644,20 @@ export async function handleToken(request, env, url) {
     }
     const { grant, error } = await memberGrant(env, record);
     if (error) return error;
+    const grantId = randomToken();
+    const includeRefresh = client.grantTypes.includes("refresh_token");
+    await orgStore(env, record.orgId).saveGrant(record.userId, {
+      grantId,
+      clientId: client.clientId,
+      clientName: client.clientName,
+      envId: record.envId,
+      version: record.version,
+      sessionId: grant.sessionId,
+      issuedAt: record.issuedAt,
+      expiresAt: Date.now() + (includeRefresh ? refreshTokenMaxAge : accessTokenMaxAge) * 1000
+    });
     return issueMcpTokens(env, {
+      grantId,
       clientId: client.clientId,
       userId: record.userId,
       orgId: record.orgId,
@@ -650,7 +667,7 @@ export async function handleToken(request, env, url) {
       sessionId: grant.sessionId,
       scope: record.scope,
       resource: resource || record.resource,
-      includeRefresh: client.grantTypes.includes("refresh_token")
+      includeRefresh
     });
   }
 
@@ -673,9 +690,11 @@ export async function handleToken(request, env, url) {
     if (resource && !isValidResource(resource, url.origin)) {
       return oauthError("invalid_target", "Invalid resource");
     }
-    const { grant, error } = await memberGrant(env, record);
+    const { grant, error } = await memberGrant(env, issuedGrant(record));
     if (error) return error;
+    await orgStore(env, record.orgId).renewGrant(record.userId, record.grantId, Date.now() + refreshTokenMaxAge * 1000);
     return issueMcpTokens(env, {
+      grantId: record.grantId,
       clientId: client.clientId,
       userId: record.userId,
       orgId: record.orgId,
@@ -741,6 +760,6 @@ export async function verifyAccessToken(env, authorizationHeader) {
   if (!token.startsWith(accessTokenPrefix)) return null;
   const data = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", token.slice(accessTokenPrefix.length));
   if (!data || data.exp <= Date.now()) return null;
-  const grant = await liveGrant(env, data);
+  const grant = await liveGrant(env, issuedGrant(data));
   return grant && grant.sessionId === data.sessionId ? grant.config : null;
 }

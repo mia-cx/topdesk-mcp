@@ -31,6 +31,8 @@ Entering a new secret or deleting an environment signs out every MCP client conn
 
 **Connect with OAuth (CIMD or DCR).** Point an OAuth-capable MCP client (such as Claude) at `https://topdesk.mcp.mia.cx/mcp` using either Client ID Metadata Documents (CIMD) or Dynamic Client Registration (DCR). Sign in when prompted and choose an environment. For a user-delegated environment, connect your TOPdesk account on the dashboard first.
 
+**See and revoke MCP clients.** The **MCP clients** page lists the clients you connected with OAuth, with their environment and when you last used them. Revoking one signs it out at once. Clients drop off the list after 30 days without use.
+
 **Connect with a header token.** Entering the secret of an application integration or API account environment shows a configuration with an `X-Topdesk-Connection-Token` header once, for clients without OAuth. Put the token in your MCP client's secret store.
 
 **Connect with your own headers.** This option does not require WorkOS.
