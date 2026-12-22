@@ -33,6 +33,24 @@ export type Method = {
   knowledge: boolean;
 };
 
+/** A custom field of a kind of record that agents can set, or that blocks them, see `SettingsStore`. */
+export type CustomSetting = {
+  id: string;
+  name: string;
+  description: string;
+  type: string;
+  kind: string;
+  /** Where the custom field is: a tab and number, or the field's ID for an asset. */
+  tab?: number;
+  number?: number;
+  field?: string;
+  /** Whether a value stays, is put back after the change, or blocks changes. */
+  behaviour: "keep" | "change" | "block";
+  /** When agents have to give a value. A block has none. */
+  choose?: "no" | "always" | "fields";
+  fields?: string[];
+};
+
 export type Account = { email: string | null; memberships: Membership[] };
 export type Directory = {
   members: { id: string; userId: string; role: Role; email: string }[];

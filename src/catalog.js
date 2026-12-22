@@ -33,7 +33,7 @@ for (const [table, fields] of Object.entries(tables)) {
 }
 
 /** The operations a workflow tool can use. Some pick one by ID or number, or by the kind of person. */
-const toolOperations = tool =>
+export const toolOperations = tool =>
   [...new Set([{ id: "" }, { id: "x" }, { kind: "operator", id: "x" }].map(args => tool.request(args).operation))];
 
 /** The workflow tools that can do something with the operations `allows(operation, family)` accepts. */
@@ -76,17 +76,23 @@ function schema(family, ref) {
   return definitions[match[2]];
 }
 
-// Body fields make searches like "close incident" find the relevant update routes.
-function requestFields(detail) {
+/** The fields of an object schema, by name, with the schemas it refers to. */
+export function schemaFields(family, node) {
+  const resolved = node?.$ref ? schema(family, node.$ref) : node;
+  return Object.assign({}, resolved?.properties, ...(resolved?.allOf ?? []).map(part => schemaFields(family, part)));
+}
+
+/** The top-level fields of an operation's body, by name. `detail` comes from `lookup`. */
+export function requestFields(detail) {
   const bodies = [
     ...Object.values(detail.request?.content ?? {}),
     ...(detail.parameters ?? []).filter(param => param.in === "body")
   ];
-  return bodies.flatMap(({ schema: body }) => {
-    const resolved = body?.$ref ? schema(detail.family, body.$ref) : body;
-    return Object.keys(resolved?.properties ?? {});
-  });
+  return Object.assign({}, ...bodies.map(({ schema: body }) => schemaFields(detail.family, body)));
 }
+
+/** Every operation's name. */
+export const operations = [...routes.keys()];
 
 const index = [];
 for (const [operation, variants] of routes) {
@@ -94,7 +100,8 @@ for (const [operation, variants] of routes) {
     const detail = lookup(operation, family);
     const { summary, operationId, tags, fields } = detail;
     const title = (operation + " " + summary).toLowerCase();
-    const keywords = [title, family, operationId, tags, ...requestFields(detail), ...Object.keys(fields ?? {})];
+    // Body fields make searches like "close incident" find the relevant update routes.
+    const keywords = [title, family, operationId, tags, ...Object.keys(requestFields(detail)), ...Object.keys(fields ?? {})];
     const result = { operation, family, summary };
     if (variants.size > 1) result.variants = [...variants.keys()];
     index.push({ result, title, keywords: keywords.join(" ").toLowerCase(), primary: family === [...variants.keys()].at(-1) });

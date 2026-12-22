@@ -27,21 +27,24 @@ function target(path, body) {
 const incomplete = data => ["failed", "missing", "unauthorized"].some(key => Array.isArray(data?.[key]) && data[key].length);
 
 /** What a call does, for the audit log, or null for an unknown operation, which never reaches TOPdesk. */
-function describe({ operation, family, path, body }) {
+function describe({ operation, family, path, body, settings }) {
   let detail;
   try {
     detail = lookup(operation, family);
   } catch {
     return null;
   }
-  // Field names only. Their values, and the query, can hold ticket contents or personal data.
+  // Names only. Values, and the query, can hold ticket contents or personal data.
   const fields = Array.isArray(body) ? body.map(change => change?.path) : body && typeof body === "object" ? Object.keys(body) : [];
   return {
     operation,
     family: detail.family,
     action: (detail.summary?.trim() || operation).slice(0, maxLength),
     target: target(path, body),
-    detail: fields.filter(field => typeof field === "string").join(", ").slice(0, maxLength) || null,
+    detail: [
+      fields.filter(field => typeof field === "string").join(", "),
+      settings && "settings: " + Object.keys(settings).join(", ")
+    ].filter(Boolean).join("; ").slice(0, maxLength) || null,
     read: isRead(operation, detail.family)
   };
 }
@@ -50,8 +53,10 @@ function describe({ operation, family, path, body }) {
  * Wraps `call` so that every TOPdesk operation is logged, answers from the cache included. A write is
  * logged before it is sent, and isn't sent when that fails. `log` has `add(entry)`, `start(entry)`, which
  * resolves to an ID, and `finish(id, outcome, target)`. Outcomes are TOPdesk's HTTP status, "refused" for
- * an operation outside the connection's scopes, "failed" when there was no answer, and "incomplete" when
- * TOPdesk carried out only part of a bulk operation, or none of it.
+ * an operation outside the connection's scopes, "blocked" for a record that a custom setting keeps agents from
+ * changing, "setting" for a change without a setting it needs or with a wrong one, "failed" when there was no
+ * answer, and "incomplete" when TOPdesk carried out only part of a bulk operation, or none of it, or when a
+ * temporary value of a custom setting couldn't be put back.
  */
 export function audited(call, access, log) {
   return async (args, signal) => {
@@ -75,9 +80,12 @@ export function audited(call, access, log) {
     let created = null;
     try {
       const result = await call(args, signal);
-      outcome = result.ok && incomplete(result.data) ? "incomplete" : String(result.status);
+      outcome = result.ok && (result.stillSet || incomplete(result.data)) ? "incomplete" : String(result.status);
       if (result.ok) created = records([result.data?.results ?? result.data].flat().map(record => record?.number ?? record?.id));
       return result;
+    } catch (error) {
+      if (error.outcome) outcome = error.outcome;
+      throw error;
     } finally {
       await log.finish(id, outcome, created);
     }

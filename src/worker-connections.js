@@ -42,8 +42,8 @@ export function knowledgeIndex(env, name) {
 
 /**
  * Resolves a shared environment's `<org>.<env>.<secret>` header token to its TOPdesk client `config`,
- * the `actor` for the audit log, the name of the `knowledge` index it may search, if any, and whether its
- * organisation has `zeroRetention`.
+ * the `actor` for the audit log, the name of the `knowledge` index it may search, if any, the
+ * environment's custom `settings`, and whether its organisation has `zeroRetention`.
  */
 export async function storedConnection(env, token) {
   if (!storageReady(env)) return null;
@@ -55,6 +55,7 @@ export async function storedConnection(env, token) {
     config: clientConfig(credentials),
     actor: { orgId: organizationId, envId, mode: credentials.mode, environment: credentials.label, client: "Header token" },
     knowledge: credentials.knowledge,
+    settings: credentials.settings,
     zeroRetention: credentials.zeroRetention
   };
 }
@@ -107,6 +108,9 @@ const connectionLabel = (method, name) => hostOf(method) + (isShared(method.mode
 const maxDeleteBatch = 128;
 export const closedKey = "closed";
 const envKey = envId => "env:" + envId;
+const settingsPrefix = "settings:";
+/** Where the custom settings of an environment are, see `SettingsStore`. */
+export const settingsKey = host => settingsPrefix + host;
 const userTokenPrefix = "userToken:";
 const userTokenKey = (envId, userId) => userTokenPrefix + envId + ":" + userId;
 const apiTokenPrefix = "apiToken:";
@@ -121,8 +125,9 @@ const usedAtPrecisionMs = 3600_000;
  * `url` together are an environment. It keeps the method's scopes and who may use them, its sealed secret, a
  * `version` that changes with every new secret (revoking MCP tokens issued against it) and, in a shared
  * mode, the hash of its header token. Delegated methods also have one TOPdesk session per member, and their
- * personal API token if they added one. `knowledge` names the search index a method is the source of. A
- * grant record per connected MCP client lets members see and revoke theirs.
+ * personal API token if they added one. `knowledge` names the search index a method is the source of. An
+ * environment's custom settings are under `settings:` and its host. A grant record per connected MCP client
+ * lets members see and revoke theirs.
  */
 export class TopdeskConnectionStore {
   /** `retention` says whether the organisation has zero data retention, see `ZeroRetention`. */
@@ -213,6 +218,7 @@ export class TopdeskConnectionStore {
         everyone: previous ? previous.everyone : config.everyone, members: previous?.members,
         secret, tokenHash, version: randomToken(), ...kept
       });
+      await this.#deleteUnusedSettings(storage);
       return saved;
     });
     if (result.knowledgeOff) await this.#eraseKnowledge(knowledge);
@@ -228,12 +234,20 @@ export class TopdeskConnectionStore {
     return this.#removeMethods(record => hostOf(record) === host);
   }
 
+  /** Deletes the custom settings of environments that have no sign-in method left, so aren't there anymore. */
+  async #deleteUnusedSettings(storage) {
+    const hosts = [...(await storage.list({ prefix: "env:" })).values()].map(hostOf);
+    const keys = [...(await storage.list({ prefix: settingsPrefix })).keys()];
+    await this.#deleteKeys(storage, keys.filter(key => !hosts.includes(key.slice(settingsPrefix.length))));
+  }
+
   /** Removes the methods that match, with their TOPdesk sign-ins and API tokens: all of them or, when it fails, none. */
   async #removeMethods(matches) {
     const removed = await this.ctx.storage.transaction(async storage => {
       const records = [...(await storage.list({ prefix: "env:" })).values()].filter(matches);
       await this.#deleteKeys(storage, records.map(({ envId }) => envKey(envId)));
       await this.#deleteUserTokens(storage, owner => records.some(({ envId }) => owner.startsWith(envId + ":")));
+      await this.#deleteUnusedSettings(storage);
       return records;
     });
     for (const { knowledge } of removed) if (knowledge) await this.#eraseKnowledge(knowledge);
@@ -316,7 +330,7 @@ export class TopdeskConnectionStore {
 
   /**
    * A method's full credentials for server-side use: `{ envId, name, label, url, mode, id, secret, version, scopes,
-   * knowledge, zeroRetention }`, where `label` says where MCP works and as whom. With a `userId`, only what that member
+   * knowledge, settings, zeroRetention }`, where `label` says where MCP works and as whom. With a `userId`, only what that member
    * may use, and null when that is nothing. `knowledge` names the environment's semantic search index when it's on and in scope.
    */
   async credentials(envId, userId = null) {
@@ -333,8 +347,9 @@ export class TopdeskConnectionStore {
     const records = await this.#methods();
     const knowledge = scopes.includes(knowledgeScope)
       ? records.find(other => other.knowledge && other.url === url)?.knowledge ?? null : null;
+    const settings = await this.ctx.storage.get(settingsKey(hostOf(record))) ?? [];
     const name = uniqueName(record, records);
-    return { envId, name, label: connectionLabel(record, name), url, mode, id, secret, version, scopes, knowledge, zeroRetention: this.retention.on };
+    return { envId, name, label: connectionLabel(record, name), url, mode, id, secret, version, scopes, knowledge, settings, zeroRetention: this.retention.on };
   }
 
   async resolveToken(envId, token) {

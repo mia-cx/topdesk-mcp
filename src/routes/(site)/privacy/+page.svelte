@@ -32,7 +32,8 @@
     <li>
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client
       IDs or API login names, and the matching secrets. Secrets are encrypted
-      before they're stored.
+      before they're stored. Also the names and descriptions of the custom
+      settings your admins add.
     </li>
     <li>
       Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are
@@ -50,11 +51,11 @@
     <li>
       An audit log for your organisation's admins: who read or changed something
       in TOPdesk through MCP or changed settings on the dashboard, when, with
-      which client, and the record's number and changed fields. It never
-      includes what a ticket says or what you searched for. Entries are deleted
-      after 90 days, unless your organisation's admins chose another period,
-      from 30 days to 2 years. With zero data retention there is no log, and
-      turning it on deletes the existing one.
+      which client, the record's number, the changed fields and the custom
+      settings used. It never includes what a ticket says or what you searched
+      for. Entries are deleted after 90 days, unless your organisation's admins
+      chose another period, from 30 days to 2 years. With zero data retention
+      there is no log, and turning it on deletes the existing one.
     </li>
     <li>
       A search index of your TOPdesk knowledge items, if an admin turns on
@@ -99,11 +100,11 @@
 
   <h2>Deleting data</h2>
   <p>
-    Deleting an environment deletes its credentials and its members' TOPdesk
-    sign-ins and API tokens. Turning off semantic search deletes its index, and
-    so does deleting the environment or the sign-in method it reads with.
-    Removing a member deletes theirs. Deleting an organisation deletes
-    everything stored for it.
+    Deleting an environment deletes its credentials and custom settings, and its
+    members' TOPdesk sign-ins and API tokens. Turning off semantic search
+    deletes its index, and so does deleting the environment or the sign-in
+    method it reads with. Removing a member deletes theirs. Deleting an
+    organisation deletes everything stored for it.
   </p>
 
   <h2>Contact</h2>
