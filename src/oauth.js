@@ -572,7 +572,7 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   if (!orgIdPattern.test(orgId ?? "") || !environmentId.test(envId ?? "") || typeof userId !== "string") return null;
   const credentials = await orgStore(env, orgId).grantCredentials(envId, userId, issuedAt, grantId);
   if (!credentials || credentials.version !== version) return null;
-  const actor = { orgId, userId, environment: credentials.label, client: credentials.client };
+  const actor = { orgId, envId, userId, environment: credentials.label, client: credentials.client };
   if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;

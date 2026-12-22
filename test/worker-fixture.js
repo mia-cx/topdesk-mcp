@@ -112,6 +112,9 @@ export function startWorker(t, workos, topdesk, extraEnv = {}) {
   for (const file of readdirSync(".scratch/dist")) {
     if (file.endsWith(".gz")) modules[file] = { type: "data", contents: readFileSync(".scratch/dist/" + file) };
   }
+  // The limits of the deployed Worker, with counters of its own per test.
+  const limits = Object.fromEntries(config.env.staging.ratelimits
+    .map(({ name, namespace_id, simple }) => [name, { type: "rate-limit", namespace: namespace_id, simple }]));
   const values = Object.fromEntries(Object.entries({ ...env, ...extraEnv }).map(([key, value]) => [key, { type: "text", value }]));
   const runtime = new Miniflare({
     workers: [{
@@ -124,6 +127,7 @@ export function startWorker(t, workos, topdesk, extraEnv = {}) {
         env: {
           ...values,
           LOADER: { type: "worker-loader" },
+          ...limits,
           TOPDESK_CONNECTIONS: { type: "durable-object", worker: config.name, exportName: "TopdeskConnection" }
         }
       },

@@ -21,15 +21,15 @@ export const instructions = [
   "Answers may be up to " + maxAgeSeconds + " seconds old, as their age header says, and refresh after any write made here. Never poll or repeat a request to wait for a change."
 ].join(" ");
 
-/** Offers only what the connection's scopes allow. `log` is the audit log, see `audited`. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
-export function createServer(env, execute, cache, log) {
+/** Offers only what the connection's scopes allow. `log` is the audit log, see `audited`. `send` replaces `fetch` for TOPdesk. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one. */
+export function createServer(env, execute, cache, log, send = fetch) {
   const { version } = manifest;
   const access = env && connectionAccess(env);
   const server = new McpServer({ name: "topdesk", version }, {
     instructions: [instructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
-  const call = createClient(env, fetch, cache);
+  const call = createClient(env, send, cache);
   const logged = send => log ? audited(send, access, log) : send;
   const loggedCall = logged(call);
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);

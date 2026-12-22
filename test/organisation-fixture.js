@@ -96,5 +96,5 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   };
   const bearer = ({ access_token }) => tools({ Authorization: "Bearer " + access_token });
   const use = async (headers, name, args) => (await (await rpc(headers, "tools/call", { name, arguments: args })).json()).result;
-  return { use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
+  return { request, use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
 }

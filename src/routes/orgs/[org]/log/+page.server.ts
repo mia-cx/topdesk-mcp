@@ -24,6 +24,7 @@ function result({ operation, outcome }: Entry) {
   if (outcome === "failed") return { ok: false, text: "No answer" };
   if (outcome === "incomplete") return { ok: false, text: "Not fully done" };
   if (!outcome) return { ok: false, text: "Unknown" };
+  if (outcome === "429") return { ok: false, text: "Too many requests" };
   const ok = outcome.startsWith("2") || outcome === "304";
   return { ok, text: ok ? "Done" : "TOPdesk error " + outcome };
 }

@@ -13,6 +13,7 @@ import {
   unauthorizedResponse,
   verifyAccessToken
 } from "./oauth.js";
+import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
 import { orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
@@ -45,7 +46,7 @@ function tenantReads(env, config) {
 }
 
 /** The organisation's audit log for one MCP request, see `audited`. `flush` stores the entries passed to `add`. */
-function auditLog(env, { orgId, ...who }) {
+function auditLog(env, { orgId, envId, ...who }) {
   const store = orgStore(env, orgId);
   const added = [];
   const report = error => console.error("Audit log failed: " + error.message);
@@ -86,6 +87,8 @@ export default {
   }
 };
 
+const signInPaths = new Set(["/oauth/register", "/oauth/token", "/oauth/callback", "/auth/login", "/auth/callback"]);
+
 /** Serves OAuth endpoints and `/mcp` directly and everything else through SvelteKit. */
 async function route(request, env, ctx) {
   const url = new URL(request.url);
@@ -100,6 +103,10 @@ async function route(request, env, ctx) {
     if (request.method === "OPTIONS") return oauthPreflight();
     if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, OPTIONS" } });
     return authorizationServerMetadata(url.origin);
+  }
+  if (signInPaths.has(url.pathname) && request.method !== "OPTIONS") {
+    const refusal = await limitSignIn(env, request, url);
+    if (refusal) return refusal;
   }
   if (url.pathname === "/oauth/register") return handleRegister(request, env);
   if (url.pathname === "/oauth/token") return handleToken(request, env, url);
@@ -132,11 +139,14 @@ async function route(request, env, ctx) {
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   }
   if (!config && (!request.body || request.headers.get("Content-Length") === "0")) return noContent();
+  const limits = connectionLimits(env, request, actor);
+  const refusal = await limits.refusal();
+  if (refusal) return refusal;
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
   const log = actor && auditLog(env, actor);
-  const server = createServer(config, executeWorker.bind(null, env.LOADER), tenantReads(env, config), log);
+  const server = createServer(config, executeWorker.bind(null, env.LOADER), tenantReads(env, config), log, limits.send);
   await server.connect(transport);
   try {
     const response = await transport.handleRequest(request);

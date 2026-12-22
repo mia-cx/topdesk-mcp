@@ -38,7 +38,7 @@ export async function storedConnection(env, token) {
   const credentials = await orgStore(env, organizationId).resolveToken(envId, secret);
   return credentials && {
     config: clientConfig(credentials),
-    actor: { orgId: organizationId, environment: credentials.label, client: "Header token" }
+    actor: { orgId: organizationId, envId, environment: credentials.label, client: "Header token" }
   };
 }
 

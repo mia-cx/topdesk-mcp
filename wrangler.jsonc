@@ -20,6 +20,12 @@
         "WORKOS_REDIRECT_URI": "https://staging.topdesk.mcp.mia.cx/auth/callback",
         "NOINDEX": "true"
       },
+      "ratelimits": [
+        { "name": "LIMIT_30", "namespace_id": "730100", "simple": { "limit": 30, "period": 60 } },
+        { "name": "LIMIT_120", "namespace_id": "730101", "simple": { "limit": 120, "period": 60 } },
+        { "name": "LIMIT_300", "namespace_id": "730102", "simple": { "limit": 300, "period": 60 } },
+        { "name": "LIMIT_1000", "namespace_id": "730103", "simple": { "limit": 1000, "period": 60 } }
+      ],
       "worker_loaders": [{ "binding": "LOADER" }],
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     },
@@ -30,6 +36,12 @@
         "WORKOS_CLIENT_ID": "client_01MA4TAACEFM85APC5Z26WSVBY",
         "WORKOS_REDIRECT_URI": "https://topdesk.mcp.mia.cx/auth/callback"
       },
+      "ratelimits": [
+        { "name": "LIMIT_30", "namespace_id": "730200", "simple": { "limit": 30, "period": 60 } },
+        { "name": "LIMIT_120", "namespace_id": "730201", "simple": { "limit": 120, "period": 60 } },
+        { "name": "LIMIT_300", "namespace_id": "730202", "simple": { "limit": 300, "period": 60 } },
+        { "name": "LIMIT_1000", "namespace_id": "730203", "simple": { "limit": 1000, "period": 60 } }
+      ],
       "worker_loaders": [{ "binding": "LOADER" }],
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
     }
