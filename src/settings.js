@@ -439,7 +439,7 @@ export function fixedValue(setting, typed) {
     // Noon, so that it's the same day in every European and American time zone.
     date: () => typed + "T12:00:00Z",
     searchlist: () => uuid.test(typed) ? { id: typed } : { name: typed }
-  }[setting.kind]?.() ?? (["text", "memo"].includes(setting.kind) ? typed : undefined);
+  }[setting.kind]?.() ?? (setting.kind === "text" ? typed : undefined);
   const usable = writesOf(setting.type).filter(write => carries(write, setting));
   return usable.every(write => values[setting.kind].valid(value, write, setting)) ? value : undefined;
 }

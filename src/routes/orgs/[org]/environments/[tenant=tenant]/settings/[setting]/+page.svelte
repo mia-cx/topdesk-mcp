@@ -77,7 +77,9 @@
   // Only a yes or no field can be ticked.
   let behaviours = $derived(
     allBehaviours.filter(
-      ({ value }) => value !== "block" || chosenKind === "boolean",
+      ({ value }) =>
+        value === "keep" ||
+        (value === "block" ? chosenKind === "boolean" : chosenKind !== "memo"),
     ),
   );
   let chosenBehaviour = $derived(
@@ -210,29 +212,18 @@
                     ? "Value, by name or ID"
                     : "Value, by ID"}
               </Label>
-              {#if chosenKind === "memo"}
-                <Textarea
+              {#key chosenKind}
+                <Input
                   id="setting-value"
                   name="value"
-                  value={saved?.value ?? ""}
+                  type={chosenKind === "number" || chosenKind === "date"
+                    ? chosenKind
+                    : "text"}
+                  step={chosenKind === "number" ? "any" : undefined}
+                  value={saved?.kind === chosenKind ? (saved.value ?? "") : ""}
                   required
                 />
-              {:else}
-                {#key chosenKind}
-                  <Input
-                    id="setting-value"
-                    name="value"
-                    type={chosenKind === "number" || chosenKind === "date"
-                      ? chosenKind
-                      : "text"}
-                    step={chosenKind === "number" ? "any" : undefined}
-                    value={saved?.kind === chosenKind
-                      ? (saved.value ?? "")
-                      : ""}
-                    required
-                  />
-                {/key}
-              {/if}
+              {/key}
             </div>
           {/if}
         {/if}

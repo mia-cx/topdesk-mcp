@@ -406,7 +406,7 @@ test("admins manage settings, and clients see each change at their next request"
 
   for (const [fields, message] of [
     [{ ...byHand, kind: "text" }, /Only a yes or no field can block/], [{ ...mail, name: "no mail" }, /letters, digits and underscores/], [{ ...mail, description: "" }, /description/],
-    [{ ...mail, number: 6 }, /tab and a number/], [{ ...mail, type: "person", kind: "memo" }, /change this kind of field for persons/],
+    ...[mail, { ...mail, behaviour: "fill", value: "x" }].map(setting => [{ ...setting, kind: "memo" }, /can only fill it in/]), [{ ...mail, number: 6 }, /tab and a number/], [{ ...mail, type: "person", kind: "memo" }, /change this kind of field for persons/],
     [{ ...mail, choose: "fields", fields: "procesingStatus" }, /no field called procesingStatus for incidents/]
   ]) {
     const refused = await save(fields);

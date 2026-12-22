@@ -84,6 +84,8 @@ export class SettingsStore {
     if (!known) return "Choose a record type.";
     if (!known.kinds.includes(kind)) return kinds.includes(kind) ? "TOPdesk's API can't change this kind of field for " + known.label + "." : "Choose a kind of field.";
     if (behaviour === "block" && kind !== "boolean") return "Only a yes or no field can block changes.";
+    // It's a log: TOPdesk's own example has a time and a name above each text.
+    if (kind === "memo" && behaviour !== "keep") return "TOPdesk can add to a long text instead of replacing it, so agents can only fill it in.";
     if (type === "asset") {
       if (!/^[\w.-]{1,100}$/.test(field)) return "Enter the ID of the asset field.";
     } else if (![1, 2].includes(tab) || ![1, 2, 3, 4, 5].includes(number)) return "Choose a tab and a number.";
