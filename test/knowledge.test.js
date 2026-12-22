@@ -244,6 +244,11 @@ function localIndex(t, kb) {
     get: async key => structuredClone(stored.get(key)),
     put: async (key, value) => { stored.set(key, structuredClone(value)); },
     getAlarm: async () => alarm,
+    deleteAlarm: async () => { alarm = null; },
+    deleteAll: async () => {
+      stored.clear();
+      for (const table of ["items", "words", "found"]) database.exec("DROP TABLE IF EXISTS " + table);
+    },
     // Like the real one: an alarm for the very time of the one that's running never goes off.
     setAlarm: async time => { alarm = time === running ? null : time; },
     sql: {
@@ -490,4 +495,11 @@ test("admins see old items that are found often, and with zero data retention no
   assert.equal(counted(), 1);
   await pass(25);
   assert.equal(counted(), 0);
+
+  // Counting that's still going on when an admin turns knowledge search off leaves nothing behind.
+  organisation.zeroRetention = false;
+  const counting = count(1, 1);
+  await index.eraseKnowledge();
+  await counting;
+  assert.throws(counted, /no such table/);
 });

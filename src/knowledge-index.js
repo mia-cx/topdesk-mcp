@@ -202,7 +202,9 @@ export class KnowledgeIndex {
 
   /** Counts these items as found once more, each `{ id, number, url }`. */
   async countFound(items) {
-    if (!this.orgId || await this.organisationKeepsNothing()) return;
+    const dropped = !this.orgId || await this.organisationKeepsNothing();
+    // The index may have been erased while the organisation answered.
+    if (dropped || !this.orgId) return;
     for (const { id, number, url } of items) {
       this.#sql(`INSERT INTO found (ki, day, count, number, url) VALUES (?, ?, 1, ?, ?)
         ON CONFLICT (ki, day) DO UPDATE SET count = count + 1, number = excluded.number, url = excluded.url`,
