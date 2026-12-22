@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { base64url, digest, open, randomToken, seal } from "./sealed.js";
+import { apiTokenScopes } from "./scopes.js";
 import { clientConfig, environmentId, isShared, orgStore, storageReady } from "./worker-connections.js";
 import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
 
@@ -575,8 +576,11 @@ async function liveGrant(env, { orgId, envId, userId, version, issuedAt, session
   if (isShared(credentials.mode)) return { config: clientConfig(credentials), sessionId: null, actor };
   const userToken = await liveUserTopdeskToken(env, orgId, credentials, userId, sessionId);
   if (!userToken) return null;
+  const apiToken = apiTokenScopes(credentials.mode, credentials.scopes).length
+    ? await orgStore(env, orgId).getApiToken(envId, userId)
+    : null;
   return {
-    config: clientConfig(credentials, userToken),
+    config: clientConfig(credentials, userToken, apiToken),
     sessionId: userToken.sessionId,
     actor
   };
