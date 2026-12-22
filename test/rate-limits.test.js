@@ -3,9 +3,16 @@ import test from "node:test";
 import { Response } from "miniflare";
 import { organisation } from "./organisation-fixture.js";
 
+/** Waits for the next minute when this one is nearly over, because the counters start again with it. */
+async function wholeMinute() {
+  const left = 60_000 - Date.now() % 60_000;
+  if (left < 15_000) await new Promise(resolve => setTimeout(resolve, left + 100));
+}
+
 const times = (count, run) => Promise.all(Array.from({ length: count }, run));
 
 test("a person and a header token each have their own allowance, and TOPdesk gets no more than that", async t => {
+  await wholeMinute();
   let sent = 0;
   const { bo, ada, addEnvironment, connect, tools, use } = await organisation(t, (request, url) => {
     if (url.pathname === "/tas/api/operatorChanges") sent++;
@@ -44,6 +51,7 @@ test("a person and a header token each have their own allowance, and TOPdesk get
 });
 
 test("an address that keeps registering clients or signing in has to wait", async t => {
+  await wholeMinute();
   const { request } = await organisation(t);
   const from = (ip, path) => request(path, { headers: { "CF-Connecting-IP": ip } });
   const statuses = (await times(40, () => from("192.0.2.1", "/auth/login"))).map(({ status }) => status);
@@ -54,6 +62,7 @@ test("an address that keeps registering clients or signing in has to wait", asyn
 });
 
 test("a script with direct credentials can't send TOPdesk token requests without end", async t => {
+  await wholeMinute();
   let signIns = 0;
   const { use } = await organisation(t, () => {
     signIns++;

@@ -103,7 +103,7 @@ export const scopeGroups = {
 
 const modeScopes = mode => (scopeGroups[mode] ?? []).flatMap(group => group.scopes);
 
-/** Knowledge search needs this scope, which has the same ID in every mode. */
+/** Semantic search needs this scope, which has the same ID in every mode. */
 export const knowledgeScope = "knowledge-items.read";
 
 /** The IDs in `ids` that are scopes of this mode. */

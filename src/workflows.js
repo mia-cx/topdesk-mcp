@@ -129,7 +129,7 @@ export const workflows = [
   workflow("get_person", "Get a person or operator by ID.", { ...people, id }, ({ kind, id, dryRun, ...query }) => ({
     operation: "GET " + peoplePath(kind) + (kind === "operator" ? "/id/{id}" : "/{id}"), path: { id }, query, dryRun
   })),
-  workflow("list_knowledge_items", "List Knowledge Base items with optional FIQL, paging, and language.", {
+  workflow("list_knowledge_items", "List Knowledge Base items with optional FIQL, paging, and language. FIQL can't filter on title or text: use find_knowledge_items for that.", {
     ...knowledgeOptions, query, start, page_size: size(1000)
   }, ({ family, dryRun, ...query }) => ({ operation: "GET " + knowledge, family, query, dryRun })),
   workflow("get_knowledge_item", "Get a Knowledge Base item by ID or number.", { ...knowledgeOptions, identifier: id },

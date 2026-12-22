@@ -63,7 +63,7 @@ test("the hosted MCP scopes credentials to one request and previews writes insid
   t.after(() => client.close());
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name), [
-    "search", "call", "execute", "list_incidents", "get_incident", "create_incident", "update_incident",
+    "search", "call", "execute", "find_knowledge_items", "list_incidents", "get_incident", "create_incident", "update_incident",
     "list_changes", "get_change", "create_change", "list_assets", "get_asset", "list_people", "get_person",
     "list_knowledge_items", "get_knowledge_item"
   ]);

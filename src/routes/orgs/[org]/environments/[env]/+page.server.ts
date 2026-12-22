@@ -32,9 +32,9 @@ type Environment = {
   everyone: boolean;
   /** Scopes an admin chose for a member, by user ID. */
   members: Record<string, string[]>;
-  /** Whether knowledge search for this tenant reads with this environment. */
+  /** Whether semantic search for this tenant reads with this environment. */
   knowledge: boolean;
-  /** The label of the environment that knowledge search for this tenant reads with, if it's on. */
+  /** The label of the environment that semantic search for this tenant reads with, if it's on. */
   knowledgeSource: string | null;
 };
 
@@ -100,7 +100,7 @@ export const load: PageServerLoad = async (event) => {
   return {
     environment,
     members: members.sort((a, b) => a.email.localeCompare(b.email)),
-    /** Null where knowledge search can't be turned on. */
+    /** Null where semantic search can't be turned on. */
     knowledge:
       isShared(environment.mode) && environment.scopes.includes(knowledgeScope)
         ? {
@@ -201,7 +201,7 @@ export const actions = {
       ...(!environment || scopes.join() !== environment.scopes.join()
         ? ["scopes: " + scopes.join(", ")]
         : []),
-      ...(result.knowledgeOff ? ["knowledge search turned off"] : []),
+      ...(result.knowledgeOff ? ["semantic search turned off"] : []),
     ];
     if (changed.length)
       await audit(
@@ -277,14 +277,14 @@ export const actions = {
     const about = { environment: environment.label };
     if (field("search") === "off") {
       if (await store.turnOffKnowledge(environment.envId))
-        await audit(env, orgId, user, "Turned off knowledge search", about);
+        await audit(env, orgId, user, "Turned off semantic search", about);
     } else {
       if (!(await store.turnOnKnowledge(orgId, environment.envId)))
         return fail(409, {
-          message: "Knowledge search can't be turned on for this environment.",
+          message: "Semantic search can't be turned on for this environment.",
         });
       if (!environment.knowledge)
-        await audit(env, orgId, user, "Turned on knowledge search", about);
+        await audit(env, orgId, user, "Turned on semantic search", about);
     }
     redirect(303, event.url.pathname);
   },

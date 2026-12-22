@@ -27,10 +27,10 @@ export function orgStore(env, organizationId) {
   return env.TOPDESK_CONNECTIONS.getByName(organizationId);
 }
 
-/** The name of the index that knowledge search uses for a TOPdesk URL in one organisation. */
+/** The name of the index that semantic search uses for a TOPdesk URL in one organisation. */
 export const knowledgeName = (organizationId, url) => "knowledge:" + organizationId + ":" + new URL(url).host;
 
-/** The Durable Object that holds a knowledge search index, see `KnowledgeIndex`. */
+/** The Durable Object that holds a semantic search index, see `KnowledgeIndex`. */
 export function knowledgeIndex(env, name) {
   return env.TOPDESK_CONNECTIONS.getByName(name);
 }
@@ -118,7 +118,7 @@ export class TopdeskConnectionStore {
   /**
    * Every environment, with `label`: its name, or the tenant's host when it has none. With a `userId`,
    * `scopes` are the ones that member may use, which is none without access. Without one, `knowledgeSource`
-   * is the label of the environment that knowledge search for the same tenant is turned on for, if any.
+   * is the label of the environment that semantic search for the same tenant is turned on for, if any.
    */
   async listEnvironments(userId = null) {
     const records = await this.ctx.storage.list({ prefix: "env:" });
@@ -156,7 +156,7 @@ export class TopdeskConnectionStore {
   /**
    * Creates or changes an environment. `config.everyone` sets the default access of a new one. Without `config.secret` it keeps the saved secret, version and
    * header token, so nobody is signed out. A saved secret only works for the URL, mode and ID it was
-   * entered with, which also keeps it from being sent to another tenant. Knowledge search stays on as long
+   * entered with, which also keeps it from being sent to another tenant. Semantic search stays on as long
    * as the environment is shared, has its scope and keeps its URL; `knowledgeOff` says it was turned off.
    */
   async saveEnvironment(envId, config) {
@@ -209,7 +209,7 @@ export class TopdeskConnectionStore {
   }
 
   /**
-   * Turns knowledge search on for the environment's tenant, with this shared environment as the source.
+   * Turns semantic search on for the environment's tenant, with this shared environment as the source.
    * When it's on already, this updates the whole index now. Returns whether it's possible: it needs the
    * scope, and only one environment per tenant can be the source.
    */
@@ -236,7 +236,7 @@ export class TopdeskConnectionStore {
         .catch(error => console.error(new Fault("Couldn't delete the counts of a knowledge index", { cause: error })))));
   }
 
-  /** Turns knowledge search off and deletes its index. Returns whether it was on. */
+  /** Turns semantic search off and deletes its index. Returns whether it was on. */
   async turnOffKnowledge(envId) {
     const record = await this.ctx.storage.get(envKey(envId));
     if (!record?.knowledge) return false;
@@ -247,7 +247,7 @@ export class TopdeskConnectionStore {
 
   /**
    * For the index: the `credentials` of the environment it reads with, which are null while the organisation
-   * is closed, and whether the organisation has `zeroRetention`. Returns null once knowledge search is off, and the index then deletes itself.
+   * is closed, and whether the organisation has `zeroRetention`. Returns null once semantic search is off, and the index then deletes itself.
    */
   async knowledgeSource(envId) {
     const record = await this.ctx.storage.get(envKey(envId));
@@ -286,7 +286,7 @@ export class TopdeskConnectionStore {
   /**
    * Full credentials for server-side use: `{ envId, label, url, mode, id, secret, version, scopes, knowledge, zeroRetention }`.
    * With a `userId`, only what that member may use, and null when that is nothing. `knowledge` names the
-   * tenant's knowledge search index when it's on and in scope.
+   * tenant's semantic search index when it's on and in scope.
    */
   async credentials(envId, userId = null) {
     const [record, closed] = await Promise.all([

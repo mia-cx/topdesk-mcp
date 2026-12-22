@@ -12,7 +12,8 @@ export const fiql = {
 const knowledgeItems = "/services/knowledge-base-v1/knowledgeItems";
 const knowledgeQuirks = [
   "Use start and page_size, not pageStart and pageSize.",
-  "language is a BCP 47 tag. Items without a translation for the selected language are omitted."
+  "language is a BCP 47 tag. Items without a translation for the selected language are omitted.",
+  "TOPdesk can't filter on title, keywords or text. The find_knowledge_items tool finds items by those."
 ];
 
 const hints = new Map(Object.entries({

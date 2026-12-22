@@ -71,6 +71,36 @@ export function words(text) {
   }))];
 }
 
+/** What a word of the query counts for, by where an item has it. In part is `reset` in `wachtwoordreset`. */
+export const wordWeights = { title: 3, titleInPart: 1.5, body: 1 };
+const minPartLength = 4;
+const minStemLength = 5;
+
+/** Whether a word of a title has the query's `word` in it, or is what that starts with, as in `resetten` and `reset`. */
+export const matchesInPart = (word, term) => word !== term && (word.length >= minPartLength && term.includes(word) ||
+  term.length >= minStemLength && word.startsWith(term));
+
+/** What a place in a list counts for when lists are combined, by reciprocal rank fusion with its usual constant. */
+export const rankScore = rank => 1 / (61 + rank);
+
+/**
+ * Scores items by the words of the query that they have. `found` has a map per word, from an item to the
+ * word's weight in it, and `total` is the number of items. A rare word counts for more, and an item needs at
+ * least one word that few others have, or the rarest one of the query.
+ */
+export function scoreByWords(found, total) {
+  const byRarity = found.filter(({ size }) => size).sort((a, b) => a.size - b.size);
+  const rare = Math.max(5, total / 20, byRarity[0]?.size ?? 0);
+  const scores = new Map();
+  for (const weights of byRarity) {
+    const rarity = Math.log(1 + total / weights.size);
+    for (const [item, weight] of weights) {
+      if (weights.size <= rare || scores.has(item)) scores.set(item, (scores.get(item) ?? 0) + weight * rarity);
+    }
+  }
+  return scores;
+}
+
 /** A short passage around the words that match `query`, or else the start of the part that `closest` numbers. */
 export function excerpt(parts, query, closest = 0) {
   const wanted = words(query).filter(word => word.length > 2).sort((a, b) => b.length - a.length);

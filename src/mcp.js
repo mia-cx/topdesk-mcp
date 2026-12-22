@@ -27,13 +27,13 @@ export const instructions = [
  * Offers only what the connection's scopes allow. `cache` is where reads for this tenant are shared, a
  * `ReadCache` or a remote one. The hosted server also passes `log`, the audit log (see `audited`), `send`,
  * which replaces `fetch` for TOPdesk, `monitor` for timings and faults (see `monitored`), and
- * `knowledgeSearch` when the tenant has a knowledge index: its `search(query)` and `count(items)`, see
+ * `knowledgeSearch` when semantic search is on: the index's `search(query)` and `count(items)`, see
  * `findKnowledgeItems`.
  */
 export function createServer(env, execute, { cache, log, send = fetch, monitor, knowledgeSearch } = {}) {
   const { version } = manifest;
   const access = env && connectionAccess(env);
-  const knowledge = Boolean(knowledgeSearch && access?.allows(knowledgeRead, lookup(knowledgeRead).family));
+  const knowledge = Boolean(access?.allows(knowledgeRead, lookup(knowledgeRead).family));
   const server = new McpServer({ name: "topdesk", version }, {
     instructions: [instructions, knowledge && knowledgeInstructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
@@ -93,7 +93,9 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
     return { dryRun: true, result, previews };
   });
   if (knowledge) {
-    tool("find_knowledge_items", "Find knowledge items by meaning and by exact word. Returns at most 5 with number, title, an excerpt, the date of the last update and a link. Read the whole item with get_knowledge_item.", knowledgeInput, async (args, signal) => {
+    const looksIn = knowledgeSearch ? "meaning, by the words in their text, and by the words in their title, keywords and number, also in part"
+      : "the words in their title, keywords and number, also in part";
+    tool("find_knowledge_items", "Find knowledge items by " + looksIn + ". Returns at most 5 with number, title, an excerpt, the date of the last update and a link. Read the whole item with get_knowledge_item.", knowledgeInput, async (args, signal) => {
       let target = null;
       try {
         const found = await findKnowledgeItems({ ...knowledgeSearch, call, url: env.TOPDESK_URL }, args, signal);

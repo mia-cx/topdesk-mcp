@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createClient } from "./client.js";
 import { Fault } from "./fault.js";
 import { contentFields, knowledgeList, knowledgeRead, modifiedFields } from "./knowledge.js";
-import { embeddingTexts, textParts, words } from "./knowledge-text.js";
+import { embeddingTexts, rankScore, scoreByWords, textParts, wordWeights, words } from "./knowledge-text.js";
 import { clientConfig, orgStore } from "./worker-connections.js";
 
 const model = "@cf/baai/bge-m3";
@@ -28,12 +28,8 @@ const singleReadGapMs = 1000;
 // More than a search returns, because the caller may not be allowed to open the best ones.
 const maxCandidates = 25;
 const maxRanked = 50;
-// Reciprocal rank fusion with its usual constant: being high in either list counts, being in both counts more.
-const fusionConstant = 60;
 // bge-m3 gives unrelated texts up to about 0.45, and related ones, also across languages, from about 0.55.
 const minSimilarity = 0.45;
-const titleWeight = 3;
-const bodyWeight = 1;
 const maxQueryWords = 32;
 
 const yearMs = 365 * dayMs;
@@ -127,7 +123,7 @@ function ranking(entries) {
 }
 
 /**
- * The knowledge search index of one TOPdesk tenant in one organisation, in a Durable Object of its own.
+ * The semantic search index of one TOPdesk tenant in one organisation, in a Durable Object of its own.
  * For each translation of a knowledge item it keeps the item's ID, a hash, embeddings, and which words
  * occur in it, without their order or number. It never stores the text. It also counts per day how often each
  * item was found, unless the organisation has zero data retention.
@@ -316,7 +312,7 @@ export class KnowledgeIndex {
         scores.set(id, {
           // The translation that has the words wins, because the other one may not mention an error code.
           id, language, part: known?.language === language ? known.part : part,
-          score: (known?.score ?? 0) + 1 / (fusionConstant + rank + 1)
+          score: (known?.score ?? 0) + rankScore(rank)
         });
       });
     }
@@ -341,28 +337,20 @@ export class KnowledgeIndex {
   }
 
   /**
-   * Scores each item by the query's words in it: a rare word counts for more, and one in the title, keywords
-   * or number for more again. FTS5's own ranking needs the position of every word, from which the text could
-   * be put back together. An item needs at least one word that few others have. Between translations with
-   * the same score, the one in `closest`, a language per item, comes first.
+   * Scores each item by the query's words in it, see `scoreByWords`. FTS5's own ranking needs the position
+   * of every word, from which the text could be put back together. Between translations with the same score,
+   * the one in `closest`, a language per item, comes first.
    */
   #byWord(items, query, closest) {
-    const rare = Math.max(5, items.size / 20);
     const rows = (column, word) => this.#sql("SELECT rowid FROM words WHERE words MATCH ?", column + ' : "' + word + '"');
     const found = query.slice(0, maxQueryWords).map(word => {
-      const weights = new Map(rows("body", word).map(({ rowid }) => [rowid, bodyWeight]));
-      for (const { rowid } of rows("title", word)) weights.set(rowid, (weights.get(rowid) ?? 0) + titleWeight);
+      const weights = new Map(rows("body", word).map(({ rowid }) => [rowid, wordWeights.body]));
+      for (const { rowid } of rows("title", word)) weights.set(rowid, (weights.get(rowid) ?? 0) + wordWeights.title);
       return weights;
-    }).sort((a, b) => a.size - b.size);
-    const scores = new Map();
-    for (const weights of found) {
-      const rarity = Math.log(1 + items.size / weights.size);
-      for (const [id, weight] of weights) {
-        if (weights.size <= rare || scores.has(id)) scores.set(id, (scores.get(id) ?? 0) + weight * rarity);
-      }
-    }
+    });
     const isClosest = ({ ki, language }) => closest.get(ki) === language;
-    return [...scores].map(([id, score]) => ({ ...items.get(id), score })).sort((a, b) => isClosest(b) - isClosest(a));
+    return [...scoreByWords(found, items.size)].map(([id, score]) => ({ ...items.get(id), score }))
+      .sort((a, b) => isClosest(b) - isClosest(a));
   }
 
   /** Does one piece of work and returns how long to wait before the next. */
