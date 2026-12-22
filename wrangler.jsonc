@@ -18,6 +18,8 @@
       "vars": {
         "WORKOS_CLIENT_ID": "client_01MA4TAA454K8NTMRTKN6HFQMX",
         "WORKOS_REDIRECT_URI": "https://staging.topdesk.mcp.mia.cx/auth/callback",
+        "PUBLIC_SENTRY_DSN": "https://5a093d310af8d7c89a5911a9f8226cea@o4511052391186432.ingest.de.sentry.io/4512645548802128",
+        "PUBLIC_SENTRY_ENVIRONMENT": "staging",
         "NOINDEX": "true"
       },
       "ratelimits": [
@@ -26,6 +28,7 @@
         { "name": "LIMIT_300", "namespace_id": "730102", "simple": { "limit": 300, "period": 60 } },
         { "name": "LIMIT_1000", "namespace_id": "730103", "simple": { "limit": 1000, "period": 60 } }
       ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "worker_loaders": [{ "binding": "LOADER" }],
       "ai": { "binding": "AI" },
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }
@@ -35,7 +38,9 @@
       "routes": [{ "pattern": "topdesk.mcp.mia.cx", "custom_domain": true }],
       "vars": {
         "WORKOS_CLIENT_ID": "client_01MA4TAACEFM85APC5Z26WSVBY",
-        "WORKOS_REDIRECT_URI": "https://topdesk.mcp.mia.cx/auth/callback"
+        "WORKOS_REDIRECT_URI": "https://topdesk.mcp.mia.cx/auth/callback",
+        "PUBLIC_SENTRY_DSN": "https://5a093d310af8d7c89a5911a9f8226cea@o4511052391186432.ingest.de.sentry.io/4512645548802128",
+        "PUBLIC_SENTRY_ENVIRONMENT": "production"
       },
       "ratelimits": [
         { "name": "LIMIT_30", "namespace_id": "730200", "simple": { "limit": 30, "period": 60 } },
@@ -43,6 +48,7 @@
         { "name": "LIMIT_300", "namespace_id": "730202", "simple": { "limit": 300, "period": 60 } },
         { "name": "LIMIT_1000", "namespace_id": "730203", "simple": { "limit": 1000, "period": 60 } }
       ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "worker_loaders": [{ "binding": "LOADER" }],
       "ai": { "binding": "AI" },
       "durable_objects": { "bindings": [{ "name": "TOPDESK_CONNECTIONS", "class_name": "TopdeskConnection" }] }

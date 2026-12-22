@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { lookup } from "./catalog.js";
-import { encode, decode } from "./body.js";
+import { encode, decode, TopdeskFault } from "./body.js";
 import { incidentList, incidentLookup, incidentRead, unlinkedIncident, writtenIncident } from "./incidents.js";
 import { connectionAccess, isRead, sessions } from "./scopes.js";
 
@@ -196,10 +196,17 @@ export function createClient(env, send = fetch, cache = null) {
     }
 
     checkRequired(detail, url, headers, body);
-    const response = await send(url, {
+    const init = {
       method, headers, body: encode(body, media, headers), redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
+    };
+    // The connection can fail or time out before the answer starts, and also halfway through it.
+    const received = answer => answer.catch(cause => {
+      signal.throwIfAborted();
+      if (cause.tooLarge || cause instanceof TopdeskFault) throw cause;
+      throw new TopdeskFault(cause.name === "TimeoutError" ? "TOPdesk didn't answer within 20 seconds." : "Couldn't reach TOPdesk.", { cause });
     });
+    const response = await received(send(url, init));
     const unchanged = method === "GET" && response.status === 304 && headers.has("if-none-match");
     const result = { status: response.status, ok: response.ok || unchanged, headers: {} };
     for (const name of responseHeaders) {
@@ -209,7 +216,7 @@ export function createClient(env, send = fetch, cache = null) {
     if (sessions.has(operation)) {
       result.headers = {};
       if (response.ok && (token || login)) {
-        const data = await decode(response);
+        const data = await received(decode(response));
         if (token && typeof data?.access_token === "string" && data.access_token) {
           const lifetime = data.expires_in ?? 900;
           if (!Number.isSafeInteger(lifetime) || lifetime <= 0) throw new Error("Invalid OAuth token lifetime");
@@ -237,7 +244,7 @@ export function createClient(env, send = fetch, cache = null) {
         result.data = consent && result.ok ? { browserUrl: url.href } : null;
       }
     } else {
-      result.data = await decode(response, input.binary);
+      result.data = await received(decode(response, input.binary));
       if (response.status === 403) result.note = forbiddenNote;
       if (response.status === 401 && apiToken) result.note = refusedTokenNote;
     }

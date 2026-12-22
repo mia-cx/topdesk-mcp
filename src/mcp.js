@@ -5,6 +5,7 @@ import { allowedTools, lookup, search, searchInput } from "./catalog.js";
 import { bundleReads } from "./bundle.js";
 import { createClient, callInput } from "./client.js";
 import { findKnowledgeItems, knowledgeInput, knowledgeInstructions, knowledgeRead } from "./knowledge.js";
+import { monitored } from "./monitored.js";
 import { maxAgeSeconds } from "./read-cache.js";
 import { connectionAccess } from "./scopes.js";
 import manifest from "../package.json" with { type: "json" };
@@ -23,11 +24,12 @@ export const instructions = [
 ].join(" ");
 
 /**
- * Offers only what the connection's scopes allow. `log` is the audit log, see `audited`. `send` replaces
- * `fetch` for TOPdesk. `cache` is where reads for this tenant are shared, a `ReadCache` or a remote one.
- * `searchKnowledge(query)` searches the tenant's knowledge index, if it has one.
+ * Offers only what the connection's scopes allow. `cache` is where reads for this tenant are shared, a
+ * `ReadCache` or a remote one. The hosted server also passes `log`, the audit log (see `audited`), `send`,
+ * which replaces `fetch` for TOPdesk, `monitor` for timings and faults (see `monitored`), and
+ * `searchKnowledge(query)`, which searches the tenant's knowledge index, if it has one.
  */
-export function createServer(env, execute, { cache, log, send = fetch, searchKnowledge } = {}) {
+export function createServer(env, execute, { cache, log, send = fetch, monitor, searchKnowledge } = {}) {
   const { version } = manifest;
   const access = env && connectionAccess(env);
   const knowledge = Boolean(searchKnowledge && access?.allows(knowledgeRead, lookup(knowledgeRead).family));
@@ -35,7 +37,8 @@ export function createServer(env, execute, { cache, log, send = fetch, searchKno
     instructions: [instructions, knowledge && knowledgeInstructions, access?.summary].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
-  const call = createClient(env, send, cache);
+  const client = createClient(env, send, cache);
+  const call = monitor ? monitored(client, monitor) : client;
   const logged = send => log ? audited(send, access, log) : send;
   const loggedCall = logged(call);
   const budget = Number(env.TOPDESK_OUTPUT_BYTES ?? 65536);

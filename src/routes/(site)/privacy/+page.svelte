@@ -83,6 +83,11 @@
       your search is kept.
     </li>
     <li>WorkOS handles sign-in, organisations and invites.</li>
+    <li>
+      Sentry receives reports when something breaks, and how long requests take,
+      in the EU. They name the page or kind of request and your organisation's
+      ID, never what a ticket says, what you searched for or who you are.
+    </li>
   </ul>
 
   <h2>Deleting data</h2>

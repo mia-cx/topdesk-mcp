@@ -1,4 +1,5 @@
-import type { Handle } from "@sveltejs/kit";
+import * as Sentry from "@sentry/cloudflare";
+import type { Handle, HandleServerError } from "@sveltejs/kit";
 
 const privatePath = /^\/(orgs|oauth)(\/|$)/;
 
@@ -18,4 +19,14 @@ export const handle: Handle = async ({ event, resolve }) => {
       csp.replace(/\s*form-action [^;]*;?/, ""),
     );
   return result;
+};
+
+/** Reports faults, and gives the error page a code to find the report by. The Worker sets Sentry up. */
+export const handleError: HandleServerError = ({ error, status, message }) => {
+  if (status < 500) return { message };
+  if (!Sentry.isEnabled()) console.error(error);
+  return {
+    message,
+    code: Sentry.isEnabled() ? Sentry.captureException(error) : undefined,
+  };
 };

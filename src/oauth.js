@@ -461,7 +461,7 @@ export async function handleOAuthCallback(request, env, url) {
   });
   // The dashboard shows one message for every failure; the log names the step. No secrets.
   const fail = (step, detail = "") => {
-    console.warn("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
+    console.error("TOPdesk connect failed: " + step + (detail ? " (" + detail + ")" : ""));
     return back("?topdesk=error");
   };
   const session = validFlow && await userSession(request, env);
@@ -472,9 +472,9 @@ export async function handleOAuthCallback(request, env, url) {
   const upstreamError = url.searchParams.get("error");
   const upstreamCode = url.searchParams.get("code");
   if (upstreamError === "access_denied") return back("?topdesk=denied");
-  // Anyone holding the flow can put text in `error`, so only an OAuth error code reaches the log.
-  const errorCode = /^[a-z_]{1,64}$/.test(upstreamError ?? "") ? upstreamError : upstreamError ? "unrecognised error" : "";
-  if (upstreamError || !upstreamCode) return fail("TOPdesk returned no code", errorCode);
+  // Anyone holding the flow can put text in `error`, and a description can say anything, so only OAuth error codes are logged.
+  const errorCode = error => /^[a-z_]{1,64}$/.test(error ?? "") ? error : error ? "unrecognised error" : "";
+  if (upstreamError || !upstreamCode) return fail("TOPdesk returned no code", errorCode(upstreamError));
   try {
     if (!await getMembership(env, session.user, flow.orgId)) return fail("not a member of the organisation");
   } catch {
@@ -491,8 +491,7 @@ export async function handleOAuthCallback(request, env, url) {
   if (typeof flow.codeVerifier === "string") params.code_verifier = flow.codeVerifier;
   const { ok, status, data } = await exchangeTopdeskToken(credentials, params);
   if (!ok || typeof data?.access_token !== "string" || !data.access_token) {
-    const reason = [status, data?.error, data?.error_description].filter(Boolean).join(" ");
-    return fail("token exchange", reason.slice(0, 300));
+    return fail("token exchange", [status, errorCode(data?.error)].filter(Boolean).join(" "));
   }
   // Saving checks the version again, so credentials changed mid-exchange discard this session.
   const saved = await store.saveUserToken(flow.envId, session.user, flow.version, {
