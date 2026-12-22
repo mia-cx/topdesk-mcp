@@ -586,7 +586,8 @@ async function liveGrant(env, claims, origin) {
     apiTokenScopes(credentials.mode, credentials.scopes).length ? store.getApiToken(envId, userId) : null
   ]);
   const signedOut = problem && sessionProblems[problem](origin + "/orgs/" + orgId);
-  return { ...grant, config: clientConfig(credentials, { session, signedOut, apiToken }) };
+  // Without a session, a match in the index can't be read, and the client has to hear why.
+  return { ...grant, knowledge: signedOut ? null : knowledge, config: clientConfig(credentials, { session, signedOut, apiToken }) };
 }
 
 /** A token's claims for `checkedGrant`. Tokens from before grants were recorded can't be revoked, so none match. */

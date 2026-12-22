@@ -38,8 +38,8 @@ async function signedIn(t) {
   ]);
   const [envId] = (await page(org, ada)).html.match(/env_[a-f0-9]{24}/);
   const signIn = () => connectTopdesk(bo, { envId }, "code");
-  const read = async ({ access_token }) => {
-    const { isError, content: [{ text }] } = await use({ Authorization: "Bearer " + access_token }, "list_incidents", {});
+  const read = async ({ access_token }, tool = "list_incidents") => {
+    const { isError, content: [{ text }] } = await use({ Authorization: "Bearer " + access_token }, tool, {});
     return isError ? text : JSON.parse(text).status;
   };
   const clients = async () => (await page(org + "/clients", bo)).html.match(/Revoke Claude/g)?.length ?? 0;
@@ -64,7 +64,7 @@ test("MCP clients stay connected when the TOPdesk session ends, and work again o
   await signIn();
   await post(org + "?/saveToken", bo, { envId, url, loginName: "bo", token: "bo-token" });
   let client = await connect(bo, { envId });
-  assert.equal(await read(client), 200);
+  assert.deepEqual([await read(client), await read(client, "list_changes")], [200, 200]);
 
   // Connecting TOPdesk again gives a new session, which the same client uses.
   sent.length = 0;
@@ -76,6 +76,7 @@ test("MCP clients stay connected when the TOPdesk session ends, and work again o
   await post(org + "?/disconnect", bo, { envId });
   sent.length = 0;
   assert.match(await read(client), new RegExp("connect TOPdesk again at https://fixture.invalid" + org + " .*stays connected"));
+  assert.match(await read(client, "list_changes"), /connect TOPdesk again/);
   client = await refresh(client.refresh_token);
   assert.equal(client.status, 200);
   assert.match(await read(client), /connect TOPdesk again/);
