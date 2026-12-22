@@ -53,8 +53,8 @@ export class AuditLog {
    */
   async listAudit({ before = null, reads = false } = {}) {
     const days = await this.auditDays();
-    const rows = this.#sql("SELECT * FROM audit WHERE at > ? AND (at, id) < (?, ?) AND read <= ? ORDER BY at DESC, id DESC LIMIT ?",
-      Date.now() - days * dayMs, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? 0, reads ? 1 : 0, pageSize + 1);
+    const rows = this.#sql("SELECT * FROM audit WHERE at > ? AND (at, id) < (?, ?)" + (reads ? "" : " AND read = 0") + " ORDER BY at DESC, id DESC LIMIT ?",
+      Date.now() - days * dayMs, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? 0, pageSize + 1);
     const entries = rows.slice(0, pageSize);
     const { at, id } = entries.at(-1) ?? {};
     return { entries, days, older: rows.length > pageSize ? { at, id } : null };
@@ -72,6 +72,9 @@ export class AuditLog {
     sql.exec(`CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, userId TEXT,
       client TEXT, environment TEXT, action TEXT NOT NULL, operation TEXT, target TEXT, detail TEXT, outcome TEXT,
       read INTEGER NOT NULL)`);
+    // One index per view of the log, so a page reads only the rows it shows.
+    sql.exec("CREATE INDEX IF NOT EXISTS auditTime ON audit (at)");
+    sql.exec("CREATE INDEX IF NOT EXISTS auditChanges ON audit (at) WHERE read = 0");
     return sql.exec(query, ...values).toArray();
   }
 }
