@@ -135,9 +135,10 @@ test("admins decide which members may use an environment, and with which scopes"
   assert.equal(await setAccess({ userId: "user_STRANGER", access: "none" }), 404);
   assert.equal(await setAccess([["userId", "user_BO"], ["access", "custom"], ["scopes", "tasks.write"]]), 400);
 
-  // A removal that fails at WorkOS signs their clients out but keeps the limits on their access.
+  // A removal that fails at WorkOS, or that WorkOS doesn't confirm, leaves them without access.
   await setAccess({ access: "all" });
-  await setAccess([["userId", "user_BO"], ["access", "none"]]);
+  await setAccess({ userId: "user_BO", access: "default" });
+  assert.equal((await approval(bo)).choices.length, 1);
   workos.failRemovals = true;
   assert.equal((await post(org + "/members?/remove", ada, { membershipId: membership.id })).status, 500);
   workos.failRemovals = false;
