@@ -1,9 +1,8 @@
 const zeroRetentionKey = "zeroRetention";
 
 /**
- * Whether an organisation has zero data retention: no audit log, and nothing about it in Sentry. Every
- * Durable Object that holds something of the organisation keeps this for itself, so that `on` is known
- * before anything happens in it.
+ * Whether an organisation has zero data retention: no audit log, and nothing about it in Sentry. Only the
+ * organisation's own Durable Object keeps this, and the others ask it, so there are no copies to go stale.
  */
 export class ZeroRetention {
   on = false;

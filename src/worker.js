@@ -33,27 +33,21 @@ class ConnectionObject extends DurableObject {
     this.reads = new ReadCache();
     this.audit = new AuditLog(ctx, this.retention);
     this.knowledge = new KnowledgeIndex(ctx, env);
-    ctx.blockConcurrencyWhile(() => this.retention.loadZeroRetention());
+    ctx.blockConcurrencyWhile(() => Promise.all([this.retention.loadZeroRetention(), this.knowledge.loadKnowledge()]));
   }
 
   /**
-   * Turns zero data retention on or off for this organisation. Turning it on deletes the audit log, but only
-   * once it's on everywhere. If that fails, nothing changes.
+   * Turns zero data retention on or off for this organisation. Turning it on deletes the audit log. Storage
+   * makes both changes or neither, because nothing is awaited in between.
    */
   async changeZeroRetention(on) {
-    const previous = this.retention.on;
-    await this.retention.setZeroRetention(on);
-    try {
-      await this.store.setIndexRetention(on);
-    } catch (error) {
-      await this.retention.setZeroRetention(previous);
-      throw error;
-    }
+    const saved = this.retention.setZeroRetention(on);
     if (on) this.audit.clearAudit();
+    await saved;
   }
 
   async alarm() {
-    if (this.retention.on) stopReports();
+    if (this.knowledge.orgId ? await this.knowledge.organisationKeepsNothing() : this.retention.on) stopReports();
     if (!await this.knowledge.continueKnowledge()) await this.audit.purgeAudit();
   }
 }
@@ -65,8 +59,8 @@ const parts = {
 for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
-    ConnectionObject.prototype[name] = function (...args) {
-      if (this.retention.on) stopReports();
+    ConnectionObject.prototype[name] = async function (...args) {
+      if (this.knowledge.orgId ? await this.knowledge.organisationKeepsNothing() : this.retention.on) stopReports();
       return this[part][name](...args);
     };
   }

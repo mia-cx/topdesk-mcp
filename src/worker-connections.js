@@ -223,23 +223,8 @@ export class TopdeskConnectionStore {
       await storage.put(envKey(envId), { ...record, knowledge });
       return knowledge;
     });
-    if (!name) return false;
-    const index = knowledgeIndex(this.env, name);
-    let on;
-    do {
-      on = this.retention.on;
-      await index.setZeroRetention(on);
-      // An admin may have changed it during that call.
-    } while (on !== this.retention.on);
-    await index.startKnowledge(organizationId, envId);
-    return true;
-  }
-
-  /** Passes zero data retention on to the organisation's search indexes. */
-  async setIndexRetention(on) {
-    const records = await this.ctx.storage.list({ prefix: "env:" });
-    await Promise.all([...records.values()].filter(({ knowledge }) => knowledge)
-      .map(({ knowledge }) => knowledgeIndex(this.env, knowledge).setZeroRetention(on)));
+    if (name) await knowledgeIndex(this.env, name).startKnowledge(organizationId, envId);
+    return Boolean(name);
   }
 
   /** Turns knowledge search off and deletes its index. Returns whether it was on. */
