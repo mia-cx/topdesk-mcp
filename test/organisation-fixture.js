@@ -8,8 +8,9 @@ export const users = {
 };
 
 /**
- * An organisation where Ada is admin and Bo a member. `addEnvironment` adds a shared environment that can
- * read and write tasks, or has the `scopes` given, and `connect` signs an MCP client in to it through the approval screen. A
+ * An organisation where Ada is admin and Bo a member. `addEnvironment` adds a shared sign-in method, for
+ * acme.topdesk.net unless `url` says otherwise, that can read and write tasks or has the `scopes` given.
+ * `tenantPath` is the page of the environment it belongs to. `connect` signs an MCP client in to it through the approval screen. A
  * user-delegated environment first needs `connectTopdesk`. `topdesk(request, url)` answers for TOPdesk.
  */
 export async function organisation(t, topdesk = (request, url) => url.pathname === "/oauth/token"
@@ -24,12 +25,13 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   await post(org + "/members?/invite", ada, { email: users.bo.email, role: "member" });
   const membership = workos.accept(users.bo.email);
   const addEnvironment = async ({ scopes = ["tasks.read", "tasks.write"], ...fields }) => {
-    const saved = await post(org + "/environments/new?/save", ada, [
+    const { host } = new URL(fields.url ?? "https://acme.topdesk.net");
+    const saved = await post(org + "/environments/new?/save&environment=" + host, ada, [
       ...Object.entries({ url: "https://acme.topdesk.net", mode: "application", id: "app", secret: "secret", ...fields }),
       ...scopes.map(scope => ["scopes", scope])
     ]);
     const [, envId, secret] = (await saved.text()).match(/org_\w+\.(env_[a-f0-9]{24})\.([\w-]{43})/);
-    return { path: org + "/environments/" + envId, envId, token: [org.slice("/orgs/".length), envId, secret].join(".") };
+    return { path: org + "/environments/" + envId, tenantPath: org + "/environments/" + host, envId, token: [org.slice("/orgs/".length), envId, secret].join(".") };
   };
   /** Signs a member in to TOPdesk for a user-delegated environment, with `code` as TOPdesk's authorization code. */
   const connectTopdesk = async (session, { envId }, code) => {
@@ -71,6 +73,10 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
       code_verifier
     };
   };
+  /** Gives the client its tokens, for the answer to an approval. */
+  const exchange = (approved, { code_verifier }) => token({
+    grant_type: "authorization_code", code: new URL(approved.headers.get("location")).searchParams.get("code"), redirect_uri, code_verifier
+  });
   /** Approves an environment in the approval screen and returns the client's tokens. */
   const connect = async (session, { envId }) => {
     const { choices, nonce, cookies, code_verifier } = await approval(session);
@@ -78,8 +84,7 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
       method: "POST", headers: { Accept: "text/html", Origin: origin, Cookie: cookies },
       body: new URLSearchParams({ nonce, environment: choices.find(choice => choice.includes(envId)) })
     });
-    const code = new URL(approved.headers.get("location")).searchParams.get("code");
-    return token({ grant_type: "authorization_code", code, redirect_uri, code_verifier });
+    return exchange(approved, { code_verifier });
   };
   const refresh = refresh_token => token({ grant_type: "refresh_token", refresh_token });
   const rpc = (headers, method, params = {}) => request("/mcp", {
@@ -96,5 +101,5 @@ export async function organisation(t, topdesk = (request, url) => url.pathname =
   };
   const bearer = ({ access_token }) => tools({ Authorization: "Bearer " + access_token });
   const use = async (headers, name, args) => (await (await rpc(headers, "tools/call", { name, arguments: args })).json()).result;
-  return { request, runtime: worker.runtime, rpc, use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
+  return { request, cookie, exchange, runtime: worker.runtime, rpc, use, ada, bo, org, membership, workos, post, page, addEnvironment, connectTopdesk, approval, connect, refresh, tools, bearer };
 }

@@ -130,9 +130,8 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   assert.equal((await post(orgPath + "/environments/new?/save", adminSession, {
     url: "https://beta.topdesk.net", mode: "application", id: "beta-client-id", secret: "beta-client-secret", scopes: "tasks.read", everyone: "on"
   })).status, 200);
-  // Environments are listed by URL: acme, then beta.
-  const [acmeId, betaId] = Array.from((await page(orgPath, adminSession)).html
-    .matchAll(/environments\/(env_[a-f0-9]{24})/g), m => m[1]);
+  const [acmeId, betaId] = await Promise.all(["acme", "beta"].map(async tenant =>
+    (await page(orgPath + "/environments/" + tenant + ".topdesk.net", adminSession)).html.match(/environments\/(env_[a-f0-9]{24})/)[1]));
   const envIds = { acme: acmeId, beta: betaId };
   await post(orgPath + "/members?/invite", adminSession, { email: "member@example.com", role: "member" });
   const memberMembership = workos.accept("member@example.com");
@@ -160,7 +159,6 @@ test("MCP OAuth (CIMD + DCR) works for user-delegated and shared environments", 
   assert.equal(connectCb.headers.get("location"), orgPath + "?connected=" + envIds.acme);
 
   const memberDash = (await page(orgPath + "?connected=" + envIds.acme, memberSession)).html;
-  // An unnamed environment is labelled by its tenant's host.
   assert.match(memberDash, /Connected your TOPdesk account to acme\.topdesk\.net\./);
   assert.match(memberDash, />\s*Yours\s*</);
   assert.match(memberDash, /action="\?\/disconnect"/);

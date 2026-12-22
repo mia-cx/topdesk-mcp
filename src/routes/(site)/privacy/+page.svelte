@@ -28,9 +28,9 @@
       belong to or are invited to. WorkOS stores these to handle sign-in.
     </li>
     <li>
-      Your TOPdesk environments: their URL, mode, OAuth client ID or API login
-      name, and the matching secret. Secrets are encrypted before they're
-      stored.
+      Your TOPdesk environments: their URL, how to sign in to them, OAuth client
+      IDs or API login names, and the matching secrets. Secrets are encrypted
+      before they're stored.
     </li>
     <li>
       Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are
@@ -99,8 +99,9 @@
   <p>
     Deleting an environment deletes its credentials and its members' TOPdesk
     sign-ins and API tokens. Turning off semantic search deletes its index, and
-    so does deleting the environment it was turned on for. Removing a member
-    deletes theirs. Deleting an organisation deletes everything stored for it.
+    so does deleting the environment or the sign-in method it reads with.
+    Removing a member deletes theirs. Deleting an organisation deletes
+    everything stored for it.
   </p>
 
   <h2>Contact</h2>

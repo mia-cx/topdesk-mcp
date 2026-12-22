@@ -2,16 +2,22 @@
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
+  import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
 
   let {
-    on,
-    source,
+    reader,
+    readers,
     status,
+    add,
   }: {
-    on: boolean;
-    /** The label of the environment it's turned on for, this one or another for the same tenant. */
-    source: string | null;
+    /** The label of the sign-in method it reads with, or null when it's off. */
+    reader: string | null;
+    /** The sign-in methods it can read with. */
+    readers: { envId: string; label: string }[];
+    /** Where to add a sign-in method. */
+    add: string;
     status: {
       items: number;
       updatedAt: number | null;
@@ -41,14 +47,15 @@
     <Card.Title>Semantic search</Card.Title>
     <Card.Description>
       MCP clients can always find knowledge items by title, keywords and number.
-      This also searches their text, by meaning and by word, in every
-      environment for this TOPdesk URL. Members only find what they can open in
-      TOPdesk.
+      This also searches their text, by meaning and by word. Members only find
+      what they can open in TOPdesk.
     </Card.Description>
   </Card.Header>
-  {#if on}
+  {#if reader}
     <Card.Content>
       <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+        <dt class="text-muted-foreground">Reads with</dt>
+        <dd class="break-words">{reader}</dd>
         <dt class="text-muted-foreground">Knowledge items indexed</dt>
         <dd>{(status?.items ?? 0).toLocaleString("en")}</dd>
         <dt class="text-muted-foreground">Last updated</dt>
@@ -149,14 +156,36 @@
         </AlertDialog.Content>
       </AlertDialog.Root>
     </Card.Footer>
-  {:else if source}
-    <Card.Content class="text-sm">Turned on in {source}.</Card.Content>
-  {:else}
+  {:else if readers.length}
     <Card.Footer>
-      <form method="POST" action="?/knowledge">
+      <form method="POST" action="?/knowledge" class="grid gap-4">
         <input type="hidden" name="search" value="on" />
-        <Button type="submit" variant="outline">Turn on</Button>
+        {#if readers.length > 1}
+          <RadioGroup.Root
+            name="method"
+            value={readers[0].envId}
+            aria-label="Read with"
+          >
+            {#each readers as option (option.envId)}
+              <Label class="flex items-center gap-3 font-normal">
+                <RadioGroup.Item value={option.envId} />
+                Read with {option.label}
+              </Label>
+            {/each}
+          </RadioGroup.Root>
+        {/if}
+        <Button type="submit" variant="outline" class="justify-self-start">
+          Turn on
+        </Button>
       </form>
+    </Card.Footer>
+  {:else}
+    <Card.Content class="text-sm">
+      Needs an application integration or API account that can read knowledge
+      items.
+    </Card.Content>
+    <Card.Footer>
+      <Button href={add} variant="outline">Add sign-in method</Button>
     </Card.Footer>
   {/if}
 </Card.Root>

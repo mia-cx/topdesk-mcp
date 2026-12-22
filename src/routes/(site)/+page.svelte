@@ -119,9 +119,9 @@
       </a> and create an organisation for your team.
     </li>
     <li>
-      Add your TOPdesk environment. Either each person connects their own
-      TOPdesk account, or a TOPdesk administrator creates one integration that
-      everyone shares.
+      Add your TOPdesk environment and how to sign in to it. Either each person
+      connects their own TOPdesk account, or a TOPdesk administrator creates one
+      integration that people share.
     </li>
     <li>
       Add <code class="font-mono text-sm text-foreground">{mcpUrl}</code> to your

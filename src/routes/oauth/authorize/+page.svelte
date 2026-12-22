@@ -1,11 +1,21 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
-  let readyCount = $derived(
-    data.environments.filter((env) => env.ready).length,
+  let chosen = $state(untrack(() => data.selected));
+  let ready = $derived(
+    data.environments.find(({ key }) => key === chosen)?.ready ?? true,
+  );
+  let problem = $derived(
+    form?.message ??
+      (data.topdeskStatus === "denied"
+        ? "TOPdesk sign-in was cancelled."
+        : data.topdeskStatus === "error"
+          ? "Couldn't finish TOPdesk sign-in. Try connecting again."
+          : null),
   );
 </script>
 
@@ -20,10 +30,10 @@
       </Card.Description>
     </Card.Header>
     <Card.Content class="grid gap-4">
-      {#if form?.message}
-        <p role="alert" class="text-sm text-destructive">{form.message}</p>
+      {#if problem}
+        <p role="alert" class="text-sm text-destructive">{problem}</p>
       {/if}
-      {#if readyCount > 0}
+      {#if data.environments.length}
         <form
           id="authorize"
           method="POST"
@@ -35,28 +45,26 @@
             <legend class="sr-only">TOPdesk environment</legend>
             {#each data.environments as env (env.key)}
               <label
-                class="flex items-center gap-3 rounded-lg border p-3 text-sm has-checked:border-primary {env.ready
-                  ? 'cursor-pointer hover:bg-muted'
-                  : 'opacity-60'}"
+                class="flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm hover:bg-muted has-checked:border-primary"
               >
                 <input
                   type="radio"
                   name="environment"
                   value={env.key}
                   checked={env.key === data.selected}
-                  disabled={!env.ready}
+                  onchange={() => (chosen = env.key)}
                   required
                   class="accent-primary"
                 />
                 <span class="grid min-w-0 flex-1">
-                  <span class="font-medium break-all">{env.label}</span>
-                  <span class="break-all text-muted-foreground">
-                    {env.organisation} · {env.url}
+                  <span class="font-medium break-all">{env.host}</span>
+                  <span class="break-words text-muted-foreground">
+                    {env.organisation}{env.as ? " · as " + env.as : ""}
                   </span>
                 </span>
                 <span class="shrink-0 text-xs text-muted-foreground">
                   {#if !env.ready}
-                    TOPdesk not connected
+                    Not connected yet
                   {:else}
                     {env.writes ? "Read and write" : "Read only"}
                   {/if}
@@ -67,14 +75,16 @@
         </form>
       {:else}
         <p class="text-sm text-muted-foreground">
-          No TOPdesk environment is ready yet. Add one or connect your TOPdesk
-          account on the dashboard, then connect again from your MCP client.
+          You don't have access to a TOPdesk environment yet. Add one on the
+          dashboard or ask an admin, then connect again from your MCP client.
         </p>
       {/if}
     </Card.Content>
     <Card.Footer class="flex gap-2">
-      {#if readyCount > 0}
-        <Button type="submit" form="authorize">Authorize</Button>
+      {#if data.environments.length}
+        <Button type="submit" form="authorize">
+          {ready ? "Authorize" : "Connect TOPdesk account"}
+        </Button>
         <Button
           type="submit"
           form="authorize"

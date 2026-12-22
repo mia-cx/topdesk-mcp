@@ -27,12 +27,12 @@ test("admins read who did what through MCP and on the dashboard, without ticket 
 
   // The newest entries come first: a write names the person, client, record and changed fields.
   const changes = await log();
-  assert.match(changes[0], /Header token.*42.*closed.*Triage bot.*Done/);
+  assert.match(changes[0], /Header token.*42.*closed.*acme\.topdesk\.net as Triage bot.*Done/);
   assert.match(changes[1], /bo@example\.com Claude .*Archive.*I 2612 002.*Outside scopes/);
   assert.match(changes[2], /bo@example\.com Claude .*Create an Incident.*request.*Done/);
   assert.match(changes[3], /bo@example\.com Claude .*I 2612 001 action, closed.*Done/);
   assert.match(changes[4], /bo@example\.com .*Connected an MCP client/);
-  assert.match(changes[5], /ada@example\.com .*Added an environment/);
+  assert.match(changes[5], /ada@example\.com .*Added a sign-in method Triage bot/);
   const everything = await log("?show=all");
   assert.equal(everything.length, changes.length + 1);
   assert.doesNotMatch(everything.join(), /private-|Preview/);
@@ -42,7 +42,7 @@ test("admins read who did what through MCP and on the dashboard, without ticket 
   await post(org + "/members?/remove", ada, { membershipId: membership.id });
   const [removed, access] = await log();
   assert.match(removed, /ada@example\.com .*Removed a member bo@example\.com/);
-  assert.match(access, /ada@example\.com .*Changed a member's access bo@example\.com no access.*Triage bot/);
+  assert.match(access, /ada@example\.com .*Changed a member's access bo@example\.com for Triage bot no access.*acme\.topdesk\.net/);
 });
 
 test("only admins can open the audit log or change how long it's kept", async t => {

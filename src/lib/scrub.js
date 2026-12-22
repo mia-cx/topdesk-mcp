@@ -53,8 +53,9 @@ const scrubText = text => text
   .replace(/\?\S*/g, "")
   .slice(0, 300);
 
-/** A page or request name without its query and IDs, so that one page has one name. */
-export const scrubName = name => name?.replace(/[?#].*$/, "").replace(/\/(org|env)_\w+/g, "/:$1");
+/** A page or request name without its query, IDs and TOPdesk hosts, so that one page has one name. */
+export const scrubName = name => name?.replace(/[?#].*$/, "").replace(/\/(org|env)_\w+/g, "/:$1")
+  .replace(/\/[\w-]+(\.|%2e)topdesk(\.|%2e)net/gi, "/:tenant");
 
 /**
  * Stack frames of the Worker only have the path of its file, which becomes a URL that Sentry can look up a

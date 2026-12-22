@@ -77,11 +77,11 @@ async function fixture(t, items) {
   const header = { "X-Topdesk-Connection-Token": environment.token };
   return {
     ...organisationFixture, kb, environment, header,
-    turn: (search, path = environment.path) => post(path + "?/knowledge", ada, { search }),
+    turn: search => post(environment.tenantPath + "?/knowledge", ada, { search }),
     /** The environment page once the index is up to date. */
-    async indexed(path = environment.path) {
+    async indexed() {
       for (let attempt = 0; attempt < 200; attempt++) {
-        const { html } = await page(path, ada);
+        const { html } = await page(environment.tenantPath, ada);
         if (!html.includes("Updating now")) return html;
       }
       assert.fail("The index wasn't finished");
@@ -198,11 +198,10 @@ test("the index is erased when nothing may use it anymore, but survives a new se
     assert.match(await stored(), /3fa85f64/);
   };
   await turnOn();
-  // Another environment for the same tenant shares the index, so it can't be turned on there too.
+  // Another sign-in method for the same environment uses the index too.
   const other = await addEnvironment({ name: "Second", everyone: "on", scopes: ["knowledge-items.read"] });
   assert.ok(await semantic({ "X-Topdesk-Connection-Token": other.token }));
-  assert.equal((await turn("on", other.path)).status, 409);
-  assert.match((await page(other.path, ada)).html, /Turned on in Indexer/);
+  assert.match((await page(environment.tenantPath, ada)).html, /Reads with<\/dt> <dd[^>]*>Indexer</);
 
   await turn("off");
   assert.equal(await stored(), "");
@@ -219,8 +218,8 @@ test("the index is erased when nothing may use it anymore, but survives a new se
   }
   await post(environment.path + "?/delete", ada, {});
   assert.equal(await stored(), "");
-  await turn("on", other.path);
-  await indexed(other.path);
+  await turn("on");
+  assert.match(await indexed(), /Reads with<\/dt> <dd[^>]*>Second</);
   assert.match(await stored(), /3fa85f64/);
   await post(org + "/settings?/delete", ada, {});
   assert.equal(await stored(), "");
@@ -237,13 +236,13 @@ test("the dashboard points admins to old items that are found often", async t =>
   for (let attempt = 0; attempt < 20 && !overview?.includes("to check"); attempt++) overview = (await page(org, ada)).html;
   assert.match(overview, /1 knowledge item to check/);
   assert.doesNotMatch((await page(org, bo)).html, /to check/);
-  const { html } = await page(environment.path, ada);
+  const { html } = await page(environment.tenantPath, ada);
   assert.match(html, /still correct/);
   assert.match(html, new RegExp("unid=" + old.id));
   assert.match(html, /2020-01-01/);
 
   await post(org + "/settings?/zeroRetention", ada, { retention: "zero" });
-  assert.doesNotMatch((await page(environment.path, ada)).html, /still correct/);
+  assert.doesNotMatch((await page(environment.tenantPath, ada)).html, /still correct/);
 });
 
 /** The index in memory, without a Worker, so that time can be moved. `embedded` lists the texts sent to the model. */
