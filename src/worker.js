@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { DurableObject } from "cloudflare:workers";
+import { AuditLog } from "./audit-log.js";
 import site from "../.svelte-kit/cloudflare/_worker.js";
 import { createServer } from "./mcp.js";
 import {
@@ -14,19 +15,24 @@ import {
 } from "./oauth.js";
 import { ReadCache } from "./read-cache.js";
 import { executeWorker } from "./worker-execute.js";
-import { storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
+import { orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 
-/** One object per organisation holds its connections. One per TOPdesk tenant, from `tenantReads`, caches its reads. */
+/** One object per organisation holds its connections and audit log. One per TOPdesk tenant, from `tenantReads`, caches its reads. */
 export class TopdeskConnection extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.store = new TopdeskConnectionStore(ctx, env);
     this.reads = new ReadCache();
+    this.audit = new AuditLog(ctx);
+  }
+
+  alarm() {
+    return this.audit.purgeAudit();
   }
 }
 
-// Expose every store and cache method over Durable Object RPC.
-for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache })) {
+// Expose every store, cache and log method over Durable Object RPC.
+for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog })) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
     if (name === "constructor") continue;
     TopdeskConnection.prototype[name] = function (...args) { return this[part][name](...args); };
@@ -36,6 +42,23 @@ for (const [part, { prototype }] of Object.entries({ store: TopdeskConnectionSto
 /** The read cache every environment and user of a TOPdesk tenant shares, so a write by one refreshes all. */
 function tenantReads(env, config) {
   return config && env.TOPDESK_CONNECTIONS?.getByName("reads:" + new URL(config.TOPDESK_URL).host);
+}
+
+/** The organisation's audit log for one MCP request, see `audited`. `flush` stores the entries passed to `add`. */
+function auditLog(env, { orgId, ...who }) {
+  const store = orgStore(env, orgId);
+  const added = [];
+  const report = error => console.error("Audit log failed: " + error.message);
+  return {
+    add: entry => added.push({ ...who, ...entry, at: Date.now() }),
+    async start(entry) {
+      const ids = await store.recordAudit([{ ...who, ...entry }]).catch(report);
+      if (!ids) throw new Error("Couldn't write to the audit log, so nothing was changed. Try again later.");
+      return ids[0];
+    },
+    finish: (id, outcome, target) => store.settleAudit(id, outcome, target).catch(report),
+    flush: async () => added.length && store.recordAudit(added).catch(report)
+  };
 }
 
 // Only the caller's TOPdesk credentials are in scope for this request.
@@ -89,11 +112,13 @@ async function route(request, env, ctx) {
   const token = request.headers.get("X-Topdesk-Connection-Token");
   const environment = request.headers.get("X-Topdesk-Environment");
   let config = null;
+  // Direct credentials belong to no organisation, so there's no log for them.
+  let actor = null;
   if (authorization !== null) {
-    config = await verifyAccessToken(env, authorization);
+    ({ config, actor } = await verifyAccessToken(env, authorization) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    config = await storedConnection(env, token);
+    ({ config, actor } = await storedConnection(env, token) ?? {});
     if (!config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
@@ -110,7 +135,8 @@ async function route(request, env, ctx) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true
   });
-  const server = createServer(config, executeWorker.bind(null, env.LOADER), tenantReads(env, config));
+  const log = actor && auditLog(env, actor);
+  const server = createServer(config, executeWorker.bind(null, env.LOADER), tenantReads(env, config), log);
   await server.connect(transport);
   try {
     const response = await transport.handleRequest(request);
@@ -118,5 +144,6 @@ async function route(request, env, ctx) {
     return response;
   } finally {
     await server.close();
+    if (log) ctx.waitUntil(log.flush());
   }
 }

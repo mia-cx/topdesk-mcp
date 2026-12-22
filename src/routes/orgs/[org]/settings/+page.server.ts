@@ -1,5 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { adminMembership, formActor } from "$lib/server/dashboard";
+import { adminMembership, audit, formActor } from "$lib/server/dashboard";
 import { orgStore } from "../../../../worker-connections.js";
 import { deleteOrganization, renameOrganization } from "../../../../workos.js";
 import type { Actions, PageServerLoad } from "./$types";
@@ -21,6 +21,7 @@ export const actions = {
         message: `Enter a name of up to ${maxNameLength} characters.`,
       });
     await renameOrganization(env, orgId, name);
+    await audit(env, orgId, user, "Renamed the organisation", { target: name });
     redirect(303, "/orgs/" + orgId + "/settings");
   },
   delete: async (event) => {
