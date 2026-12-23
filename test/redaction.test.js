@@ -40,9 +40,11 @@ test("text is hidden wherever it is, without taking other text along", async () 
     email: [
       ["Mail jan.de-vries@example.co.uk, graag.", "Mail [redacted], graag."],
       ["jos\u00e9@example.com, <o&m@example.com>; o'neil@m\u00fcnchen.example, \"jan piet\"@example.com", "[redacted], <[redacted]>; [redacted], [redacted]"],
-      ["bounce+jan=example.com@example.org " + "a".repeat(80) + "@example.org", "[redacted] [redacted]"]
+      ["bounce+jan=example.com@example.org " + "a".repeat(80) + "@example.org", "[redacted] [redacted]"],
+      ["a@example.com/b@example.org|c@example.net-d@example.nl", "[redacted]"], ["@example.com, a@example", null]
     ],
-    emailName: [["Mail <b>jan</b>.de-vries@example.co.uk, graag.", "Mail <b>[redacted]</b>@example.co.uk, graag."], ["jan@example", null]],
+    emailName: [["Mail <b>jan</b>.de-vries@example.co.uk, graag.", "Mail <b>[redacted]</b>@example.co.uk, graag."], ["jan@example", null],
+      ["a@example.com/b@example.org;c@example.net", "[redacted]@example.com[redacted]@example.org;[redacted]@example.net"], ["a@example.com-b@example.org", "[redacted]@[redacted]@example.org"]],
     phone: [
       ["06-12345678, +31 6 12345678 020-1234567", "[redacted], [redacted] [redacted]"],
       ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],

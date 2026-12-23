@@ -81,19 +81,39 @@ const dates = [
   "\\b" + monthName + " " + day + "(?:st|nd|rd|th)?\\b(?:,? \\d{4}(?!\\d))?"
 ].map(source => finder(source, "i"));
 
-// Everything an address may have in front of the @, also when that takes the start of a link along. It looks from
-// the start of a run of such characters only, because a file inside a text can be one of millions.
-const inMailbox = "[\\p{L}\\p{M}\\p{N}.!#$%&'*+/=?^_`{|}~-]";
-const mailbox = "(?:\"[^\"\\n]{1,64}\"|(?<!" + inMailbox + ")" + inMailbox + "+)";
-const domain = "[\\p{L}\\p{M}\\p{N}-]+(?:\\.[\\p{L}\\p{M}\\p{N}-]+)+";
+const atDomain = /@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/gu;
+const beforeAt = /[\p{L}\p{M}\p{N}\p{Cs}.!#$%&'*+/=?^_`{|}~-]/u;
+const quotedName = /"[^"\n]{1,64}"$/;
+
+/**
+ * Finds e-mail addresses, or only the name in them with `keepDomain`. It goes back from each @ over everything a
+ * name may have in it, also when that takes the start of a link along. Addresses can follow each other directly.
+ */
+const addresses = keepDomain => function* (text) {
+  let previous = { at: -1, end: 0 };
+  for (const { index: at, 0: found } of text.matchAll(atDomain)) {
+    const from = limit => {
+      let start = at;
+      while (start > limit && beforeAt.test(text[start - 1])) start--;
+      return start;
+    };
+    const quoted = quotedName.exec(text.slice(Math.max(previous.end, at - 66), at));
+    let start = quoted ? at - quoted[0].length : from(previous.end);
+    // What looked like the end of the previous domain is this name.
+    if (start === at) start = from(previous.at + 1);
+    const end = at + found.length;
+    if (start < at) yield [start, keepDomain ? at : end];
+    previous = { at, end };
+  }
+};
 
 /** The kinds of text that can be hidden without writing a pattern. */
 const textKinds = {
   bsn: { label: "BSNs", find: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
   date: { label: "Dates", *find(text) { for (const find of dates) yield* find(text); } },
-  email: { label: "E-mail addresses", find: finder(mailbox + "@" + domain, "iu") },
+  email: { label: "E-mail addresses", find: addresses(false) },
   // The domain says which customer an unknown sender belongs to.
-  emailName: { label: "E-mail addresses, except the domain", find: finder(mailbox + "(?=@" + domain + ")", "iu"), insteadOf: "email", option: "Show the domain" },
+  emailName: { label: "E-mail addresses, except the domain", find: addresses(true), insteadOf: "email", option: "Show the domain" },
   phone: {
     label: "Phone numbers",
     find: finder("(?<![\\d+])(?:" + [
