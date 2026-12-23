@@ -11,7 +11,7 @@
   class="max-w-2xl text-muted-foreground [&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-foreground [&_li]:mt-1 [&_p]:mt-3 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5"
 >
   <h1 class="text-3xl font-semibold tracking-tight text-foreground">Privacy</h1>
-  <p>Last updated 2026-12-22.</p>
+  <p>Last updated 2026-12-23.</p>
   <p>
     TOPdesk MCP is run by Mia Riezebos (<a
       href="https://mia.cx"
@@ -33,8 +33,8 @@
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client
       IDs or API login names, and the matching secrets. Secrets are encrypted
       before they're stored. Also the instructions your admins write for agents,
-      and the custom settings they add, with their names, descriptions and fixed
-      values.
+      the custom settings they add, with their names, descriptions and fixed
+      values, and what they hide from agents.
     </li>
     <li>
       Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are
@@ -101,11 +101,11 @@
 
   <h2>Deleting data</h2>
   <p>
-    Deleting an environment deletes its credentials, custom settings and
-    instructions, and its members' TOPdesk sign-ins and API tokens. Turning off
-    semantic search deletes its index, and so does deleting the environment or
-    the sign-in method it reads with. Removing a member deletes theirs. Deleting
-    an organisation deletes everything stored for it.
+    Deleting an environment deletes its credentials, custom settings, redactions
+    and instructions, and its members' TOPdesk sign-ins and API tokens. Turning
+    off semantic search deletes its index, and so does deleting the environment
+    or the sign-in method it reads with. Removing a member deletes theirs.
+    Deleting an organisation deletes everything stored for it.
   </p>
 
   <h2>Contact</h2>

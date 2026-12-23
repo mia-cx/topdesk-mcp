@@ -63,6 +63,18 @@ export function typedValue({ kind, value }: CustomSetting): string {
   return kind === "date" ? String(value).slice(0, 10) : String(value);
 }
 
+/** What an admin hides from agents: a field, everywhere or in one `type` of record, or text of some kind. */
+export type Redaction = {
+  id: string;
+  name: string;
+  kind: string;
+  field?: string;
+  type?: string;
+  /** What `type` is called. */
+  records: string | null;
+  pattern?: string;
+};
+
 export type Account = { email: string | null; memberships: Membership[] };
 export type Directory = {
   members: { id: string; userId: string; role: Role; email: string }[];

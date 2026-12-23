@@ -91,6 +91,18 @@ export function requestFields(detail) {
   return Object.assign({}, ...bodies.map(({ schema: body }) => schemaFields(detail.family, body)));
 }
 
+/** Every name of a field in TOPdesk's schemas and its reporting feed. */
+export const fieldNames = (() => {
+  const names = new Set(Object.values(tables).flatMap(Object.keys));
+  const visit = node => {
+    if (!node || typeof node !== "object") return;
+    if (node.properties && typeof node.properties === "object") for (const name of Object.keys(node.properties)) names.add(name);
+    Object.values(node).forEach(visit);
+  };
+  visit(modules);
+  return [...names];
+})();
+
 /** Every operation's name. */
 export const operations = [...routes.keys()];
 

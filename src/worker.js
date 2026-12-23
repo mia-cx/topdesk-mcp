@@ -176,14 +176,15 @@ async function route(request, env, ctx) {
   let actor = null;
   let knowledge = null;
   let settings = [];
+  let redactions = [];
   let instructions = "";
   let zeroRetention = false;
   let others = [];
   if (authorization !== null) {
-    ({ config, actor, knowledge, settings, instructions, zeroRetention, others } = await verifyAccessToken(env, authorization, url.origin) ?? {});
+    ({ config, actor, knowledge, settings, redactions, instructions, zeroRetention, others } = await verifyAccessToken(env, authorization, url.origin) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
-    ({ config, actor, knowledge, settings, instructions, zeroRetention } = await storedConnection(env, token) ?? {});
+    ({ config, actor, knowledge, settings, redactions, instructions, zeroRetention } = await storedConnection(env, token) ?? {});
     if (zeroRetention) stopReports();
     if (!config) {
       return new Response("Invalid TOPdesk connection token", { status: 401, headers: { "Cache-Control": "no-store" } });
@@ -212,7 +213,7 @@ async function route(request, env, ctx) {
   }));
   const server = createServer(config, executeWorker.bind(null, env.LOADER), {
     cache: tenantReads(env, config), turns: tenantReads(env, config), log, send: limits.send, monitor, others: shared,
-    settings, customInstructions: instructions, keepAlive: promise => ctx.waitUntil(promise),
+    settings, redactions, customInstructions: instructions, keepAlive: promise => ctx.waitUntil(promise),
     knowledgeSearch: knowledge && {
       search: query => knowledgeIndex(env, knowledge).searchKnowledge(query).catch(error => {
         // Titles can still be searched without the index.

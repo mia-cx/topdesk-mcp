@@ -567,7 +567,7 @@ const sessionProblems = {
 
 /**
  * What a client can work with: the TOPdesk client `config`, the `actor` for the audit log, the name of the
- * knowledge index it may search, the environment's custom settings and instructions for agents, whether the
+ * knowledge index it may search, the environment's custom settings, redactions and instructions for agents, whether the
  * organisation has zero data retention and the `others` it may act as, each with a `name`, `config` and
  * `actor`. Null when the grant doesn't hold anymore.
  */
@@ -575,10 +575,10 @@ async function liveGrant(env, claims, origin) {
   const credentials = await checkedGrant(env, claims);
   if (!credentials) return null;
   const { orgId, envId, userId } = claims;
-  const { knowledge, settings, instructions, zeroRetention } = credentials;
+  const { knowledge, settings, redactions, instructions, zeroRetention } = credentials;
   const actorFor = ({ envId, mode, label }) => ({ orgId, envId, userId, mode, environment: label, client: credentials.client });
   const others = credentials.others.map(other => ({ name: other.name, config: clientConfig(other), actor: actorFor(other) }));
-  const grant = { actor: actorFor(credentials), knowledge, settings, instructions, zeroRetention, others };
+  const grant = { actor: actorFor(credentials), knowledge, settings, redactions, instructions, zeroRetention, others };
   if (isShared(credentials.mode)) return { ...grant, config: clientConfig(credentials) };
   const store = orgStore(env, orgId);
   const [{ session, problem }, apiToken] = await Promise.all([

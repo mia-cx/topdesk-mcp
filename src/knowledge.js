@@ -93,10 +93,11 @@ async function searchTitles(call, query, signal) {
  * `search(query)` asks it for matches, see `searchKnowledge`. Titles are always searched as the caller, who
  * may see items that the index's environment can't. If one of the two fails, the other one still answers.
  * Each match is then read with `call`, as the caller, and only what TOPdesk returns to them comes back, so
- * the index never shows that something they can't open exists. `count(items)` hears which ones those were.
+ * the index never shows that something they can't open exists. `searchCall` reads the titles to search in, with
+ * what an admin hides from agents. `count(items)` hears which ones those were.
  */
-export async function findKnowledgeItems({ search, count, call, url }, { query }, signal) {
-  const [indexed, titles] = await Promise.all([search?.(query), searchTitles(call, query, signal).catch(error => ({ error }))]);
+export async function findKnowledgeItems({ search, count, call, searchCall = call, url }, { query }, signal) {
+  const [indexed, titles] = await Promise.all([search?.(query), searchTitles(searchCall, query, signal).catch(error => ({ error }))]);
   if (titles.error && !indexed) throw titles.error;
   const scores = new Map();
   for (const ranked of [indexed?.matches ?? [], titles.matches ?? []]) {

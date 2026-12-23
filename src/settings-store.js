@@ -1,5 +1,6 @@
+import { knownFieldNames, redactionKinds, redactionName, redactionProblem, redactionTypes } from "./redaction.js";
 import { fixedValue, kinds, knownFields, settingTypes } from "./settings.js";
-import { closedKey, instructionsKey, settingsKey } from "./worker-connections.js";
+import { closedKey, instructionsKey, redactionsKey, settingsKey } from "./worker-connections.js";
 
 const maxDescriptionLength = 500;
 const maxNameLength = 64;
@@ -10,6 +11,9 @@ const settingName = /^[a-z][a-z0-9_]{0,63}$/i;
 /** The field a setting changes. Two settings of one record type can't share it. */
 const fieldOf = ({ type, field, tab, kind, number }) => [type, field ?? [tab, kind, number].join(" ")].join(" ");
 
+/** A redaction with its `name` and the kind of `records` it's limited to, if any, for admins. */
+const shown = rule => ({ ...rule, name: redactionName(rule), records: redactionTypes.find(({ type }) => type === rule.type)?.label ?? null });
+
 /**
  * The custom settings of an organisation's environments and their instructions for agents, stored per TOPdesk host. `TopdeskConnectionStore`
  * hands them to MCP with the credentials, and deletes them with the environment. A setting is `{ id, name,
@@ -17,17 +21,24 @@ const fieldOf = ({ type, field, tab, kind, number }) => [type, field ?? [tab, ki
  * record type a `tab` and `number`. `behaviour` is "keep" for a value that stays, "change" for one that's put
  * back after the change, "block" for a field that keeps agents from changing the record while it's ticked, and
  * "fill" for one that gets the same `value` in every change. Agents don't hear of the last, so it has no
- * description. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
+ * description. A redaction hides data from agents: `{ id, kind, field, type }` a field, in one record type or everywhere, and
+ * `{ id, kind, pattern }` text, see `redaction`. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
  */
 export class SettingsStore {
   constructor(ctx) {
     this.ctx = ctx;
   }
 
-  /** The environment's settings and instructions, and the record types and kinds of fields that a new setting can be for. */
+  /** The environment's settings, redactions and instructions, and the record types and kinds of fields that a new setting can be for. */
   async environmentSettings(host) {
-    const [settings = [], instructions = ""] = await Promise.all([settingsKey, instructionsKey].map(key => this.ctx.storage.get(key(host))));
-    return { settings, instructions, types: settingTypes };
+    const [settings = [], redactions = [], instructions = ""] =
+      await Promise.all([settingsKey, redactionsKey, instructionsKey].map(key => this.ctx.storage.get(key(host))));
+    return { settings, redactions: redactions.map(shown), instructions, types: settingTypes };
+  }
+
+  /** What an admin can choose from for a new redaction, and the names a field can have. */
+  redactionOptions() {
+    return { kinds: redactionKinds, types: redactionTypes, fieldNames: knownFieldNames };
   }
 
   /** Saves how agents should work in this environment, or removes that when it's empty. Returns whether it `changed`, or an `error` for the admin. */
@@ -69,15 +80,44 @@ export class SettingsStore {
     });
   }
 
-  /** Returns the name of the setting that was deleted, or null when there was none. */
-  removeSetting(host, id) {
+  /** Adds a redaction, or changes the one with this `id`. Returns its `name` and whether it `changed`, or an `error` for the admin. */
+  saveRedaction(host, id, { kind, field, type, pattern }) {
+    const saved = {
+      id: id ?? "red_" + crypto.randomUUID().replaceAll("-", ""), kind,
+      ...(kind === "field" && { field, ...(type && { type }) }), ...(kind === "pattern" && { pattern })
+    };
+    const error = redactionProblem(saved);
+    if (error) return { error };
+    const same = other => ["kind", "field", "type", "pattern"].every(key => other[key] === saved[key]);
     return this.ctx.storage.transaction(async storage => {
-      const stored = await storage.get(settingsKey(host)) ?? [];
+      const [closed, stored = []] = await Promise.all([storage.get(closedKey), storage.get(redactionsKey(host))]);
+      const previous = stored.find(other => other.id === id);
+      if (closed || (id && !previous) || !await this.#exists(storage, host)) return { error: "This redaction or environment was deleted." };
+      if (stored.some(other => other.id !== id && same(other))) return { error: "That's hidden already." };
+      await storage.put(redactionsKey(host), previous ? stored.map(other => other.id === id ? saved : other) : [...stored, saved]);
+      return { name: redactionName(saved), changed: !previous || !same(previous) };
+    });
+  }
+
+  /** Returns the name of the redaction that was deleted, or null when there was none. */
+  async removeRedaction(host, id) {
+    const removed = await this.#remove(redactionsKey(host), id);
+    return removed && redactionName(removed);
+  }
+
+  /** Returns the name of the setting that was deleted, or null when there was none. */
+  async removeSetting(host, id) {
+    return (await this.#remove(settingsKey(host), id))?.name ?? null;
+  }
+
+  #remove(key, id) {
+    return this.ctx.storage.transaction(async storage => {
+      const stored = await storage.get(key) ?? [];
       const removed = stored.find(other => other.id === id);
       if (!removed) return null;
       const left = stored.filter(other => other !== removed);
-      await (left.length ? storage.put(settingsKey(host), left) : storage.delete(settingsKey(host)));
-      return removed.name;
+      await (left.length ? storage.put(key, left) : storage.delete(key));
+      return removed;
     });
   }
 

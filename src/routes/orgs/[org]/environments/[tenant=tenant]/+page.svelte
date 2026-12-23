@@ -129,6 +129,54 @@
 
   <Card.Root>
     <Card.Header>
+      <Card.Title>Redaction</Card.Title>
+      <Card.Description>
+        Hide fields, or text such as BSNs and dates, from agents. They can still
+        search for it.
+      </Card.Description>
+    </Card.Header>
+    {#if data.redactions.length}
+      <Card.Content>
+        <div class="rounded-lg border">
+          <Table.Root>
+            <Table.Header>
+              <Table.Row>
+                <Table.Head>Hidden</Table.Head>
+                <Table.Head>Where</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each data.redactions as redaction (redaction.id)}
+                <Table.Row>
+                  <Table.Cell
+                    class="[overflow-wrap:anywhere] whitespace-normal"
+                  >
+                    <a
+                      href={base + data.host + "/redactions/" + redaction.id}
+                      class="font-medium underline underline-offset-4"
+                    >
+                      {redaction.name}
+                    </a>
+                  </Table.Cell>
+                  <Table.Cell class="whitespace-normal text-muted-foreground">
+                    {redaction.where}
+                  </Table.Cell>
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
+        </div>
+      </Card.Content>
+    {/if}
+    <Card.Footer>
+      <Button href={base + data.host + "/redactions/new"} variant="outline">
+        <Plus /> Add redaction
+      </Button>
+    </Card.Footer>
+  </Card.Root>
+
+  <Card.Root>
+    <Card.Header>
       <Card.Title id="instructions-title">Instructions for agents</Card.Title>
       <Card.Description id="instructions-description">
         How your team works in TOPdesk, such as what your statuses mean and
@@ -155,9 +203,9 @@
     <Card.Header>
       <Card.Title>Delete environment</Card.Title>
       <Card.Description>
-        Deletes all its sign-in methods, custom settings and instructions,
-        disconnects every member's TOPdesk account, deletes their API tokens and
-        signs out all MCP clients.
+        Deletes all its sign-in methods, custom settings, redactions and
+        instructions, disconnects every member's TOPdesk account, deletes their
+        API tokens and signs out all MCP clients.
       </Card.Description>
     </Card.Header>
     <Card.Footer>
