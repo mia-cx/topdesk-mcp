@@ -1,4 +1,4 @@
-import { workosRequest } from "./workos.js";
+import { copyOf, workosRequest } from "./workos.js";
 
 /**
  * What a successful mutation answers with, and the fields needed from it. WorkOS answers a refusal with
@@ -93,6 +93,13 @@ export async function changeAccount(env, token, name, input) {
   const { [name]: result } = await ask(env, token, `mutation($input: ${type}!) { ${name}(input: $input) {
     __typename ${fields ? `... on ${success} { ${fields} }` : ""} ${violations} } }`, { input });
   return result.__typename === success || alreadyDone.has(result.__typename) ? result : { message: refusal(result) };
+}
+
+/** Ends one session of the user, here at once and at WorkOS, so it isn't in the list anymore. Returns a `message` when refused. */
+export async function endSession(env, userId, sessionId) {
+  const result = await changeAccount(env, await accountToken(env, userId), "revokeSession", { sessionId });
+  if (!result.message) await copyOf(env, userId).endSessions({ sid: sessionId });
+  return result;
 }
 
 /** Emails a code to the user's current address. Returns the `challengeId` it answers, or a `message` when refused. */

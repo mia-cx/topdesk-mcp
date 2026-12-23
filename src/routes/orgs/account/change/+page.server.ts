@@ -4,6 +4,7 @@ import {
   detailsActor,
   finishChange,
   pendingChange,
+  submittedChange,
   type Pending,
 } from "$lib/server/account-change";
 import { account } from "$lib/server/dashboard";
@@ -23,6 +24,7 @@ function step({ change, proof, newEmail }: Pending) {
 export const load: PageServerLoad = async (event) => {
   const { pending } = await pendingChange(event);
   return {
+    id: pending.id,
     change: pending.change,
     step: step(pending),
     newEmail: pending.newEmail ?? null,
@@ -32,7 +34,7 @@ export const load: PageServerLoad = async (event) => {
 /** For a step that comes after the code sent to the current address. Without that, it starts over. */
 async function provenChange(event: RequestEvent) {
   const { env, user, field } = await detailsActor(event);
-  const { pending, token } = await pendingChange(event);
+  const { pending, token } = await submittedChange(event, field("id"));
   const { proof } = pending;
   if (!proof) redirect(303, "/orgs/account/change");
   return { env, user, field, pending, token, proof };
@@ -63,7 +65,7 @@ export const actions = {
   /** Checks the code sent to the current address, and makes the change if nothing else is needed for it. */
   code: async (event) => {
     const { env, field } = await detailsActor(event);
-    const { pending, token } = await pendingChange(event);
+    const { pending, token } = await submittedChange(event, field("id"));
     const { elevatedAccessToken: proof, message } = await changeAccount(
       env,
       token,
@@ -92,8 +94,8 @@ export const actions = {
     redirect(303, "/orgs/account/change");
   },
   resend: async (event) => {
-    const { env } = await detailsActor(event);
-    const { pending, token } = await pendingChange(event);
+    const { env, field } = await detailsActor(event);
+    const { pending, token } = await submittedChange(event, field("id"));
     const { challengeId, message } = await sendCode(env, token);
     if (!challengeId) return fail(400, { message });
     await continueChange(event, { ...pending, challengeId });

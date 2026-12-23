@@ -15,6 +15,8 @@ export type Change = (typeof changes)[number];
 
 /** How far a change is. It's sealed in a cookie, so nobody can skip a step, and holds what WorkOS needs for the next one. */
 export type Pending = {
+  /** Tells it apart from another change that somebody started in another tab. */
+  id: string;
   change: Change;
   passkeyId?: string;
   challengeId: string;
@@ -112,13 +114,13 @@ async function saved(
 /** Starts a change, with the WorkOS token to use until it's done. */
 export async function startChange(
   event: RequestEvent,
-  pending: Pending,
+  pending: Omit<Pending, "id">,
   token: string,
 ) {
   const { env, session } = await signedIn(event);
   const { user, sid } = session;
   await save(event, env, tokenCookie, { user, sid, token });
-  await continueChange(event, pending);
+  await continueChange(event, { ...pending, id: crypto.randomUUID() });
 }
 
 export async function continueChange(event: RequestEvent, pending: Pending) {
@@ -137,6 +139,13 @@ export async function pendingChange(event: RequestEvent) {
     pending: change.pending as Pending,
     token: access.token as string,
   };
+}
+
+/** Like `pendingChange`, for a form of the change with this `id`. A form of an earlier one shows the page again. */
+export async function submittedChange(event: RequestEvent, id: string) {
+  const change = await pendingChange(event);
+  if (change.pending.id !== id) redirect(303, "/orgs/account/change");
+  return change;
 }
 
 /** Ends the change and says on the account page what was done. */

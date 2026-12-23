@@ -209,7 +209,8 @@ export const copyOf = (env, id) => env.TOPDESK_CONNECTIONS.getByName("workos:" +
  */
 export async function userSession(request, env) {
   const session = await read(request, env, sessionCookie);
-  if (typeof session?.user !== "string" || !userId.test(session.user)) return null;
+  // Cookies from before these sessions had an ID can't be ended from another browser.
+  if (typeof session?.user !== "string" || !userId.test(session.user) || session.sid === undefined) return null;
   const startedAt = session.expires - sessionSeconds * 1000;
   return await copyOf(env, session.user).sessionEnded(session.sid, startedAt) ? null : session;
 }

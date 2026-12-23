@@ -19,6 +19,10 @@
   let secret = $derived((form && "app" in form && form.app) || null);
 </script>
 
+{#snippet which()}
+  <input type="hidden" name="id" value={data.id} />
+{/snippet}
+
 {#snippet problem()}
   {#if form && "message" in form}
     <p role="alert" class="text-sm text-destructive">{form.message}</p>
@@ -61,6 +65,7 @@
       </Card.Header>
       <Card.Content>
         <form method="POST" action="?/code" class="grid gap-4">
+          {@render which()}
           {@render codeField("Code")}
           {@render problem()}
           {@render buttons("Continue")}
@@ -68,6 +73,7 @@
       </Card.Content>
       <Card.Footer>
         <form method="POST" action="?/resend">
+          {@render which()}
           <Button type="submit" variant="ghost" size="sm">
             Send a new code
           </Button>
@@ -79,6 +85,7 @@
       </Card.Header>
       <Card.Content>
         <form method="POST" action="?/newEmail" class="grid gap-4">
+          {@render which()}
           <div class="grid gap-2">
             <Label for="email">Email</Label>
             <Input
@@ -105,6 +112,7 @@
       </Card.Header>
       <Card.Content>
         <form method="POST" action="?/newCode" class="grid gap-4">
+          {@render which()}
           {@render codeField("Code")}
           {@render problem()}
           {@render buttons("Change email")}
@@ -112,6 +120,7 @@
       </Card.Content>
       <Card.Footer>
         <form method="POST" action="?/newEmail">
+          {@render which()}
           <input type="hidden" name="email" value={data.newEmail} />
           <Button type="submit" variant="ghost" size="sm">
             Send a new code
@@ -124,6 +133,7 @@
       </Card.Header>
       <Card.Content>
         <form method="POST" action="?/password" class="grid gap-4">
+          {@render which()}
           <input
             type="text"
             autocomplete="username"
@@ -165,6 +175,7 @@
           <div><CopyField value={secret.key} label="key" /></div>
         {/if}
         <form method="POST" action="?/twoStep" class="grid gap-4">
+          {@render which()}
           {@render codeField("Code from the app")}
           {@render problem()}
           {@render buttons("Turn on")}
@@ -173,6 +184,7 @@
       {#if !secret}
         <Card.Footer>
           <form method="POST" action="?/enrol">
+            {@render which()}
             <Button type="submit" variant="ghost" size="sm">
               Show a new QR code
             </Button>

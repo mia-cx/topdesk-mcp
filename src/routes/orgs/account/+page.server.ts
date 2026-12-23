@@ -12,6 +12,7 @@ import {
   accountDetails,
   accountToken,
   changeAccount,
+  endSession,
   sendCode,
 } from "../../../workos-account.js";
 import { copyOf } from "../../../workos.js";
@@ -103,15 +104,12 @@ export const actions = {
     const sessionId = field("sessionId");
     if (sessionId && !sessionIdPattern.test(sessionId))
       error(400, "Choose a session to sign out.");
-    const token = await accountToken(env, user);
     // WorkOS keeps the session from signing in again by itself. The dashboard has a session of its own.
     if (sessionId) {
-      const { message } = await changeAccount(env, token, "revokeSession", {
-        sessionId,
-      });
+      const { message } = await endSession(env, user, sessionId);
       if (message) return fail(400, { about: "session", message });
-      await copyOf(env, user).endSessions({ sid: sessionId });
     } else {
+      const token = await accountToken(env, user);
       const { message } = await changeAccount(env, token, "revokeAllSessions", {
         currentSessionId: session.sid,
       });

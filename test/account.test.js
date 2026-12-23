@@ -11,7 +11,9 @@ function browser({ post, request }, session) {
   const header = () => [...cookies].map(([name, value]) => name + "=" + value).join("; ");
   return {
     cookies,
+    /** Submits a form. Those of a change come from the page as it is now, unless `fields` has another `id`. */
     async submit(path, fields = {}, from) {
+      if (path.startsWith(change) && !fields.id) fields = { ...fields, id: (await this.open(change)).html.match(/name="id" value="([^"]+)"/)?.[1] ?? "" };
       const response = await post(path, header(), fields, from);
       for (const cookie of response.headers.getSetCookie()) {
         const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/);
@@ -145,6 +147,23 @@ test("two-step sign-in and passkeys change only after a code, and the key is sho
   assert.equal(own.passkeys.length, 0);
 });
 
+test("a form of an earlier change can't confirm a later one", async t => {
+  const fixture = await organisation(t);
+  const own = fixture.workos.accounts[users.bo.id];
+  own.passkeys = ["passkey_1", "passkey_2"].map(id => ({ id, createdAt: "2026-01-05T09:00:00.000Z", lastVerifiedAt: null }));
+  const his = browser(fixture, fixture.bo);
+  const start = async passkeyId => {
+    await his.submit(page + "?/start", { change: "passkey", passkeyId });
+    return (await his.open(change)).html.match(/name="id" value="([^"]+)"/)[1];
+  };
+  const [first, second] = [await start("passkey_1"), await start("passkey_2")];
+  const code = own.codes[users.bo.email];
+  assert.equal((await his.submit(change + "?/code", { id: first, code })).location, change);
+  assert.equal(own.passkeys.length, 2);
+  await his.submit(change + "?/code", { id: second, code });
+  assert.deepEqual(own.passkeys.map(({ id }) => id), ["passkey_1"]);
+});
+
 test("someone who signs in through their organisation can't change their details here", async t => {
   const fixture = await organisation(t);
   const { workos, signIn } = fixture;
@@ -178,6 +197,12 @@ test("signing out somewhere else ends that session here at once", async t => {
   assert.equal(workos.users.bo.firstName, undefined);
   await third.submit(page + "?/endSession");
   assert.deepEqual(await signedIn(), [303, 303, 200]);
+  // Signing out in a browser itself ends it at WorkOS too, so it isn't in the list anymore. That happens afterwards.
+  const mine = () => [...workos.sessions.values()].filter(({ userId }) => userId === users.bo.id).length;
+  const before = mine();
+  await third.submit("/auth/logout");
+  for (let i = 0; i < 50 && mine() === before; i++) await new Promise(done => setTimeout(done, 20));
+  assert.equal(mine(), before - 1);
   // Signing in again works.
   assert.equal((await browser(fixture, (await signIn("bo")).session).open(org)).status, 200);
 });
