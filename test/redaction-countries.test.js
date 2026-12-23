@@ -162,6 +162,7 @@ test("the text around it stays", () => {
     ["address", ["NL"], "Storing op de Dorpsstraat 12", "Storing op de [redacted]"], ["address", ["NL"], "Adres: Van der Helststraat 3, graag", "Adres: [redacted], graag"],
     ["address", ["NL"], "Printer bij Lange Meent 12, 3011 JD Rotterdam", "Printer bij [redacted] Rotterdam"], ["address", ["HK"], "5 Google Drive accounts", "5 Google Drive accounts"],
     ["address", ["DE"], "St\u00f6rung in der Hauptstra\u00dfe 5, 10115 Berlin", "St\u00f6rung in der [redacted] Berlin"],
+    ["address", ["NL"], "DIMM 1; 4096 MB, slot 2", "DIMM 1; 4096 MB, slot 2"], ["address", ["NL"], "Kantoor aan 't Goylaan 12", "Kantoor aan [redacted]"], ["address", ["DE"], "AM WALD 5 10115 BERLIN", "[redacted] BERLIN"],
     ["phone", ["NL"], "06-12345678 020-1234567 0612345678 en 0201234567", "[redacted] [redacted] [redacted] en [redacted]"], ["phone", ["NL"], "0612345678 01-02-2026 10:30", "[redacted] 01-02-2026 10:30"]
   ]) assert.equal(clean(kind, countries, text), expected);
 });

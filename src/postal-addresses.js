@@ -25,7 +25,7 @@ const streets = {
     ends: ["stra(?:\u00df|ss)e", "str\\.", "gasse"], capitalEnds: [weg, "(?<!arbeits|park|speicher|steck|stell)platz", "allee", "ufer", "damm", "chaussee", "(?<!vor|sto)ring", "markt", "hof"],
     starts: ["stra(?:\u00df|ss)e"], last: ["stra(?:\u00df|ss)e", "str\\.", "platz", "allee", "damm", "ufer"], 
     // Only with a capital, because in a sentence these are ordinary words.
-    loose: ["(?-i:Am|An der|Auf der|Im|In der|Zum|Zur|Unter den)"]
+    loose: ["(?-i:Am|An der|Auf der|Im|In der|Zum|Zur|Unter den|AM|AN DER|AUF DER|IM|IN DER|ZUM|ZUR|UNTER DEN)"]
   },
   lb: { starts: ["rue", "avenue", "boulevard"], ends: ["strooss"] },
   fr: { starts: ["rue", "avenue", "av\\.", "boulevard", "bd\\.?", "chemin", "impasse", "all\u00e9es?", "quai", "faubourg", "chauss\u00e9e", "sentier", "ruelle"], loose: ["route", "place", "cours", "square", "passage", "cit\u00e9", "villa"] },
@@ -102,7 +102,7 @@ const names = most => "(?: (?:" + particle + "|" + name + "|\\d{1,2}(?:[\\p{L}\u
 // What comes in front in the same name: Van der Helststraat, Oude Dijkweg. In "a fault in de Dorpsstraat", "de" is
 // a part of the sentence, so it can only be in between.
 const inside = "(?:van|von|vom|de|den|der|des|het|'t|ten|ter|la|le)";
-const before = "(?:(?:" + name + "|van|von|\\d{1,2}(?:e|de|ste|\\.)) (?:(?:" + inside + "|" + name + ") ){0,2})?";
+const before = "(?:(?:" + name + "|van|von|'[ts]|\\d{1,2}(?:e|de|ste|\\.)) (?:(?:" + inside + "|" + name + ") ){0,2})?";
 const plainStreet = name + " (?:(?:" + inside + "|" + name + ") ){0,3}";
 const between = "(?:,|;)?\\s{1,3}";
 const poBox = either([
@@ -128,7 +128,7 @@ export function addressPatterns(codes) {
     start + either(all("loose")) + names(6) + numbered + postcode,
     start + "(?:" + name + " ){1,3}" + either(all("last")) + numbered + thenPostcode,
     // Any street can be a name alone, but then only with a postcode and a town. In 2026 those would be years.
-    ...(codes.includes("NL") ? [start + plainStreet + houseNumber + between + "[1-9]\\d{3} ?(?!S[ADS])[A-Z]{2}" + end] : []),
+    ...(codes.includes("NL") ? [start + plainStreet + houseNumber + between + "[1-9]\\d{3} ?(?!S[ADS]|[KMGT]B|HZ|KW|PK)[A-Z]{2}" + end] : []),
     start + plainStreet + houseNumber + "(?=" + between + "(?!20[1-4]\\d ))" + postcode + "(?<=,.{4,12})",
     ...(languages.includes("fr") || languages.includes("vi") ? [frenchOrder([...all("numberFirst"), ...(languages.includes("fr") ? [...streets.fr.starts, ...streets.fr.loose] : [])]) + thenPostcode] : []),
     ...(english ? [start + numberFirst(englishWords.clear), start + numberFirst(englishWords.loose) + townPostcode,
