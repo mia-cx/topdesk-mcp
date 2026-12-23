@@ -1,7 +1,7 @@
 import { RE2JS } from "re2js";
 import { lookup, operations } from "./catalog.js";
 import { readable } from "./knowledge-text.js";
-import { isField, isPersonal, typeOf } from "./record-fields.js";
+import { answersWith, isField, isPersonal, typeOf } from "./record-fields.js";
 import { codeLengths, nameFinders, textKinds, uuid, wordFinder } from "./redaction-texts.js";
 import { isRead } from "./scopes.js";
 
@@ -89,6 +89,35 @@ function recordOf({ operation, path }) {
 const minValueLength = 3;
 const maxValueLength = 200;
 
+/**
+ * The request for only these fields of the records in an answer, when it came without them, or null. Agents leave
+ * out fields they don't need, and some of TOPdesk's lists do that too. Then it isn't clear what to hide in the rest.
+ */
+function requestFor(fields, { operation, query, ...args }, data) {
+  const { family, parameters = [] } = lookup(operation, args.family);
+  const parameter = parameters.find(({ name, in: place }) => place === "query" && /^\$?fields$/.test(name));
+  if (!parameter || !data || typeof data !== "object") return null;
+  const missing = fields.filter(field => answersWith(operation, field) && !contains(data, parts(field)));
+  // Knowledge items have their texts deeper in the answer than in the request.
+  const names = missing.map(field => typeOf(operation) === "knowledgeItem" ? field.replace(/^translation\.(content\.)?/, "") : field);
+  return missing.length ? { ...args, family, operation, query: { ...query, [parameter.name]: names.join(",") } } : null;
+}
+
+/** Whether an answer has a value for the field at this path, which can also be null, in one of its records. */
+function contains(item, ending, path = []) {
+  if (Array.isArray(item)) return !item.length || item.some(part => contains(part, ending, path));
+  if (!item || typeof item !== "object") return false;
+  return Object.entries(item).some(([name, part]) => {
+    const here = [...path, plain(name)];
+    if (!hides([ending], here)) return contains(part, ending, here) && !(Array.isArray(part) && !part.length);
+    // With only its ID, it's still not clear what it's called.
+    return !part || typeof part !== "object" || Object.keys(part).some(name => name === "name" || isPersonal(name, here.at(-1)));
+  });
+}
+
+/** Whether a path ends in one of these. */
+const hides = (hidden, path) => hidden.some(ending => ending.every((part, index) => path[path.length - ending.length + index] === part));
+
 /** Finders for the values of hidden fields in other text: people by their names in any order, and the rest as it is. */
 function valueFinders(values) {
   const names = values.filter(({ person }) => person).map(({ value }) => value);
@@ -125,11 +154,12 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     return type ? fields[type] ?? [] : Object.values(fields).flat();
   };
 
-  /** Whether the values of hidden fields are hidden in the rest of this operation's answers too. */
-  const spreads = operation => {
+  /** The fields whose values are hidden in the rest of this operation's answers too. */
+  const spread = operation => {
     const type = typeOf(operation);
-    return (type ? [type] : Object.keys(fields)).some(type => everywhere.includes(type) && fields[type]?.length);
+    return (type ? [type] : Object.keys(fields)).filter(type => everywhere.includes(type)).flatMap(type => fields[type] ?? []);
   };
+  const spreadEndings = operation => spread(operation).flatMap(field => endings(field, operation));
 
   /**
    * Hides what the rules find in the text itself, or in how it reads: formatting can split up a number. All
@@ -172,8 +202,6 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     }
     return result;
   }
-
-  const hides = (hidden, path) => hidden.some(ending => ending.every((part, index) => path[path.length - ending.length + index] === part));
 
   function clean(value, hidden, values, path = []) {
     if (value === null || value === undefined || typeof value === "boolean") return value;
@@ -220,10 +248,11 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
       if (args.operation.endsWith("/$metadata")) return result;
       if (hidden.length) return without("The answer isn't shown, because an admin hides some fields and they can only be found in JSON. Ask for JSON.");
     }
-    if ((anyText || spreads(args.operation)) && typeof data?.base64 === "string") {
+    if ((anyText || spread(args.operation).length) && typeof data?.base64 === "string") {
       return without("The file isn't shown, because an admin hides some kinds of text and a file can't be checked for them. The user can open it in TOPdesk.");
     }
-    const values = spreads(args.operation) ? valueFinders([...valuesIn(data, hidden), ...valuesIn(record, hidden)]) : [];
+    const copied = spreadEndings(args.operation);
+    const values = copied.length ? valueFinders([...valuesIn(data, copied), ...valuesIn(record, copied)]) : [];
     return { ...result, headers, data: clean(data, hidden, values) };
   }
 
@@ -256,17 +285,23 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     if (!any) return call;
     const redacted = async (args, signal, how) => {
       check(args);
-      const owner = spreads(args.operation) && recordOf(args);
+      const copied = spread(args.operation);
+      const owner = copied.length ? recordOf(args) : null;
       const [result, record] = await Promise.all([call(asText(args), signal, how), owner && call(owner, signal)]);
-      if (owner && result?.ok && !record?.ok) {
-        throw new Error("TOPdesk didn't return the record this belongs to, so it isn't clear what to hide in the answer. Try again later.");
+      const rest = copied.length && !owner && result?.ok ? requestFor(copied, args, result.data) : null;
+      const source = rest ? await call(rest, signal) : record;
+      if ((owner || rest) && result?.ok && !source?.ok) {
+        throw new Error("The answer isn't shown, because an admin hides some data and TOPdesk didn't return what to look for" +
+          (rest ? ". Ask for these fields too: " + copied.join(", ") + "." : ". Try again later."));
       }
-      return redact(args, result, record?.data);
+      return redact(args, result, source?.data);
     };
     return call.recall ? Object.assign(redacted, {
       recall: async args => {
-        if (spreads(args.operation) && recordOf(args)) return undefined;
+        const copied = spread(args.operation);
+        if (copied.length && recordOf(args)) return undefined;
         const result = await call.recall(asText(args));
+        if (copied.length && result?.ok && requestFor(copied, args, result.data)) return undefined;
         return result && redact(args, result);
       }
     }) : redacted;

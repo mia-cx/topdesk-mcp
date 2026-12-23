@@ -51,16 +51,16 @@ test("text is hidden wherever it is, without taking other text along", async () 
       ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],
       ["I 2612 001 op 01-02-2026 10:30, 06-12-2026 10:30", null]
     ],
-    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111111111111112, IMEI 356938035643809", null]],
+    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111 1111 1111 1111 123", "[redacted] 123"], ["4111111111111112, IMEI 356938035643809", null]],
     address: [
-      ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "Dorpsstraat [redacted] Utrecht, [redacted] en 3 mei"], ["1024 MB in 2026 en 2025 SS", null]
+      ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "Dorpsstraat [redacted] Utrecht, [redacted] en 3 mei"], ["12, 1234ab en 1234AB 10:30", "[redacted] en [redacted] 10:30"], ["1024 MB in 2026 en 2025 SS, 4 1024mb", null]
     ],
     password: [
       ["Wachtwoord: Welkom01!", "Wachtwoord: [redacted]"], ["ww Welkom01, pincode 1234", "ww [redacted] pincode [redacted]"],
       ["Wifi-wachtwoord voor gasten = geheim", "Wifi-wachtwoord voor gasten = [redacted]"], ["mot de passe : bonjour", "mot de passe : [redacted]"],
       ["password was reset to Summer2026", "password was reset to [redacted]"], ["<b>Kennwort</b>: <i>geheim</i>", "<b>Kennwort</b>: <i>[redacted]</i>"],
-      ['{"password":"a b","user":"jan"}', '{"password":[redacted],"user":"jan"}'], ["pw=ab<c&d", "pw=[redacted]"],
-      ["Het wachtwoord is verlopen op 22-12-2026. Mijn wachtwoord vergeten! WW-uitkering, PIN op printer2", null]
+      ['{"password":"a b","user":"jan"}', '{"password":[redacted],"user":"jan"}'], ["pw=ab<c&d", "pw=[redacted]"], ["wachtwoord: 'een lange zin'", "wachtwoord: [redacted]"], ["Password is Summer", "Password is [redacted]"],
+      ["Het wachtwoord is verlopen op 22-12-2026. Mijn wachtwoord vergeten! WW-uitkering, PIN op printer2, wachtwoord Outlook", null]
     ],
     code: [
       ["9e107d9d372bb6826bd81d3542a419d6 of ab3de-f6g7h-i8j9k-l0m1n-o2p3q", "[redacted] of [redacted]"],
@@ -81,6 +81,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
   assert.deepEqual(await hidden({ patterns: ["(?i)dossier \\d+"], texts: ["bsn"] }, "Dossier 12, 123456782"), "[redacted], [redacted]");
   const words = { words: ["Jan", "Caf\u00e9 Zuid", "C++"] };
   assert.equal(await hidden(words, "Jan's JAN in januari, cafe  zuid en CAFE\u0301 ZUID met C++"), "[redacted]'s [redacted] in januari, [redacted] en [redacted] met [redacted]");
+  assert.equal(await hidden({ words: ["Jan de", "de Vries"] }, "Jan de Vries"), "[redacted]");
   assert.equal(await hidden({ ...texts("code"), codeLength: 12 }, "a1b2c3d4e5f6"), "[redacted]");
   // An agent passes these back, for the next page.
   const paged = { next: "aB3dE5fG7hI9jK1lM3nO5pQ7", _links: { next: { href: "/x?start=aB3dE5fG7hI9jK1lM3nO5pQ7" } } };
@@ -144,10 +145,42 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
   const rules = { ...fields("caller.dynamicName"), ...everywhere };
   assert.deepEqual((await read(rules, { ok: true, headers: json, data: ticket })).data, [{ memoText: "Groeten, [redacted]" }]);
   assert.deepEqual(asked, [{ operation, path: { id: "42" } }, { operation: incident, path: { id: "42" } }]);
-  await assert.rejects(read(rules, { ok: false, headers: json }), /isn't clear what to hide/);
+  await assert.rejects(read(rules, { ok: false, headers: json }), /TOPdesk didn't return what to look for/);
   asked.length = 0;
   await read(fields("caller.dynamicName"));
   assert.equal(asked.length, 1);
+
+  // A list without the caller, because the agent didn't ask for that. It gets the same list, with only the text cleaned.
+  const list = async (query, missing) => {
+    asked.length = 0;
+    const call = redaction(rules).apply(async args => {
+      asked.push(args.query);
+      return args.query.fields === "caller.dynamicName" && missing ? missing : { status: 200, ok: true, headers: json, data: args.query.fields.includes("caller") ? [ticket] : [{ request: "Groeten, Jan" }] };
+    });
+    return (await call({ operation: "GET /tas/api/incidents", query })).data;
+  };
+  const query = { query: "closed==false", pageStart: 10, fields: "request" };
+  assert.deepEqual(await list(query), [{ request: "Groeten, [redacted]" }]);
+  assert.deepEqual(asked, [query, { ...query, fields: "caller.dynamicName" }]);
+  await list({ fields: "request,caller" });
+  assert.equal(asked.length, 1);
+  // Requesters never get the caller's e-mail address, and knowledge items have other names in a request.
+  const wanted = async (operation, type, field) => {
+    asked.length = 0;
+    await redaction({ fields: { [type]: [field] }, everywhere: [type] }).apply(async ({ query }) => {
+      asked.push(query?.fields);
+      return { status: 200, ok: true, headers: json, data: [{ number: "1" }] };
+    })({ operation });
+    return asked.slice(1);
+  };
+  assert.deepEqual(await wanted("GET /tas/api/requester/incidents", "incident", "caller.email"), []);
+  assert.deepEqual(await wanted("GET /services/knowledge-base-v1/knowledgeItems", "knowledgeItem", "translation.content.title"), ["title"]);
+  await assert.rejects(list(query, { ok: false, headers: json }), /Ask for these fields too: caller\.dynamicName/);
+
+  // A report can have several types of record in it, and only some of them spread.
+  const report = { fields: { incident: ["externalNumber"], person: ["email"] }, everywhere: ["person"] };
+  assert.deepEqual(await hidden(report, { externalNumber: "EXT-1", email: "jdv@example.com", text: "EXT-1 van jdv@example.com" }, { operation: "GET /services/reporting/v2/odata/Incidents" }),
+    { externalNumber: "[redacted]", email: "[redacted]", text: "EXT-1 van [redacted]" });
 });
 
 test("an answer can't get around the rules in another format or under another name", async () => {

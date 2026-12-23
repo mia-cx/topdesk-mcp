@@ -78,6 +78,14 @@ const addresses = keepDomain => function* (text) {
   }
 };
 
+/** Finds card numbers. Three digits after one can be a part of it, or its security code. */
+function* cards(text) {
+  for (const { index, 0: match } of text.matchAll(/(?<!\d)(?:\d{4}(?<four>[ -]?)\d{4}\k<four>\d{4}\k<four>\d{4}(?:\k<four>\d{3})?|3\d{3}(?<six>[ -]?)\d{6}\k<six>\d{4,5}|4\d{12})(?!\d)/g)) {
+    const number = [match, match.replace(/[ -]\d{3}$/, "")].find(isCard);
+    if (number) yield [index, index + number.length];
+  }
+}
+
 /** A Luhn check digit, and a start that says which kind of card it is, because other long numbers have one too. */
 function isCard(text) {
   const digits = text.replace(/\D/g, "");
@@ -85,10 +93,12 @@ function isCard(text) {
   return sum % 10 === 0 && /^(?:4(?:\d{12}|\d{15}|\d{18})|(?:5[0-8]|6\d|2[2-7]|35)\d{14}|3[47]\d{13}|3[068]\d{12})$/.test(digits);
 }
 
-const houseNumber = "\\d{1,5}(?:[ -]?[a-zA-Z](?![\\p{L}\\p{N}])|-\\d{1,4})?(?![\\p{L}\\p{N}])";
-// 1024 MB looks like one, so that needs a house number.
+// With a colon after it, it's a time.
+const houseNumber = "\\d{1,5}(?:[ -]?[a-zA-Z](?![\\p{L}\\p{N}])|-\\d{1,4})?(?![\\p{L}\\p{N}]|[:.]\\d)";
+// 1024 MB looks like one, so that needs a house number. In lower case every postcode does, and 1024mb never is one.
 const postcode = "[1-9]\\d{3} ?(?!S[ADS])[A-Z]{2}(?![\\p{L}\\p{N}])";
-const addressPattern = "(?<![\\p{L}\\p{N}])(?:(?:" + houseNumber + ",?\\s{1,3})?" + postcode + "(?: " + houseNumber + ")?|[1-9]\\d{3}[a-z]{2} " + houseNumber + ")";
+const lowerPostcode = "[1-9]\\d{3}(?!s[ads]|[kmgt]b|hz|kw|pk)[a-z]{2}";
+const addressPattern = "(?<![\\p{L}\\p{N}])(?:(?:" + houseNumber + ",?\\s{1,3})?" + postcode + "(?: " + houseNumber + ")?|" + lowerPostcode + " " + houseNumber + "|" + houseNumber + ",?\\s{1,3}" + lowerPostcode + "(?![\\p{L}\\p{N}]))";
 const isAddress = text => !/^\d{4} ?(?:[KMGT]B|HZ|KW|PK)$/.test(text);
 
 // What people write in front of a password, in the languages of TOPdesk's customers. These can also end a longer word.
@@ -108,15 +118,19 @@ const passwordWord = new RegExp("(?:" + passwordWords.join("|") + "|(?<![\\p{L}\
 // Between the word and a colon, such as "for Outlook", "(temporary)" and "/user name".
 const about = "(?:\\s?[/&+]\\s?[^\\s:=]{1,30}| ?\\([^()\\n]{1,40}\\)| (?:voor|van|for|of|f\u00fcr|von|pour|de|para|di|per|op|bij|on)(?: [^\\s:=.!?]{1,30}){1,3})?";
 // A tag ends it, but only a whole one, because a password can have a < in it.
-const secretValue = "(?<value>\\\\?\"[^\"\\n]{1,100}\"|(?:[^\\s<]|<(?![a-z/!][^<>]*>))+)";
+const secretValue = "(?<value>\\\\?\"[^\"\\n]{1,100}\"|'[^'\\n]{1,100}'(?![\\p{L}\\p{N}])|(?:[^\\s<]|<(?![a-z/!][^<>]*>))+)";
 const named = new RegExp("(?:[\"'*_\\\\]{0,3}" + about + "[ \\u00a0]{0,3}(?:[:=\\uff1a]|->|=>)[>*_]{0,2}\\s{0,3}|>(?=\\S))" + secretValue, "iuy");
 const changed = "(?:gezet|gewijzigd|veranderd|aangepast|ingesteld|gereset|reset|changed|set|ge\u00e4ndert)";
-const loose = new RegExp("\\s{1,3}(?:(?:(?:(?:is|was) (?:nu |now )?)?" + changed + "|is|was|wordt|luidt|ist|lautet|est|es|\u00e8)\\s(?:(?:nu|now|op|naar|in|to|auf)\\s)?)?" + secretValue, "iuy");
+const loose = new RegExp("\\s{1,3}(?<says>(?:(?:(?:is|was) (?:nu |now )?)?" + changed + "|is|was|wordt|luidt|ist|lautet|est|es|\u00e8)\\s(?:(?:nu|now|op|naar|in|to|auf)\\s)?)?" + secretValue, "iuy");
 
-/** Whether something after "password" without a colon is one. "The password is expired" doesn't have one. */
-function looksSecret(text) {
+/**
+ * Whether something after "password" without a colon is one. "The password is expired" doesn't have one. A
+ * word with only a first capital is one after "is" or "changed to", and otherwise a name, as in "password Outlook".
+ */
+function looksSecret({ value: text, says }) {
   const core = text.replace(/^["'(\[]+|["')\].,;:!?]+$/g, "");
   if (core.length < 4 || /^https?:\/\/|^[\w.+-]+@[\w-]+\.\w/i.test(core)) return false;
+  if (says && /^\p{Lu}/u.test(core)) return true;
   return !/^[\p{L}'\u2019/.-]+$/u.test(core.replace(/\p{Ll}\p{Lu}/u, "1")) && !/^\d+([-/:.]\d+)+$/.test(core);
 }
 
@@ -126,7 +140,7 @@ function* passwords(text) {
     for (const pattern of [named, loose]) {
       pattern.lastIndex = index + word.length;
       const match = pattern.exec(text);
-      if (!match || (pattern === loose && !looksSecret(match.groups.value))) continue;
+      if (!match || (pattern === loose && !looksSecret(match.groups))) continue;
       const end = pattern.lastIndex;
       yield [end - match.groups.value.length, end];
       break;
@@ -186,8 +200,20 @@ const matching = pattern => function* (text) {
   for (const { index, 0: match } of withoutAccents(text).matchAll(pattern)) yield [index, index + match.length];
 };
 
-/** Finds these words and phrases, whatever their capitals and accents, but not inside another word. */
-export const wordFinder = words => matching(new RegExp(wordStart + oneOf(words.map(wordPattern)) + wordEnd, "giu"));
+/** Finds these words and phrases, whatever their capitals and accents, but not inside another word. They can overlap. */
+export function wordFinder(words) {
+  const pattern = new RegExp(wordStart + oneOf(words.map(wordPattern)) + wordEnd, "giu");
+  return function* (text) {
+    const plain = withoutAccents(text);
+    pattern.lastIndex = 0;
+    for (let match; (match = pattern.exec(plain));) {
+      const { index, 0: { length } } = match;
+      // Others can use the pattern before this goes on.
+      yield [index, index + length];
+      pattern.lastIndex = index + 1;
+    }
+  };
+}
 
 const between = "(?:[\\s,._-]+(?:van|von|de|den|der|het|'t|ten|ter|te|la|le|du|di|el|al|bin|\\p{L}\\.))*[\\s,._-]+";
 /**
@@ -225,7 +251,7 @@ export const textKinds = {
   iban: { label: "IBANs", find: ibans },
   card: {
     label: "Payment card numbers",
-    find: finder("(?<!\\d)(?:\\d{4}(?<four>[ -]?)\\d{4}\\k<four>\\d{4}\\k<four>\\d{4}(?:\\k<four>\\d{3})?|3\\d{3}(?<six>[ -]?)\\d{6}\\k<six>\\d{4,5}|4\\d{12})(?!\\d)", "", isCard)
+    find: cards
   },
   address: { label: "Dutch postcodes and house numbers", find: finder(addressPattern, "u", isAddress) },
   password: { label: "Passwords and PINs", find: passwords },
