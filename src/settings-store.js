@@ -27,7 +27,7 @@ const difference = (before, after) => ({ added: after.filter(name => !before.inc
  * record type a `tab` and `number`. `behaviour` is "keep" for a value that stays, "change" for one that's put
  * back after the change, "block" for a field that keeps agents from changing the record while it's ticked, and
  * "fill" for one that gets the same `value` in every change. Agents don't hear of the last, so it has no
- * description. What's hidden from agents is `{ texts, countries, words, patterns, codeLength, fields, everywhere }`, see `redaction`. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
+ * description. What's hidden from agents is `{ texts, countries, words, questions, patterns, codeLength, fields, everywhere }`, see `redaction`. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
  */
 export class SettingsStore {
   constructor(ctx) {
@@ -46,9 +46,9 @@ export class SettingsStore {
    * fields as `{ field, label }`.
    */
   async environmentRedactions(host) {
-    const { texts = [], countries = defaultCountries, words = [], patterns = [], codeLength = codeLengths.default, fields = {}, everywhere = [] } = await this.ctx.storage.get(redactionsKey(host)) ?? {};
+    const { texts = [], countries = defaultCountries, words = [], questions = [], patterns = [], codeLength = codeLengths.default, fields = {}, everywhere = [] } = await this.ctx.storage.get(redactionsKey(host)) ?? {};
     return {
-      texts, countries, countryList, words, patterns, codeLength, kinds: redactionTexts,
+      texts, countries, countryList, words, questions, patterns, codeLength, kinds: redactionTexts,
       modules: modules.map(({ label, records }) => ({
         label, records: Object.keys(records).map(type => ({
           type, label: recordLabels[type], everywhere: everywhere.includes(type),
@@ -103,15 +103,16 @@ export class SettingsStore {
   }
 
   /** Saves which kinds of text agents don't see. Returns what was `added` and `removed`, or an `error` for the admin. */
-  async saveHiddenTexts(host, { texts, countries, words, patterns, codeLength }) {
-    const error = textProblem({ texts, countries, words, patterns, codeLength });
+  async saveHiddenTexts(host, { texts, countries, words, questions, patterns, codeLength }) {
+    const error = textProblem({ texts, countries, words, questions, patterns, codeLength });
     if (error) return { error };
     const names = saved => [
       ...(saved.texts ?? []).map(kind => redactionTexts.find(text => text.kind === kind))
         .map(({ label, lengths, byCountry }) => byCountry ? label + " (" + countryNames(saved.countries) + ")" : label + (lengths ? " from " + (saved.codeLength ?? codeLengths.default) + " characters" : "")),
-      ...(saved.words ?? []).map(word => "\u201c" + word + "\u201d"), ...(saved.patterns ?? [])
+      ...(saved.words ?? []).map(word => "\u201c" + word + "\u201d"),
+      ...(saved.questions ?? []).map(question => "answers to \u201c" + question + "\u201d"), ...(saved.patterns ?? [])
     ];
-    const chosen = { texts: [...new Set(texts)], countries: [...new Set(countries)], words: [...new Set(words)], patterns: [...new Set(patterns)], codeLength };
+    const chosen = { texts: [...new Set(texts)], countries: [...new Set(countries)], words: [...new Set(words)], questions: [...new Set(questions)], patterns: [...new Set(patterns)], codeLength };
     return this.#saveHidden(host, saved => ({ ...saved, ...chosen }), names);
   }
 

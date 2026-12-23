@@ -29,6 +29,7 @@ export const load: PageServerLoad = async (event) => {
     countries,
     countryList,
     words,
+    questions,
     patterns,
     codeLength,
     kinds,
@@ -46,6 +47,7 @@ export const load: PageServerLoad = async (event) => {
     countries,
     countryList,
     words,
+    questions,
     patterns,
     codeLength,
     kinds,
@@ -72,13 +74,17 @@ export const actions = {
     const { env, user, orgId, form } = await formActor(event);
     await adminMembership(env, user, orgId);
     const { tenant } = event.params;
+    /** What was entered in a text box with one thing per line. */
+    const lines = (name: string) =>
+      String(form.get(name) ?? "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
     const values = {
       texts: form.getAll("texts").map(String),
       countries: form.getAll("countries").map(String),
-      words: String(form.get("words") ?? "")
-        .split("\n")
-        .map((word) => word.trim())
-        .filter(Boolean),
+      words: lines("words"),
+      questions: lines("questions"),
       // It's only in the form while its kind of text is ticked.
       codeLength: form.has("codeLength")
         ? Number(form.get("codeLength"))

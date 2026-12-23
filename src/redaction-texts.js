@@ -1,6 +1,8 @@
 import { about, format, isLuhn, mod97 } from "./countries.js";
 import { datePatterns } from "./dates-in-text.js";
+import { births, byLine, employeeNumbers, names, signatures } from "./forms-in-text.js";
 import { addressPatterns } from "./postal-addresses.js";
+import { wordStart } from "./words-in-text.js";
 
 export const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 /**
@@ -62,7 +64,6 @@ const addresses = keepDomain => function* (text) {
   }
 };
 
-const [wordStart, wordEnd] = ["(?<![\\p{L}\\p{N}])", "(?![\\p{L}\\p{N}\\p{M}])"];
 
 /** Finds what a country's formats find, each `[format, check]`, see `about`. */
 function formats(list) {
@@ -109,9 +110,13 @@ const securityCodeWords = ["cvc2?", "cvv2?", "cid", "csc", "security code", "car
 const expiryWords = ["exp(?:iry|ires|\\.)?(?: date)?", "expiration(?: date)?", "valid (?:thru|until|to)", "geldig (?:tot|t/m)", "vervaldatum", "verloopt", "g\u00fcltig bis", "ablaufdatum", "expire (?:le|fin)", "date d['\u2019]expiration", "vencimiento", "caducidad", "validade", "scadenza", "wa\u017cna do"];
 const phoneWords = ["tel(?:\\.|efoon|ephone|efon|efono|\u00e9fono|\u00e9phone|efone)?", "phone", "mob(?:\\.|iel|ile|il)?", "gsm", "handy", "cell(?: phone)?", "06", "whatsapp", "fax", "portable", "m\u00f3vil", "celular", "cellulare", "puhelin", "telefonn[\u00ed\u00fd] \u010d\u00edslo", "\u0442\u0435\u043b(?:\\.|\u0435\u0444\u043e\u043d)?", "\u7535\u8bdd", "\u96fb\u8a71", "\uc804\ud654"];
 
+// Numbers that care professionals put under their name. "Big" is a word too, so those need a long number.
+const professionWords = ["big(?:[ -]?reg(?:istratie|\\.)?)?", "agb(?:[ -]?code)?", "skp", "kig", "riziv", "inami", "rpps", "adeli", "lanr", "gmc", "nmc(?: pin)?", "npi", "hcpc", "ahpra"];
+
 /** Finds the numbers of people: those with the format and check digit of a country, and those that are called that. */
 const personNumbers = ({ countries }) => inTurn([
-  ...formats(about(countries).flatMap(({ ids }) => ids)), named(personNumberWords, numberValue, value => countDigits(value) >= 4)
+  ...formats(about(countries).flatMap(({ ids }) => ids)), named(personNumberWords, numberValue, value => countDigits(value) >= 4),
+  named(professionWords, numberValue, value => countDigits(value) >= 6)
 ]);
 
 /** Finds bank accounts: IBANs of any country, and the numbers that banks in these countries use themselves. */
@@ -289,50 +294,6 @@ const codes = ({ codeLength: length }) => {
   return function* (text) { for (const find of [known, withPrefix, part, whole]) yield* find(text); };
 };
 
-/** The text without accents, and with the same length. */
-const withoutAccents = text => /[^\x00-\x7f]/.test(text) ? text.replace(/[^\x00-\x7f]/gu, character => {
-  if (character === "\u2019") return "'";
-  const base = character.normalize("NFD").replace(/\p{M}/gu, "");
-  return base.length === character.length ? base : character;
-}) : text;
-const escaped = text => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
-/** A word as a part of a pattern, where an accent can also be a character of its own. */
-const wordPattern = word => withoutAccents(word.normalize("NFC")).trim().split(/\s+/)
-  .map(part => escaped(part).replace(/\p{L}/gu, "$&\\p{M}*")).join("\\s+");
-const oneOf = patterns => "(?:" + [...new Set(patterns)].sort((a, b) => b.length - a.length).join("|") + ")";
-const matching = pattern => function* (text) {
-  for (const { index, 0: match } of withoutAccents(text).matchAll(pattern)) yield [index, index + match.length];
-};
-
-/** Finds these words and phrases, whatever their capitals and accents, but not inside another word. They can overlap. */
-export function wordFinder(words) {
-  const pattern = new RegExp(wordStart + oneOf(words.map(wordPattern)) + wordEnd, "giu");
-  return function* (text) {
-    const plain = withoutAccents(text);
-    pattern.lastIndex = 0;
-    for (let match; (match = pattern.exec(plain));) {
-      const { index, 0: { length } } = match;
-      // Others can use the pattern before this goes on.
-      yield [index, index + length];
-      // A character can be two units long, and from halfway one the pattern would find the same again.
-      pattern.lastIndex = index + String.fromCodePoint(plain.codePointAt(index)).length;
-    }
-  };
-}
-
-const between = "(?:[\\s,._-]+(?:van|von|de|den|der|het|'t|ten|ter|te|la|le|du|di|el|al|bin|\\p{L}\\.))*[\\s,._-]+";
-/**
- * Finds people by the names TOPdesk has for them, in any order and with initials or "van der" in between. One
- * name by itself needs its capital, because many are words too.
- */
-export function* nameFinders(names) {
-  const parts = names.flatMap(name => name.split(/[\s,]+/)).filter(part => /^\p{Lu}[\p{L}\p{M}'\u2019-]+$/u.test(part));
-  if (!parts.length) return;
-  const any = oneOf(parts.map(wordPattern));
-  yield matching(new RegExp(wordStart + any + "(?:" + between + any + ")+(?:'?s)?" + wordEnd, "giu"));
-  yield matching(new RegExp(wordStart + oneOf(parts.flatMap(part => [part, part.toUpperCase()]).map(wordPattern)) + "(?:'?s)?" + wordEnd, "gu"));
-}
-
 /**
  * The kinds of text that can be hidden without writing a pattern. `find` gives where they are in a text. Others have
  * a `finder` that makes it for the `countries` and the `codeLength` an admin chose.
@@ -348,6 +309,10 @@ export const textKinds = {
   card: { label: "Payment cards", finder: cards, byCountry: true },
   address: { label: "Postal addresses", finder: postalAddresses, byCountry: true },
   password: { label: "Passwords and PINs", find: passwords },
+  name: { label: "Names", find: byLine(names) },
+  birth: { label: "Dates of birth", finder: () => byLine(births()) },
+  employee: { label: "Employee numbers", find: byLine(employeeNumbers) },
+  signature: { label: "Signatures", find: byLine(signatures) },
   code: { label: "Keys and other long codes", finder: codes, lengths: codeLengths }
 };
 

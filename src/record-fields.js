@@ -44,10 +44,10 @@ export function typeOf(operation) {
 }
 
 const spelling = { id: "ID", sla: "SLA", ssd: "SSP", ssp: "SSP", vat: "VAT", api: "API", tas: "TAS", email: "e-mail", budgetholder: "budget holder", a: "A", b: "B" };
-// In a record these are only links. The requests of a ticket have an answer of their own.
-const links = { requests: "Link to the requests", attachments: "Link to the attachments" };
+// In a record the first two are only links. The requests of a ticket have an answer of their own.
+const ownNames = { requests: "Link to the requests", attachments: "Link to the attachments", callerBranch: "Caller branch (customer)" };
 /** A name as TOPdesk's API has it, in words: `briefDescription` is "Brief description". */
-const inWords = path => links[path.join(".")] ?? capital(path.flatMap(name => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[ _]/))
+const inWords = path => ownNames[path.join(".")] ?? capital(path.flatMap(name => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[ _]/))
   .map(word => spelling[word.toLowerCase()] ?? word.toLowerCase()).join(" ").replace(/\bsur name/, "surname").replace(/\bdynamic name/, "full name"));
 
 const custom = /^optionalFields(?:Tab)?([12])$/;
