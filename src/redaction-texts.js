@@ -78,7 +78,8 @@ const addresses = keepDomain => function* (text) {
   }
 };
 
-const cardPattern = new RegExp(uuid + "|(?<card>" + /(?<![a-z\d])(?:\d{4}(?<four>[ -]?)\d{4}\k<four>\d{4}\k<four>\d{4}(?:\k<four>\d{3})?|3\d{3}(?<six>[ -]?)\d{6}\k<six>\d{4,5}|4\d{12})(?![a-z\d])/.source + ")", "gi");
+// TOPdesk also writes IDs without dashes.
+const cardPattern = new RegExp(uuid + "|(?<![\\da-f])[\\da-f]{32}(?![\\da-f])|(?<card>" + /(?<!\d)(?:\d{4}(?<four>[ -]?)\d{4}\k<four>\d{4}\k<four>\d{4}(?:\k<four>\d{3})?|3\d{3}(?<six>[ -]?)\d{6}\k<six>\d{4,5}|4\d{12})(?!\d)/.source + ")", "gi");
 /** Finds card numbers, but not in IDs. Three digits after one can be a part of it, or its security code. */
 function* cards(text) {
   for (const { index, groups: { card: match } } of text.matchAll(cardPattern)) {
@@ -121,7 +122,7 @@ const passwordWord = new RegExp("(?:" + passwordWords.join("|") + "|(?<![\\p{L}\
 const about = "(?:\\s?[/&+]\\s?[^\\s:=]{1,30}| ?\\([^()\\n]{1,40}\\)| (?:voor|van|for|of|f\u00fcr|von|pour|de|para|di|per|op|bij|on)(?: [^\\s:=.!?]{1,30}){1,3})?";
 // A tag ends it, but only a whole one, because a password can have a < in it. It can have quotes in it too.
 const unspaced = "(?:[^\\s<]|<(?![a-z/!][^<>]*>))";
-const secretValue = "(?<value>(?:\\\\\"[^\"\\n]{1,100}\"|\"(?:[^\"\\\\\\n]|\\\\.){1,100}\")(?:[^\\s<>,;:&(){}\\[\\]]" + unspaced + "*)?|'[^'\\n]{1,100}'" + unspaced + "*|" + unspaced + "+)";
+const secretValue = "(?<value>(?:\\\\\"[^\"\\n]{1,100}\"|\"(?:[^\"\\\\\\n]|\\\\.){1,100}\"|\"[^\"\\n]{1,100}\")(?:[^\\s<>,;:&(){}\\[\\]]" + unspaced + "*)?|'[^'\\n]{1,100}'(?:(?=[,;:)}\\]]+(?:['\"\\s]|$))|" + unspaced + "*)|" + unspaced + "+)";
 const named = new RegExp("(?:[\"'*_\\\\]{0,3}" + about + "[ \\u00a0]{0,3}(?:[:=\\uff1a]|->|=>)[>*_]{0,2}\\s{0,3}|>(?=\\S))" + secretValue, "iuy");
 const changed = "(?:gezet|gewijzigd|veranderd|aangepast|ingesteld|gereset|reset|changed|set|ge\u00e4ndert)";
 const loose = new RegExp("\\s{1,3}(?<says>(?:(?:(?:is|was) (?:nu |now )?)?" + changed + "|is|was|wordt|luidt|ist|lautet|est|es|\u00e8)\\s(?:(?:nu|now|op|naar|in|to|auf)\\s)?)?" + secretValue, "iuy");
@@ -134,7 +135,8 @@ const loose = new RegExp("\\s{1,3}(?<says>(?:(?:(?:is|was) (?:nu |now )?)?" + ch
 function looksSecret({ value: text, says = "" }) {
   const core = text.replace(/^["'(\[]+|["')\].,;:!?]+$/g, "");
   if (core.length < 4 || /^https?:\/\/|^[\w.+-]+@[\w-]+\.\w/i.test(core)) return false;
-  if (/\bin\s+$/i.test(says)) return false;
+  // In Dutch a password is changed "in" a new one.
+  if (/(?<!gewijzigd|veranderd|aangepast)\s+in\s+$/i.test(says)) return false;
   const place = /^(?:is|was|ist|wordt)\s+(?:nu |now )?(?:op|auf)\s+$/i.test(says);
   if (says && !place && /\p{Lu}/u.test(core)) return true;
   return !/^[\p{L}'\u2019/.-]+$/u.test(core) && !/^\d+([-/:.]\d+)+$/.test(core);
