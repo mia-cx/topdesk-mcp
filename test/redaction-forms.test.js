@@ -30,7 +30,10 @@ test("names, births, employee numbers and signatures are hidden where forms and 
       ["<p>Kapot.</p><p>Met vriendelijke groet,</p><p>Jan de Vries<br>Arts</p><p>Van: Piet</p><p>Meer</p>", "<p>Kapot.</p><p>Met vriendelijke groet,</p><p>[redacted]<br></p><p>Van: Piet</p><p>Meer</p>"],
       ["Groet, Jan\n22-12-2026 10:30 Mann: Nieuw", "Groet, [redacted]\n22-12-2026 10:30 Mann: Nieuw"], ["Mvg - jan van dale\nArts", "Mvg - [redacted]"], ["Groeten: Jan\nArts", "Groeten: [redacted]"], ["Hallo\n-- \nJan\nAcme", "Hallo\n-- \n[redacted]"], ["Alvast bedankt!\nJan de Vries", "Alvast bedankt!\n[redacted]"],
       ["Contact: jan <jan@example.com>\nKind regards\nJane Doe\nCTO", "Contact: jan <jan@example.com>\nKind regards\n[redacted]"],
-      ["Bedankt!\nDe printer op kamer 3 doet het weer.", null], ["Cheers for getting back to me.\nPlease reopen this.", null], ["Regards\nJane\n\nFrom: Jo\nMore  text", "Regards\n[redacted]\n\nFrom: Jo\nMore  text"], ["Doe hem de groeten van Jan", null]
+      ["Bedankt!\nDe printer op kamer 3 doet het weer.", null], ["Cheers for getting back to me.\nPlease reopen this.", null], ["Regards\nJane\n\nFrom: Jo\nMore  text", "Regards\n[redacted]\n\nFrom: Jo\nMore  text"], ["Doe hem de groeten van Jan", null],
+      // LG is a brand too, and short for "Liebe Gr\u00fc\u00dfe".
+      ["LG: monitor keeps flickering\nPlease send a technician", null], ["LG Monitor 27\nkapot", null], ["Cheers \u2014 the printer still jams.\nJo", null], ["LG,\nAnna Mann\nBerlin", "LG,\n[redacted]"], ["Cheers, Jo", "Cheers, [redacted]"],
+      ["Groeten: de printer op kamer 3 is stuk", null]
     ]
   };
   for (const [kind, examples] of Object.entries(cases)) {

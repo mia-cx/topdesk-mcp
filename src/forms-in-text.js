@@ -144,8 +144,11 @@ const thanked = new RegExp("^[ \\t]*(?:" + thanks.join("|") + ")[ \\t]*[,.!]*[ \
 const boundary = new RegExp("^[ \\t]*(?:>|[-_=]{5,}|(?:van|from|von|de|verzonden|sent|gesendet|envoye|aan|to|an|onderwerp|subject|betreff|objet|datum|date) ?:|(?:op|on|am|le) .{4,80}(?:schreef|wrote|schrieb|a ecrit)|\\d{1,2}-\\d{1,2}-\\d{4},? \\d{1,2}:\\d{2}|p\\.?s\\.?[ :]|(?:" + known.join("|") + ")(?: ?\\([^()]*\\))?[ *]*[:?]?$)", "iu");
 const maxSignatureLines = 25;
 const maxSignatureLine = 200;
-// What can come behind a closing on the same line: a name, or anything after a comma. "Cheers for helping" is a sentence.
-const closingRest = new RegExp("^(?:" + fullName + "\\b.{0,40}|(?!(?:aan|van|voor|uit|for|from|to|at|and|en|die|der|an|aus|pour|de|a)\\b)[\\p{L}.'\u2019-]+(?: [\\p{L}.'\u2019-]+)?)$", "u");
+// What can come behind a closing on the same line: a name, or after a comma anything short. "Cheers for helping" is a sentence.
+const closingName = new RegExp("^(?:" + fullName + "\\b.{0,40}|(?!(?:aan|van|voor|uit|for|from|to|at|and|en|die|der|an|aus|pour|de|a|the)\\b)[\\p{L}.'\u2019-]+(?: (?:" + particle + " ){0,3}[\\p{L}.'\u2019-]+)?)$", "u");
+const onlyName = new RegExp("^[ \\t]*" + fullName + "[ \\t]*$", "u");
+// These are also a brand, or the start of a sentence, so then only a name counts.
+const ambiguous = /^\s*(?:lg|vg|cheers)\b/i;
 const maxClosingRest = 60;
 
 /** Finds signatures: everything below a closing such as "Kind regards", up to the next message. The closing stays. */
@@ -166,7 +169,9 @@ export function* signatures(text) {
     if (said === undefined && !thanked.test(own)) continue;
     const from = lines[index][0] + (said ?? own).length;
     const rest = said === undefined ? "" : text.slice(from, lines[index][1]).trim();
-    if (rest.length > maxClosingRest || (rest && !/[,.!:\p{Pd}]\s*$/u.test(said) && !closingRest.test(rest))) continue;
+    const comma = /[,.!]\s*$/.test(said ?? "");
+    const unclear = said === undefined || ambiguous.test(said);
+    if (rest.length > maxClosingRest || (rest && (unclear ? !comma || !onlyName.test(rest) : !comma && !closingName.test(rest)))) continue;
     let last = index;
     for (let below = index + 1; below < lines.length && below - index <= maxSignatureLines; below++) {
       const content = line(below);
@@ -176,7 +181,7 @@ export function* signatures(text) {
         if (said === undefined && last > index) break;
         continue;
       }
-      if (said === undefined && !new RegExp("^[ \\t]*" + fullName + "[ \\t]*$", "u").test(content) && last === index) break;
+      if (unclear && !rest && last === index && !onlyName.test(text.slice(...lines[below]))) break;
       last = below;
     }
     const [, stop] = lines[last];
