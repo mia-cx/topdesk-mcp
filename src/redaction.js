@@ -81,11 +81,16 @@ const dates = [
   "\\b" + monthName + " " + day + "(?:st|nd|rd|th)?\\b(?:,? \\d{4}(?!\\d))?"
 ].map(source => finder(source, "i"));
 
+const mailbox = "[\\w.%+'-]{1,64}";
+const domain = "[a-z0-9-]+(?:\\.[a-z0-9-]+)+";
+
 /** The kinds of text that can be hidden without writing a pattern. */
 const textKinds = {
   bsn: { label: "BSNs", find: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
   date: { label: "Dates", *find(text) { for (const find of dates) yield* find(text); } },
-  email: { label: "E-mail addresses", find: finder("[\\w.%+'-]{1,64}@[a-z0-9-]+(?:\\.[a-z0-9-]+)+", "i") },
+  email: { label: "E-mail addresses", find: finder(mailbox + "@" + domain, "i") },
+  // The domain says which customer an unknown sender belongs to.
+  emailName: { label: "E-mail addresses, except the domain", find: finder(mailbox + "(?=@" + domain + ")", "i"), insteadOf: "email", option: "Show the domain" },
   phone: {
     label: "Phone numbers",
     find: finder("(?<![\\d+])(?:" + [
@@ -99,8 +104,8 @@ const textKinds = {
   iban: { label: "IBANs", find: ibans }
 };
 
-/** The kinds of text an admin can choose, each `{ kind, label }`. */
-export const redactionTexts = Object.entries(textKinds).map(([kind, { label }]) => ({ kind, label }));
+/** The kinds of text an admin can choose, each `{ kind, label }`. One can be an `option` of another, `insteadOf` which it's then used. */
+export const redactionTexts = Object.entries(textKinds).map(([kind, { label, insteadOf, option }]) => ({ kind, label, ...(insteadOf && { insteadOf, option }) }));
 
 const maxPatternLength = 500;
 const maxPatterns = 20;
@@ -170,18 +175,19 @@ export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}
         for (let at = start; at < end; at++) {
           const [from, to] = source(at);
           if (from === to) continue;
+          // What starts inside something that's hidden already is part of that.
+          if (first && !hide[from]) hide[from] = 2;
           for (let place = from; place < to; place++) hide[place] ||= 1;
-          if (first) hide[from] = 2;
           first = false;
           found = true;
         }
       }
     };
-    mark(text);
     if (/[<&\t\u00a0\u2000-\u200a\u202f\u3000]|\p{Cf}|(?!-)\p{Pd}|\s\s/u.test(text)) {
       const { text: view, source } = readable(text);
       mark(view, source);
     }
+    mark(text);
     if (!found) return text;
     let result = "";
     for (let at = 0; at < text.length;) {
@@ -269,6 +275,7 @@ export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}
   }
 
   const instructions = any && "An admin hides some data from you, which shows as " + marker + ". " +
+    (kinds.includes("emailName") ? marker + "@example.com is an e-mail address of which you may only see the domain. " : "") +
     "TOPdesk still searches and filters on the real values, so a record can match a term that you don't see in it. " +
     "Tell the user when something they need is hidden. Never try to work out what it says, and never put " + marker + " in a change.";
   return { apply, cleaned, instructions };

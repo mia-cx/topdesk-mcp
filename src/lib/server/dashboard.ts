@@ -67,7 +67,13 @@ export function typedValue({ kind, value }: CustomSetting): string {
 export type Redactions = {
   texts: string[];
   patterns: string[];
-  kinds: { kind: string; label: string }[];
+  /** A kind can be an `option` of another one, `insteadOf` which it's then used. */
+  kinds: {
+    kind: string;
+    label: string;
+    insteadOf?: string;
+    option?: string;
+  }[];
   modules: {
     label: string;
     records: {

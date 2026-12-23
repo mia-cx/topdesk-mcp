@@ -38,6 +38,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
       ["2026-12-22T10:30:00.000+0000", null]
     ],
     email: [["Mail jan.de-vries@example.co.uk, graag.", "Mail [redacted], graag."]],
+    emailName: [["Mail <b>jan</b>.de-vries@example.co.uk, graag.", "Mail <b>[redacted]</b>@example.co.uk, graag."], ["jan@example", null]],
     phone: [
       ["06-12345678, +31 6 12345678 020-1234567", "[redacted], [redacted] [redacted]"],
       ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],
@@ -183,9 +184,13 @@ test("admins hide data in every tool, and agents can still search for it", async
   assert.match(await names(), /Incidents Caller e-mail/);
   assert.equal((await save("/incident", { fields: "caller.phoneNumber" })).status, 303);
   assert.equal((await run("get_incident", path)).data.caller.email, "bo@example.com");
+  await save("", { texts: "emailName" });
+  assert.equal((await run("get_incident", path)).data.caller.email, "[redacted]@example.com");
+  assert.match(await about(), /only see the domain/);
+  assert.match(await names(), /E-mail addresses[^]*Show the domain/);
   await save("", {});
   assert.equal((await run("get_incident", path)).data.request, item.request);
-  assert.match((await page(org + "/log", ada)).html.replace(/<[^>]+>/g, " "), /shows BSNs again[^]*hid caller\.phoneNumber; shows caller\.email again[^]*hid BSNs/);
+  assert.match((await page(org + "/log", ada)).html.replace(/<[^>]+>/g, " "), /hid E-mail addresses, except the domain; shows BSNs again[^]*hid caller\.phoneNumber; shows caller\.email again[^]*hid BSNs/);
 
   // They go with the environment.
   await post(environment.tenantPath + "?/delete", ada, {});

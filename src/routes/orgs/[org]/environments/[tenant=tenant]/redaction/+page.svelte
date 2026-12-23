@@ -17,7 +17,7 @@
     "/orgs/" + data.organisation.id + "/environments/" + data.host,
   );
   let base = $derived(environment + "/redaction/");
-  let texts = $derived(form?.values?.texts ?? data.texts);
+  let texts: string[] = $derived(form?.values?.texts ?? data.texts);
   let patterns = $derived(form?.values?.patterns ?? data.patterns);
 
   const maxNamed = 3;
@@ -34,6 +34,12 @@
   /** Whether a module needs a heading, because its records don't say which one it is. */
   const grouped = ({ label, records }: (typeof data.modules)[number]) =>
     !records.some((record) => record.label === label);
+
+  /** Hides another kind of text instead of this one, or nothing. */
+  function replaceText(kind: string, other: string | null) {
+    const rest = texts.filter((text) => text !== kind);
+    texts = other ? [...rest, other] : rest;
+  }
 
   async function addPattern() {
     patterns = [...patterns, ""];
@@ -127,15 +133,36 @@
     <Card.Content>
       <form method="POST" autocomplete="off" class="grid gap-6">
         <div class="grid gap-3 sm:grid-cols-2">
-          {#each data.kinds as { kind, label } (kind)}
-            <Label class="font-normal">
-              <Checkbox
-                name="texts"
-                value={kind}
-                checked={texts.includes(kind)}
-              />
-              {label}
-            </Label>
+          {#each data.kinds.filter(({ insteadOf }) => !insteadOf) as { kind, label } (kind)}
+            {@const option = data.kinds.find(
+              ({ insteadOf }) => insteadOf === kind,
+            )}
+            {@const used =
+              option && texts.includes(option.kind) ? option.kind : kind}
+            <div class="grid content-start gap-3">
+              <Label class="font-normal">
+                <Checkbox
+                  name="texts"
+                  value={used}
+                  bind:checked={
+                    () => texts.includes(used),
+                    (hide) => replaceText(used, hide ? kind : null)
+                  }
+                />
+                {label}
+              </Label>
+              {#if option && texts.includes(used)}
+                <Label class="ml-6 font-normal">
+                  <Checkbox
+                    bind:checked={
+                      () => used === option.kind,
+                      (show) => replaceText(used, show ? option.kind : kind)
+                    }
+                  />
+                  {option.option}
+                </Label>
+              {/if}
+            </div>
           {/each}
         </div>
         <div class="grid gap-3" role="group" aria-labelledby="patterns-title">
