@@ -37,7 +37,8 @@ test("text is hidden wherever it is, without taking other text along", async () 
     email: [["Mail jan.de-vries@example.co.uk, graag.", "Mail [redacted], graag."]],
     phone: [
       ["06-12345678, +31 6 12345678 020-1234567", "[redacted], [redacted] [redacted]"],
-      ["I 2612 001 op 01-02-2026 10:30", null]
+      ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],
+      ["I 2612 001 op 01-02-2026 10:30, 06-12-2026 10:30", null]
     ],
     iban: [["NL91 ABNA 0417 1643 00 EN MEER", "[redacted] EN MEER"], ["NL91ABNA0417164301", null]]
   };
@@ -45,6 +46,12 @@ test("text is hidden wherever it is, without taking other text along", async () 
     for (const [text, expected] of texts) assert.deepEqual(await hidden([{ kind }], { a: [text] }), { a: [expected ?? text] }, kind + ": " + text);
   }
   assert.deepEqual(await hidden([{ kind: "pattern", pattern: "(?i)dossier \\d+" }, { kind: "bsn" }], "Dossier 12, 123456782"), "[redacted], [redacted]");
+  // Formatting can split it up, and one rule doesn't leave a piece of what another one hides.
+  for (const [text, expected] of [
+    ["<p>BSN <b>123</b>456<i>782</i>!</p>", "<p>BSN <b>[redacted]</b><i></i>!</p>"], ["123&nbsp;456&nbsp; 782", "[redacted]"], ["&#49;23456782 &amp; 1", "[redacted] &amp; 1"],
+    ["1234\u00ad56782", "[redacted]\u00ad"], ["<a href='x?a=123456782'>12</a>", "<a href='x?a=[redacted]'>12</a>"], ["1 < 2 <br>123<br>4", null]
+  ]) assert.equal(await hidden([{ kind: "bsn" }], text), expected ?? text);
+  assert.equal(await hidden([{ kind: "pattern", pattern: "3456" }, { kind: "bsn" }], "123456782 of 3456"), "[redacted] of [redacted]");
   assert.equal((await answer([{ kind: "email" }], null, {}, { link: "/x?query=email==a@example.com" })).headers.link, "/x?query=email==[redacted]");
 });
 
@@ -75,6 +82,7 @@ test("an answer can't get around the rules in another format or under another na
   const rules = [field("title"), field("email"), { kind: "bsn" }];
   // Base64 on request would hide the text. A real file can't be checked, and fields are only found in JSON.
   assert.deepEqual((await answer(rules, {}, { binary: true })).asked, [{ operation: incident }]);
+  assert.equal((await answer([field("email", "person")], {}, { binary: true })).asked[0].binary, true);
   const file = await answer(rules, { base64: "eA==" }, {}, { "content-type": "application/pdf" });
   assert.deepEqual([file.data, /open it in TOPdesk/.test(file.note)], [null, true]);
   const feed = "GET /services/reporting/v2/odata";
@@ -113,7 +121,7 @@ test("admins hide data in every tool, and agents can still search for it", async
   const item = {
     id: "3fa85f64-5717-4562-b3fc-2c963f66afa6", number: "I 2612 001", request: "BSN 123456782", caller: { dynamicName: "Bo", email: "bo@example.com" }
   };
-  const knowledge = { id: "4fa85f64-5717-4562-b3fc-2c963f66afa6", number: "KI 0001", translation: { language: "nl", content: { title: "Zandkasteel", keywords: "", content: "BSN 123456782" } } };
+  const knowledge = { id: "4fa85f64-5717-4562-b3fc-2c963f66afa6", number: "KI 0001", translation: { language: "nl", content: { title: "Zandkasteel", keywords: "", content: "<p>BSN 123<b>456</b>782</p><p>123</p><p>456</p><p>782</p>" } }, urls: { operator: "/ki" } };
   const { ada, bo, org, post, page, addEnvironment, use, rpc } = await organisation(t, async (request, url) => {
     asked.push(url.pathname + decodeURIComponent(url.search));
     if (url.pathname.includes("knowledge-base")) return Response.json(url.pathname.endsWith("knowledgeItems") ? { item: [knowledge] } : knowledge);
@@ -150,9 +158,12 @@ test("admins hide data in every tool, and agents can still search for it", async
   assert.deepEqual((await run("list_incidents", { query: "caller.email==bo@example.com" })).data, [safe]);
   assert.match(asked[0], /query=caller\.email==bo@example\.com/);
   const { results: [found] } = await run("find_knowledge_items", { query: "zandkasteel" });
-  assert.deepEqual([found.number, found.title, /123456782/.test(found.excerpt)], ["KI 0001", "[redacted]", false]);
+  assert.deepEqual([found.title, found.excerpt, found.url], ["[redacted]", "BSN [redacted] [redacted]", "https://acme.topdesk.net/ki"]);
   assert.match(await run("update_incident", { id: item.id, body: { request: "BSN [redacted]" } }), /Nothing was changed/);
   assert.match(await about(), /shows as \[redacted\]/);
+
+  await add({ kind: "field", field: "urls.operator" });
+  assert.equal("url" in (await run("find_knowledge_items", { query: "zandkasteel" })).results[0], false);
 
   const { html } = await page(environment.tenantPath, ada);
   const [, id] = html.match(/redactions\/(red_\w+)"[^>]*>\s*caller\.email/);

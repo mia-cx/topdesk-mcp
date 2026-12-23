@@ -24,6 +24,33 @@ function decodeEntity(entity, decimal, hex, name) {
   return entities[name] ?? (accents[accent] ? (letter + accents[accent]).normalize("NFC") : entity);
 }
 
+const invisible = /[\u00ad\u200b-\u200d\ufeff]/;
+
+/**
+ * How TOPdesk's HTML reads, as `text`, and for each of its characters the `[start, end]` of what it stands for
+ * in `html`, as `spans`. A block starts a line, and other formatting, soft hyphens and the like are left out.
+ */
+export function readable(html) {
+  const characters = [];
+  const spans = [];
+  const add = (piece, start, end) => {
+    for (const character of piece.split("")) {
+      if (invisible.test(character)) continue;
+      const space = /\s/.test(character);
+      if (space && characters.at(-1) === " " && character !== "\n") spans.at(-1)[1] = end;
+      else {
+        characters.push(space && character !== "\n" ? " " : character);
+        spans.push([start, end]);
+      }
+    }
+  };
+  for (const { index, 0: piece, groups: { tag } } of html.matchAll(/<(?<tag>[a-z/!][^<>]*)>|&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});|\s+|[^]/gi)) {
+    if (tag === undefined) add(piece.startsWith("&") ? plainText(piece) || " " : /^\s/.test(piece) ? " " : piece, index, index + piece.length);
+    else if (blockTag.test(tag)) add("\n", index, index);
+  }
+  return { text: characters.join(""), spans };
+}
+
 /** The text of TOPdesk's HTML, with a line for each block. */
 export function plainText(html = "") {
   const [start, ...pieces] = html.split("<");

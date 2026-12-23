@@ -1,5 +1,6 @@
 import { RE2JS } from "re2js";
 import { fieldNames, lookup } from "./catalog.js";
+import { readable } from "./knowledge-text.js";
 import { isRead } from "./scopes.js";
 import { recordTypes } from "./setting-routes.js";
 
@@ -48,13 +49,12 @@ function endings({ field }, operation) {
 }
 
 const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-/** Replaces what `source` matches and `valid` accepts, but leaves IDs alone, also those in links. */
+/** Returns a function that lists where `source` matches a text and `valid` accepts it, as `[start, end]`. IDs never count, also those in links. */
 function finder(source, flags = "", valid = () => true) {
   const pattern = new RegExp(uuid + "|(?<found>" + source + ")", "g" + flags);
-  return text => text.replace(pattern, (...match) => {
-    const { found } = match.at(-1);
-    return found && valid(found) ? marker : match[0];
-  });
+  return text => Array.from(text.matchAll(pattern))
+    .filter(({ groups: { found } }) => found && valid(found))
+    .map(({ index, 0: found }) => [index, index + found.length]);
 }
 
 /** A Dutch citizen service number has a check digit, which keeps most other numbers of nine digits out. */
@@ -71,12 +71,17 @@ function isIban(text) {
 }
 
 /** Words after an IBAN can look like a part of it, so this tries ever shorter ones. */
-const ibans = text => text.replace(/(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}/g, found => {
-  for (let end = found.length; end >= 15; end--) {
-    if (found[end - 1] !== " " && !/^[A-Z0-9]/.test(found.slice(end)) && isIban(found.slice(0, end))) return marker + found.slice(end);
+function ibans(text) {
+  const found = [];
+  for (const { index, 0: match } of text.matchAll(/(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}/g)) {
+    for (let end = match.length; end >= 15; end--) {
+      if (match[end - 1] === " " || /^[A-Z0-9]/.test(match.slice(end)) || !isIban(match.slice(0, end))) continue;
+      found.push([index, index + end]);
+      break;
+    }
   }
   return found;
-});
+}
 
 const day = "(?:0?[1-9]|[12]\\d|3[01])";
 const month = "(?:0?[1-9]|1[0-2])";
@@ -88,19 +93,24 @@ const dates = [
   "(?<![\\d.])" + day + "(?:(?<mark>[-/])" + month + "\\k<mark>(?:\\d{4}|\\d{2})|\\." + month + "\\.\\d{4})(?!\\d)",
   "(?<!\\d)" + day + "(?:e|st|nd|rd|th)?[ -](?:of )?" + monthName + "(?:,?[ -]\\d{4}(?!\\d))?",
   "\\b" + monthName + " " + day + "(?:st|nd|rd|th)?\\b(?:,? \\d{4}(?!\\d))?"
-];
+].map(source => finder(source, "i"));
 
 /** The kinds of text that can be hidden without writing a pattern. */
 const textKinds = {
-  bsn: { label: "BSNs", redact: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
-  date: { label: "Dates", redact: dates.map(source => finder(source, "i")).reduce((first, next) => text => next(first(text))) },
-  email: { label: "E-mail addresses", redact: finder("[\\w.%+'-]{1,64}@[a-z0-9-]+(?:\\.[a-z0-9-]+)+", "i") },
+  bsn: { label: "BSNs", find: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
+  date: { label: "Dates", find: text => dates.flatMap(find => find(text)) },
+  email: { label: "E-mail addresses", find: finder("[\\w.%+'-]{1,64}@[a-z0-9-]+(?:\\.[a-z0-9-]+)+", "i") },
   phone: {
     label: "Phone numbers",
-    redact: finder("(?<![\\d+])(?:(?:\\+|00)31[ -]?(?:\\(0\\)[ -]?)?[1-9](?:[ -]?\\d){8}|(?:\\+|00)[1-9]\\d{0,2}[ -]?(?:\\(0\\)[ -]?)?\\d(?:[ -]?\\d){6,11}|0[1-9]\\d{8}|06[ -]\\d(?: ?\\d){7}|" +
-      "0[1-9]\\d[ -]\\d(?: ?\\d){6}|0[1-9]\\d{2}[ -]\\d(?: ?\\d){5})(?!\\d)", "i")
+    find: finder("(?<![\\d+])(?:" + [
+      "(?:\\+|00)31[ -]?(?:\\(0\\)[ -]?)?[1-9](?:[ -]?\\d){8}", "(?:\\+|00)[1-9]\\d{0,2}[ -]?(?:\\(0\\)[ -]?)?\\d(?:[ -]?\\d){6,11}",
+      "0[1-9]\\d{8}", "06(?<mark>[ .-])\\d{2}(?:\\k<mark>\\d{2}){3}",
+      // An area code has two to four digits and the number has the rest of the ten.
+      ...[["06", 8], ["0[1-9]\\d", 7], ["0[1-9]\\d{2}", 6]].map(([area, rest]) =>
+        "(?:\\(" + area + "\\) ?|" + area + "(?: ?[-/] ?| ))\\d(?: ?\\d){" + (rest - 1) + "}")
+    ].join("|") + ")(?!\\d)")
   },
-  iban: { label: "IBANs", redact: ibans }
+  iban: { label: "IBANs", find: ibans }
 };
 
 export const redactionKinds = [
@@ -152,20 +162,58 @@ const graphql = body => (typeof body === "string" ? body : typeof body?.query ==
  * The data an environment's admins hide from agents, from the `rules` that `SettingsStore` keeps: a field, by the
  * end of its path in an answer, or text that looks like something, in any field. `apply` wraps an identity's
  * `call`, outside the read cache and the custom settings, which need the real values. TOPdesk still searches
- * and filters on the real values, so agents can find records by what's hidden in them.
+ * and filters on the real values, so agents can find records by what's hidden in them. `cleaned` hides text
+ * that the server put together itself.
  */
 export function redaction(rules = []) {
   const fields = rules.filter(({ kind }) => kind === "field");
   const texts = rules.filter(({ kind }) => kind !== "field").map(({ kind, pattern }) => {
-    if (kind !== "pattern") return textKinds[kind].redact;
+    if (kind !== "pattern") return textKinds[kind].find;
     const compiled = RE2JS.compile(pattern);
-    return text => compiled.matcher(text).replaceAll(marker);
+    return text => {
+      const found = [];
+      for (const matcher = compiled.matcher(text); matcher.find();) found.push([matcher.start(), matcher.end()]);
+      return found;
+    };
   });
   const here = operation => {
     const type = typeOf(operation);
     return fields.filter(rule => !rule.type || !type || rule.type === type);
   };
-  const cleaned = text => timestamp.test(text) || wholeId.test(text) ? text : texts.reduce((text, redact) => redact(text), text);
+
+  /**
+   * Hides what the rules find in the text itself, or in how it reads: formatting can split up a number. All
+   * of them look at the whole text, so that one doesn't leave a piece for another that it no longer recognises.
+   */
+  function cleaned(text) {
+    if (!texts.length || !text || timestamp.test(text) || wholeId.test(text)) return text;
+    const hide = new Uint8Array(text.length);
+    const starts = new Set();
+    const mark = (view, spans) => {
+      for (const [start, end] of texts.flatMap(find => find(view))) {
+        if (start === end) continue;
+        starts.add(spans ? spans[start][0] : start);
+        if (!spans) hide.fill(1, start, end);
+        else for (const span of spans.slice(start, end)) hide.fill(1, ...span);
+      }
+    };
+    mark(text);
+    if (/[<&\u00ad\u200b-\u200d\ufeff]|\s\s/.test(text)) {
+      const { text: view, spans } = readable(text);
+      mark(view, spans);
+    }
+    if (!starts.size) return text;
+    let result = "";
+    for (let at = 0; at < text.length;) {
+      let end = at;
+      let begins = false;
+      while (end < text.length && hide[end] === hide[at]) begins = starts.has(end++) || begins;
+      // The rest of something that formatting splits up goes without a marker of its own.
+      result += !hide[at] ? text.slice(at, end) : begins ? marker : "";
+      at = end;
+    }
+    return result;
+  }
 
   function clean(value, hidden, path) {
     if (value === null || value === undefined || typeof value === "boolean") return value;
@@ -221,18 +269,20 @@ export function redaction(rules = []) {
     if (Object.entries(query ?? {}).flatMap(([, value]) => value).some(text => /\$(apply|compute)\b/i.test(text) && mentions(text))) refuse("it can't be used in a calculation.");
   }
 
+  /** Asks for text where there's something to hide in it. Base64 would keep it from the rules, and what isn't text comes back as that anyway. */
+  function asText({ binary, ...args }) {
+    return binary && !texts.length && !here(args.operation).length ? { binary, ...args } : args;
+  }
+
   function apply(call) {
     if (!rules.length) return call;
     const redacted = async (args, signal, how) => {
       check(args);
-      // Base64 would hide the text from the rules. What isn't text comes back as base64 anyway.
-      const { binary, ...readable } = args;
-      return redact(args, await call(readable, signal, how));
+      return redact(args, await call(asText(args), signal, how));
     };
     return call.recall ? Object.assign(redacted, {
       recall: async args => {
-        const { binary, ...readable } = args;
-        const result = await call.recall(readable);
+        const result = await call.recall(asText(args));
         return result && redact(args, result);
       }
     }) : redacted;
@@ -241,5 +291,5 @@ export function redaction(rules = []) {
   const instructions = rules.length > 0 && "An admin hides some data from you, which shows as " + marker + ". " +
     "TOPdesk still searches and filters on the real values, so a record can match a term that you don't see in it. " +
     "Tell the user when something they need is hidden. Never try to work out what it says, and never put " + marker + " in a change.";
-  return { apply, instructions };
+  return { apply, cleaned, instructions };
 }
