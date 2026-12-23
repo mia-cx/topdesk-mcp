@@ -82,10 +82,15 @@ const addresses = keepDomain => function* (text) {
 const cardPattern = new RegExp(uuid + "|(?<![\\da-f])[\\da-f]{32}(?![\\da-f])|(?<card>" + /(?<!\d)(?:\d{4}(?<four>[ -]?)\d{4}\k<four>\d{4}\k<four>\d{4}(?:\k<four>\d{3})?|3\d{3}(?<six>[ -]?)\d{6}\k<six>\d{4,5}|4\d{12})(?!\d)/.source + ")", "gi");
 /** Finds card numbers, but not in IDs. Three digits after one can be a part of it, or its security code. */
 function* cards(text) {
-  for (const { index, groups: { card: match } } of text.matchAll(cardPattern)) {
-    if (!match) continue;
-    const number = [match, match.replace(/[ -]\d{3}$/, "")].find(isCard);
-    if (number) yield [index, index + number.length];
+  let from = 0;
+  for (let found; cardPattern.lastIndex = from, found = cardPattern.exec(text);) {
+    const { index, 0: { length }, groups: { card } } = found;
+    from = index + length;
+    if (!card) continue;
+    const number = [card, card.replace(/[ -]\d{3}$/, "")].find(isCard);
+    // Another number in front of the card can look like its first digits.
+    from = number ? index + number.length : index + 1;
+    if (number) yield [index, from];
   }
 }
 
