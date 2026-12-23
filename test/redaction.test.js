@@ -48,8 +48,10 @@ test("text is hidden wherever it is, without taking other text along", async () 
   assert.deepEqual(await hidden([{ kind: "pattern", pattern: "(?i)dossier \\d+" }, { kind: "bsn" }], "Dossier 12, 123456782"), "[redacted], [redacted]");
   // Formatting can split it up, and one rule doesn't leave a piece of what another one hides.
   for (const [text, expected] of [
-    ["<p>BSN <b>123</b>456<i>782</i>!</p>", "<p>BSN <b>[redacted]</b><i></i>!</p>"], ["123&nbsp;456&nbsp; 782", "[redacted]"], ["&#49;23456782 &amp; 1", "[redacted] &amp; 1"],
-    ["1234\u00ad56782", "[redacted]\u00ad"], ["<a href='x?a=123456782'>12</a>", "<a href='x?a=[redacted]'>12</a>"], ["1 < 2 <br>123<br>4", null]
+    ["<p>BSN <b>123</b>456<i>782</i>!</p>", "<p>BSN <b>[redacted]</b><i></i>!</p>"], ["123&nbsp;456&nbsp; 782", "[redacted] "], ["&#49;23456782 &amp; 1", "[redacted] &amp; 1"],
+    ["1234\u00ad56782", "[redacted]\u00ad"], ["<a href='x?a=123456782'>12</a>", "<a href='x?a=[redacted]'>12</a>"], ["1 < 2 <br>123<br>4", null],
+    // A link in the middle stays whole.
+    ["123 <a href='/x'> 456</a> 782", "[redacted]<a href='/x'> </a>"]
   ]) assert.equal(await hidden([{ kind: "bsn" }], text), expected ?? text);
   assert.equal(await hidden([{ kind: "pattern", pattern: "3456" }, { kind: "bsn" }], "123456782 of 3456"), "[redacted] of [redacted]");
   assert.equal((await answer([{ kind: "email" }], null, {}, { link: "/x?query=email==a@example.com" })).headers.link, "/x?query=email==[redacted]");

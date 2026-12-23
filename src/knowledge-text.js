@@ -24,31 +24,42 @@ function decodeEntity(entity, decimal, hex, name) {
   return entities[name] ?? (accents[accent] ? (letter + accents[accent]).normalize("NFC") : entity);
 }
 
-const invisible = /[\u00ad\u200b-\u200d\ufeff]/;
+const entity = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});/iy;
+const readablePiece = /<(?<tag>[a-z/!][^<>]*)>|(?<entity>&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});)|(?<space>\s+)|(?<invisible>[\u00ad\u200b-\u200d\ufeff]+)|[^<&\s\u00ad\u200b-\u200d\ufeff]+|[<&]/gi;
+const [newline, space] = ["\n", " "].map(character => character.charCodeAt(0));
 
 /**
- * How TOPdesk's HTML reads, as `text`, and for each of its characters the `[start, end]` of what it stands for
- * in `html`, as `spans`. A block starts a line, and other formatting, soft hyphens and the like are left out.
+ * How TOPdesk's HTML reads, as `text`. A block starts a line, and other formatting, soft hyphens and the like
+ * are left out. `source(at)` says which part of `html` the character at that place stands for, as
+ * `[start, end]`, which is empty for the start of a line. Answers can be megabytes, so it keeps numbers only.
  */
 export function readable(html) {
-  const characters = [];
-  const spans = [];
-  const add = (piece, start, end) => {
-    for (const character of piece.split("")) {
-      if (invisible.test(character)) continue;
-      const space = /\s/.test(character);
-      if (space && characters.at(-1) === " " && character !== "\n") spans.at(-1)[1] = end;
-      else {
-        characters.push(space && character !== "\n" ? " " : character);
-        spans.push([start, end]);
-      }
+  const codes = new Uint16Array(html.length);
+  const starts = new Uint32Array(html.length);
+  let length = 0;
+  const add = (code, start) => {
+    if (code === space && codes[length - 1] === space) return;
+    codes[length] = code;
+    starts[length++] = start;
+  };
+  for (const { index, 0: piece, groups } of html.matchAll(readablePiece)) {
+    if (groups.tag !== undefined) {
+      if (blockTag.test(groups.tag)) add(newline, index);
+    } else if (groups.space) add(space, index);
+    else if (groups.entity) {
+      const decoded = plainText(piece) || " ";
+      for (let at = 0; at < decoded.length; at++) add(decoded.charCodeAt(at), index);
+    } else if (!groups.invisible) for (let at = 0; at < piece.length; at++) add(piece.charCodeAt(at), index + at);
+  }
+  return {
+    text: Buffer.from(codes.buffer, 0, length * 2).toString("utf16le"),
+    source(at) {
+      const start = starts[at];
+      if (codes[at] === newline) return [start, start];
+      entity.lastIndex = start;
+      return [start, start + (html[start] === "&" && entity.exec(html)?.[0].length || 1)];
     }
   };
-  for (const { index, 0: piece, groups: { tag } } of html.matchAll(/<(?<tag>[a-z/!][^<>]*)>|&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});|\s+|[^]/gi)) {
-    if (tag === undefined) add(piece.startsWith("&") ? plainText(piece) || " " : /^\s/.test(piece) ? " " : piece, index, index + piece.length);
-    else if (blockTag.test(tag)) add("\n", index, index);
-  }
-  return { text: characters.join(""), spans };
 }
 
 /** The text of TOPdesk's HTML, with a line for each block. */

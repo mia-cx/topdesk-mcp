@@ -189,18 +189,22 @@ export function redaction(rules = []) {
     if (!texts.length || !text || timestamp.test(text) || wholeId.test(text)) return text;
     const hide = new Uint8Array(text.length);
     const starts = new Set();
-    const mark = (view, spans) => {
+    const mark = (view, source = at => [at, at + 1]) => {
       for (const [start, end] of texts.flatMap(find => find(view))) {
-        if (start === end) continue;
-        starts.add(spans ? spans[start][0] : start);
-        if (!spans) hide.fill(1, start, end);
-        else for (const span of spans.slice(start, end)) hide.fill(1, ...span);
+        let first = null;
+        for (let at = start; at < end; at++) {
+          const [from, to] = source(at);
+          if (from === to) continue;
+          first ??= from;
+          hide.fill(1, from, to);
+        }
+        if (first !== null) starts.add(first);
       }
     };
     mark(text);
     if (/[<&\u00ad\u200b-\u200d\ufeff]|\s\s/.test(text)) {
-      const { text: view, spans } = readable(text);
-      mark(view, spans);
+      const { text: view, source } = readable(text);
+      mark(view, source);
     }
     if (!starts.size) return text;
     let result = "";
