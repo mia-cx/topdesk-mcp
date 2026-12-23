@@ -78,9 +78,11 @@ const addresses = keepDomain => function* (text) {
   }
 };
 
-/** Finds card numbers. Three digits after one can be a part of it, or its security code. */
+const cardPattern = new RegExp(uuid + "|(?<card>" + /(?<![a-z\d])(?:\d{4}(?<four>[ -]?)\d{4}\k<four>\d{4}\k<four>\d{4}(?:\k<four>\d{3})?|3\d{3}(?<six>[ -]?)\d{6}\k<six>\d{4,5}|4\d{12})(?![a-z\d])/.source + ")", "gi");
+/** Finds card numbers, but not in IDs. Three digits after one can be a part of it, or its security code. */
 function* cards(text) {
-  for (const { index, 0: match } of text.matchAll(/(?<!\d)(?:\d{4}(?<four>[ -]?)\d{4}\k<four>\d{4}\k<four>\d{4}(?:\k<four>\d{3})?|3\d{3}(?<six>[ -]?)\d{6}\k<six>\d{4,5}|4\d{12})(?!\d)/g)) {
+  for (const { index, groups: { card: match } } of text.matchAll(cardPattern)) {
+    if (!match) continue;
     const number = [match, match.replace(/[ -]\d{3}$/, "")].find(isCard);
     if (number) yield [index, index + number.length];
   }
@@ -117,21 +119,25 @@ const shortPasswordWords = [
 const passwordWord = new RegExp("(?:" + passwordWords.join("|") + "|(?<![\\p{L}\\p{N}])(?:" + shortPasswordWords.join("|") + "))\\d?(?![\\p{L}\\p{N}])", "giu");
 // Between the word and a colon, such as "for Outlook", "(temporary)" and "/user name".
 const about = "(?:\\s?[/&+]\\s?[^\\s:=]{1,30}| ?\\([^()\\n]{1,40}\\)| (?:voor|van|for|of|f\u00fcr|von|pour|de|para|di|per|op|bij|on)(?: [^\\s:=.!?]{1,30}){1,3})?";
-// A tag ends it, but only a whole one, because a password can have a < in it.
-const secretValue = "(?<value>\\\\?\"[^\"\\n]{1,100}\"|'[^'\\n]{1,100}'(?![\\p{L}\\p{N}])|(?:[^\\s<]|<(?![a-z/!][^<>]*>))+)";
+// A tag ends it, but only a whole one, because a password can have a < in it. It can have quotes in it too.
+const unspaced = "(?:[^\\s<]|<(?![a-z/!][^<>]*>))";
+const secretValue = "(?<value>(?:\\\\\"[^\"\\n]{1,100}\"|\"(?:[^\"\\\\\\n]|\\\\.){1,100}\")(?:[^\\s<>,;:&(){}\\[\\]]" + unspaced + "*)?|'[^'\\n]{1,100}'" + unspaced + "*|" + unspaced + "+)";
 const named = new RegExp("(?:[\"'*_\\\\]{0,3}" + about + "[ \\u00a0]{0,3}(?:[:=\\uff1a]|->|=>)[>*_]{0,2}\\s{0,3}|>(?=\\S))" + secretValue, "iuy");
 const changed = "(?:gezet|gewijzigd|veranderd|aangepast|ingesteld|gereset|reset|changed|set|ge\u00e4ndert)";
 const loose = new RegExp("\\s{1,3}(?<says>(?:(?:(?:is|was) (?:nu |now )?)?" + changed + "|is|was|wordt|luidt|ist|lautet|est|es|\u00e8)\\s(?:(?:nu|now|op|naar|in|to|auf)\\s)?)?" + secretValue, "iuy");
 
 /**
  * Whether something after "password" without a colon is one. "The password is expired" doesn't have one. A
- * word with only a first capital is one after "is" or "changed to", and otherwise a name, as in "password Outlook".
+ * word with only letters needs a capital, and "is" or "changed to" in front of it. Otherwise it's a name, as in
+ * "password Outlook", or a place, as in "the password is in KeePass".
  */
-function looksSecret({ value: text, says }) {
+function looksSecret({ value: text, says = "" }) {
   const core = text.replace(/^["'(\[]+|["')\].,;:!?]+$/g, "");
   if (core.length < 4 || /^https?:\/\/|^[\w.+-]+@[\w-]+\.\w/i.test(core)) return false;
-  if (says && /^\p{Lu}/u.test(core)) return true;
-  return !/^[\p{L}'\u2019/.-]+$/u.test(core.replace(/\p{Ll}\p{Lu}/u, "1")) && !/^\d+([-/:.]\d+)+$/.test(core);
+  if (/\bin\s+$/i.test(says)) return false;
+  const place = /^(?:is|was|ist|wordt)\s+(?:nu |now )?(?:op|auf)\s+$/i.test(says);
+  if (says && !place && /\p{Lu}/u.test(core)) return true;
+  return !/^[\p{L}'\u2019/.-]+$/u.test(core) && !/^\d+([-/:.]\d+)+$/.test(core);
 }
 
 /** Finds what follows a word for password. */
@@ -210,7 +216,8 @@ export function wordFinder(words) {
       const { index, 0: { length } } = match;
       // Others can use the pattern before this goes on.
       yield [index, index + length];
-      pattern.lastIndex = index + 1;
+      // A character can be two units long, and from halfway one the pattern would find the same again.
+      pattern.lastIndex = index + String.fromCodePoint(plain.codePointAt(index)).length;
     }
   };
 }

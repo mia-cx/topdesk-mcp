@@ -51,7 +51,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
       ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],
       ["I 2612 001 op 01-02-2026 10:30, 06-12-2026 10:30", null]
     ],
-    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111 1111 1111 1111 123", "[redacted] 123"], ["4111111111111112, IMEI 356938035643809", null]],
+    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111 1111 1111 1111 123", "[redacted] 123"], ["/id/3fa85f64-4111-1111-1111-111111111111, a4111111111111111b", null], ["4111111111111112, IMEI 356938035643809", null]],
     address: [
       ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "Dorpsstraat [redacted] Utrecht, [redacted] en 3 mei"], ["12, 1234ab en 1234AB 10:30", "[redacted] en [redacted] 10:30"], ["1024 MB in 2026 en 2025 SS, 4 1024mb", null]
     ],
@@ -59,8 +59,9 @@ test("text is hidden wherever it is, without taking other text along", async () 
       ["Wachtwoord: Welkom01!", "Wachtwoord: [redacted]"], ["ww Welkom01, pincode 1234", "ww [redacted] pincode [redacted]"],
       ["Wifi-wachtwoord voor gasten = geheim", "Wifi-wachtwoord voor gasten = [redacted]"], ["mot de passe : bonjour", "mot de passe : [redacted]"],
       ["password was reset to Summer2026", "password was reset to [redacted]"], ["<b>Kennwort</b>: <i>geheim</i>", "<b>Kennwort</b>: <i>[redacted]</i>"],
-      ['{"password":"a b","user":"jan"}', '{"password":[redacted],"user":"jan"}'], ["pw=ab<c&d", "pw=[redacted]"], ["wachtwoord: 'een lange zin'", "wachtwoord: [redacted]"], ["Password is Summer", "Password is [redacted]"],
-      ["Het wachtwoord is verlopen op 22-12-2026. Mijn wachtwoord vergeten! WW-uitkering, PIN op printer2, wachtwoord Outlook", null]
+      ['{"password":"a b","user":"jan"}', '{"password":[redacted],"user":"jan"}'], ["pw=ab<c&d", "pw=[redacted]"], ["wachtwoord: 'een lange zin'", "wachtwoord: [redacted]"], ["Password is Summer", "Password is [redacted]"], ["wachtwoord gezet op Zomer", "wachtwoord gezet op [redacted]"],
+      ["wachtwoord: 'a b',c'd e", "wachtwoord: [redacted] e"], ['{"password":"a\\"b c","x":1}', '{"password":[redacted],"x":1}'], ['{\\"password\\":\\"a b\\",\\"x\\":1}', '{\\"password\\":[redacted],\\"x\\":1}'],
+      ["Het wachtwoord is verlopen op 22-12-2026. Mijn wachtwoord vergeten! WW-uitkering, PIN op printer2, wachtwoord KeePass. The password is in Outlook, wachtwoord is op SharePoint", null]
     ],
     code: [
       ["9e107d9d372bb6826bd81d3542a419d6 of ab3de-f6g7h-i8j9k-l0m1n-o2p3q", "[redacted] of [redacted]"],
@@ -81,6 +82,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
   assert.deepEqual(await hidden({ patterns: ["(?i)dossier \\d+"], texts: ["bsn"] }, "Dossier 12, 123456782"), "[redacted], [redacted]");
   const words = { words: ["Jan", "Caf\u00e9 Zuid", "C++"] };
   assert.equal(await hidden(words, "Jan's JAN in januari, cafe  zuid en CAFE\u0301 ZUID met C++"), "[redacted]'s [redacted] in januari, [redacted] en [redacted] met [redacted]");
+  assert.equal(await hidden({ words: ["\u{20000}\u{20001}"] }, "van \u{20000}\u{20001} en \u{20000}"), "van [redacted] en \u{20000}");
   assert.equal(await hidden({ words: ["Jan de", "de Vries"] }, "Jan de Vries"), "[redacted]");
   assert.equal(await hidden({ ...texts("code"), codeLength: 12 }, "a1b2c3d4e5f6"), "[redacted]");
   // An agent passes these back, for the next page.
