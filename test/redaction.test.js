@@ -53,7 +53,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
     ],
     card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111 1111 1111 1111 123", "[redacted] 123"], ["/id/3fa85f64-4111-1111-1111-111111111111, unid=a4111111111111111b3fa85f64571745", null], ["VISA4111111111111111", "VISA[redacted]"], ["Kassa 1234 4111 1111 1111 1111", "Kassa 1234 [redacted]"], ["Ref 4008 4111 1111 1111 1111", "Ref [redacted]"], ["4111111111111112, IMEI 356938035643809", null]],
     address: [
-      ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "Dorpsstraat [redacted] Utrecht, [redacted] en 3 mei"], ["12, 1234ab en 1234AB 10:30", "[redacted] en [redacted] 10:30"], ["1024 MB in 2026 en 2025 SS, 4 1024mb", null]
+      ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "[redacted] Utrecht, [redacted] en 3 mei"], ["12, 1234ab en 1234AB 10:30", "[redacted] en [redacted] 10:30"], ["1024 MB in 2026 en 2025 SS, 4 1024mb", null]
     ],
     password: [
       ["Wachtwoord: Welkom01!", "Wachtwoord: [redacted]"], ["ww Welkom01, pincode 1234", "ww [redacted] pincode [redacted]"],
@@ -260,7 +260,7 @@ test("admins hide data in every tool, and agents can still search for it", async
   assert.equal((await save("/incident", { fields: "caller.emial" })).status, 400);
   assert.equal((await run("get_incident", { number: item.number })).data.caller.email, "bo@example.com");
   assert.doesNotMatch(await about(), /redacted/);
-  assert.equal((await save("", { texts: "bsn" })).status, 303);
+  assert.equal((await save("", { texts: "bsn", countries: "NL" })).status, 303);
   assert.equal((await save("/incident", { fields: "caller.email" })).status, 303);
   assert.equal((await save("/knowledgeItem", { fields: "translation.content.title" })).status, 303);
 
@@ -291,6 +291,9 @@ test("admins hide data in every tool, and agents can still search for it", async
   assert.equal((await run("get_incident", path)).data.caller.email, "[redacted]@example.com");
   assert.match(await about(), /only see the domain/);
   assert.match(await names(), /E-mail addresses[^]*Show the domain/);
+  await save("", [["texts", "bsn"], ["countries", "DE"], ["countries", "NL"]]);
+  assert.match((await page(redactionPage, ada)).html, /Germany, Netherlands/);
+  assert.equal((await save("", { texts: "bsn", countries: "XX" })).status, 400);
   await save("", { texts: "code", codeLength: "30", words: "BSN\r\n\r\n zandkasteel " });
   assert.equal((await run("get_incident", path)).data.request, "[redacted] 123456782");
   const textPage = (await page(redactionPage, ada)).html;
@@ -304,7 +307,7 @@ test("admins hide data in every tool, and agents can still search for it", async
   await save("/incident", { fields: "caller.phoneNumber" });
   await save("", {});
   assert.equal((await run("get_incident", path)).data.request, item.request);
-  assert.match((await page(org + "/log", ada)).html.replace(/<[^>]+>/g, " "), /hid caller\.dynamicName, their values in other fields; [^]*hid Keys and other long codes from 30 characters, \u201cBSN\u201d, \u201czandkasteel\u201d; [^]*hid E-mail addresses, except the domain; shows BSNs again[^]*hid caller\.phoneNumber; shows caller\.email again[^]*hid BSNs/);
+  assert.match((await page(org + "/log", ada)).html.replace(/<[^>]+>/g, " "), /hid caller\.dynamicName, their values in other fields; [^]*hid Keys and other long codes from 30 characters, \u201cBSN\u201d, \u201czandkasteel\u201d; [^]*hid E-mail addresses, except the domain; shows Social security and ID numbers \(Netherlands\) again[^]*hid caller\.phoneNumber; shows caller\.email again[^]*hid Social security and ID numbers \(Netherlands\)/);
 
   // They go with the environment.
   await post(environment.tenantPath + "?/delete", ada, {});
