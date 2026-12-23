@@ -188,9 +188,9 @@ export function* signatures(text) {
         if (said === undefined && last > index) break;
         continue;
       }
-      // Below a comma or a thank you a name can be without capitals.
+      // Below a comma a name can be without capitals. "Thanks!" can have the next sentence below it.
       const written = text.slice(...lines[below]).trim();
-      const isName = onlyName.test(written) || ((comma || said === undefined) && onlyShortName.test(written));
+      const isName = onlyName.test(written) || (/,\s*$/.test(own) && !written.endsWith(".") && onlyShortName.test(written));
       if (unclear && !rest && last === index && !isName) break;
       last = below;
       count++;

@@ -34,6 +34,7 @@ test("names, births, employee numbers and signatures are hidden where forms and 
       // LG is a brand too, and short for "Liebe Gr\u00fc\u00dfe".
       ["LG: monitor keeps flickering\nPlease send a technician", null], ["LG Monitor 27\nkapot", null], ["Cheers \u2014 the printer still jams.\nJo", null], ["LG,\nAnna Mann\nBerlin", "LG,\n[redacted]"], ["Cheers, Jo", "Cheers, [redacted]"], ["Cheers Jo\nIT", "Cheers [redacted]"], ["Cheers,\njane doe\nIT", "Cheers,\n[redacted]"],
       ["Kind regards: jane doe | IT Support", "Kind regards: [redacted]"], ["LG\nmonitor kapot", null],
+      ["Thanks!\nStill broken.\nPlease send someone", null], ["Thanks!\nstill broken\nPlease send someone", null], ["Thanks,\njane doe", "Thanks,\n[redacted]"],
       ["Groeten: de printer op kamer 3 is stuk", null]
     ]
   };
