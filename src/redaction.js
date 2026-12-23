@@ -1,7 +1,8 @@
 import { RE2JS } from "re2js";
-import { lookup } from "./catalog.js";
+import { lookup, operations } from "./catalog.js";
 import { readable } from "./knowledge-text.js";
-import { isField, typeOf } from "./record-fields.js";
+import { answersWith, isField, isPersonal, typeOf } from "./record-fields.js";
+import { codeLengths, nameFinders, textKinds, uuid, wordFinder } from "./redaction-texts.js";
 import { isRead } from "./scopes.js";
 
 /** What an agent sees in place of hidden data. */
@@ -33,115 +34,22 @@ function endings(field, operation) {
   return [path, ...names.map(name => [name])];
 }
 
-const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-/**
- * Returns a function that finds where `source` matches a text and `valid` accepts it, as `[start, end]`. IDs never
- * count, also those in links. Like all finders it gives them one by one, because a large text can have very many.
- */
-function finder(source, flags = "", valid = () => true) {
-  const pattern = new RegExp(uuid + "|(?<found>" + source + ")", "g" + flags);
-  return function* (text) {
-    for (const { index, groups: { found } } of text.matchAll(pattern)) if (found && valid(found)) yield [index, index + found.length];
-  };
-}
-
-/** A Dutch citizen service number has a check digit, which keeps most other numbers of nine digits out. */
-function isBsn(text) {
-  const digits = text.replace(/\D/g, "");
-  const sum = [...digits].reduce((sum, digit, index) => sum + digit * (index === 8 ? -1 : 9 - index), 0);
-  return Number(digits) > 0 && sum % 11 === 0;
-}
-
-function isIban(text) {
-  const plain = text.replaceAll(" ", "");
-  const digits = [...plain.slice(4) + plain.slice(0, 4)].map(character => parseInt(character, 36)).join("");
-  return BigInt(digits) % 97n === 1n;
-}
-
-/** Words after an IBAN can look like a part of it, so this tries ever shorter ones. */
-function* ibans(text) {
-  for (const { index, 0: match } of text.matchAll(/(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}/g)) {
-    for (let end = match.length; end >= 15; end--) {
-      if (match[end - 1] === " " || /^[A-Z0-9]/.test(match.slice(end)) || !isIban(match.slice(0, end))) continue;
-      yield [index, index + end];
-      break;
-    }
-  }
-}
-
-const day = "(?:0?[1-9]|[12]\\d|3[01])";
-const month = "(?:0?[1-9]|1[0-2])";
-const monthName = "(?:jan(?:uar[iy])?|feb(?:ruar[iy])?|maart|march|mrt|mar|apr(?:il)?|mei|may|jun[ie]?|jul[iy]?|aug(?:ust(?:us)?)?|" +
-  "sep(?:t(?:ember)?)?|o[ck]t(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-const dates = [
-  "(?<!\\d)(?:19|20)\\d{2}(?<mark>[-/.])" + month + "\\k<mark>" + day + "(?!\\d)",
-  // With dots only a full year, because 10.0.12 is more often a version or an address.
-  "(?<![\\d.])" + day + "(?:(?<mark>[-/])" + month + "\\k<mark>(?:\\d{4}|\\d{2})|\\." + month + "\\.\\d{4})(?!\\d)",
-  "(?<!\\d)" + day + "(?:e|st|nd|rd|th)?[ -](?:of )?" + monthName + "(?:,?[ -]\\d{4}(?!\\d))?",
-  "\\b" + monthName + " " + day + "(?:st|nd|rd|th)?\\b(?:,? \\d{4}(?!\\d))?"
-].map(source => finder(source, "i"));
-
-const atDomain = /@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/gu;
-const beforeAt = /^[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]$/u;
-const maxQuoted = 64;
-// Anything can be between quotes, also an @ or a quote with a backslash.
-const quotedName = new RegExp('"(?:[^"\\\\\\n]|\\\\.){1,' + maxQuoted + '}"$');
-/** The last character before `end`, which can be two units long. */
-const lastCharacter = (text, end) => /[\udc00-\udfff]/.test(text[end - 1]) ? text.slice(Math.max(0, end - 2), end) : text[end - 1];
-
-/**
- * Finds e-mail addresses, or only the name in them with `keepDomain`. It goes back from each @ over everything a
- * name may have in it, also when that takes the start of a link along. Addresses can follow each other directly.
- */
-const addresses = keepDomain => function* (text) {
-  let previous = { at: -1, end: 0 };
-  for (const { index: at, 0: found } of text.matchAll(atDomain)) {
-    const from = (limit, part = beforeAt) => {
-      let start = at;
-      for (let character; start > limit && part.test(character = lastCharacter(text, start));) start -= character.length;
-      return start;
-    };
-    const quoted = quotedName.exec(text.slice(Math.max(0, at - 2 * maxQuoted - 2), at));
-    let start = quoted ? at - quoted[0].length : from(previous.end);
-    // What looked like the end of the previous domain is this name.
-    if (start === at) start = from(previous.at + 1);
-    // Something else is right in front of the @, such as a symbol, so then it's everything since the last space.
-    if (start === at) start = from(previous.end, /[^\s<>]/);
-    const end = at + found.length;
-    if (start < at) yield [start, keepDomain ? at : end];
-    previous = { at, end };
-  }
-};
-
-/** The kinds of text that can be hidden without writing a pattern. */
-const textKinds = {
-  bsn: { label: "BSNs", find: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
-  date: { label: "Dates", *find(text) { for (const find of dates) yield* find(text); } },
-  email: { label: "E-mail addresses", find: addresses(false) },
-  // The domain says which customer an unknown sender belongs to.
-  emailName: { label: "E-mail addresses, except the domain", find: addresses(true), insteadOf: "email", option: "Show the domain" },
-  phone: {
-    label: "Phone numbers",
-    find: finder("(?<![\\d+])(?:" + [
-      "(?:\\+|00)31[ -]?(?:\\(0\\)[ -]?)?[1-9](?:[ -]?\\d){8}", "(?:\\+|00)[1-9]\\d{0,2}[ -]?(?:\\(0\\)[ -]?)?\\d(?:[ -]?\\d){6,11}",
-      "0[1-9]\\d{8}", "06(?<mark>[ .-])\\d{2}(?:\\k<mark>\\d{2}){3}",
-      // An area code has two to four digits and the number has the rest of the ten.
-      ...[["06", 8], ["0[1-9]\\d", 7], ["0[1-9]\\d{2}", 6]].map(([area, rest]) =>
-        "(?:\\(" + area + "\\) ?|" + area + "(?: ?[-/] ?| ))\\d(?: ?\\d){" + (rest - 1) + "}")
-    ].join("|") + ")(?!\\d)")
-  },
-  iban: { label: "IBANs", find: ibans }
-};
-
-/** The kinds of text an admin can choose, each `{ kind, label }`. One can be an `option` of another, `insteadOf` which it's then used. */
-export const redactionTexts = Object.entries(textKinds).map(([kind, { label, insteadOf, option }]) => ({ kind, label, ...(insteadOf && { insteadOf, option }) }));
-
 const maxPatternLength = 500;
 const maxPatterns = 20;
 
-/** What's wrong with the kinds of text and patterns to hide, for the admin, or null. */
-export function textProblem({ texts, patterns }) {
+const minWordLength = 2;
+const maxWordLength = 100;
+const maxWords = 200;
+
+/** What's wrong with the kinds of text, words and patterns to hide, for the admin, or null. */
+export function textProblem({ texts, words = [], patterns, codeLength = codeLengths.default }) {
   if (texts.some(kind => !Object.hasOwn(textKinds, kind))) return "Choose what to hide.";
+  if (!Number.isInteger(codeLength) || codeLength < codeLengths.min || codeLength > codeLengths.max) {
+    return "Enter a length from " + codeLengths.min + " to " + codeLengths.max + " characters for keys and other long codes.";
+  }
+  if (words.length > maxWords) return "Enter up to " + maxWords + " words.";
+  const word = words.find(word => word.length < minWordLength || word.length > maxWordLength || !/[\p{L}\p{N}]/u.test(word));
+  if (word) return "Enter words of " + minWordLength + " to " + maxWordLength + " characters, with a letter or digit in them, instead of " + word + ".";
   if (patterns.length > maxPatterns) return "Enter up to " + maxPatterns + " patterns.";
   for (const pattern of patterns) {
     if (pattern.length > maxPatternLength) return "Enter patterns of up to " + maxPatternLength + " characters.";
@@ -164,42 +72,107 @@ export function fieldProblem(type, fields) {
 const timestamp = /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})?$/;
 const wholeId = new RegExp("^" + uuid + "$", "i");
 
+// Values that agents pass back to TOPdesk, such as the start of the next page. They can look like a key.
+const technical = /^(next|prev|previous|first|last|self|href|rel|.*(id|ids|url|uri|link|links|cursor|pagetoken|etag|path))$/;
+
+/**
+ * The operation that reads the record an answer belongs to, with its arguments, or null when the answer is about
+ * the record itself. A ticket's requests and actions come without the caller, whose name can be in their text.
+ */
+function recordOf({ operation, path }) {
+  const [, start, name] = /^(GET \/.+?)\{(\w+)\}\/./.exec(operation) ?? [];
+  if (!name) return null;
+  const found = operations.find(other => (other.startsWith(start) || other.startsWith(start + "id/")) && /^(id\/)?\{\w+\}$/.test(other.slice(start.length)));
+  return found ? { operation: found, path: { [/\{(\w+)\}$/.exec(found)[1]]: path?.[name] } } : null;
+}
+
+const minValueLength = 3;
+const maxValueLength = 200;
+
+/**
+ * The request for only these fields of the records in an answer, when it came without them, or null. Agents leave
+ * out fields they don't need, and some of TOPdesk's lists do that too. Then it isn't clear what to hide in the rest.
+ */
+function requestFor(fields, { operation, query, ...args }, data) {
+  const { family, parameters = [] } = lookup(operation, args.family);
+  const parameter = parameters.find(({ name, in: place }) => place === "query" && /^\$?fields$/.test(name));
+  if (!parameter || !data || typeof data !== "object") return null;
+  const missing = fields.filter(field => answersWith(operation, field) && !contains(data, parts(field)));
+  // Knowledge items have their texts deeper in the answer than in the request.
+  const names = missing.map(field => typeOf(operation) === "knowledgeItem" ? field.replace(/^translation\.(content\.)?/, "") : field);
+  return missing.length ? { ...args, family, operation, query: { ...query, [parameter.name]: names.join(",") } } : null;
+}
+
+/** Whether an answer has a value for the field at this path, which can also be null, in one of its records. */
+function contains(item, ending, path = []) {
+  if (Array.isArray(item)) return !item.length || item.some(part => contains(part, ending, path));
+  if (!item || typeof item !== "object") return false;
+  return Object.entries(item).some(([name, part]) => {
+    const here = [...path, plain(name)];
+    if (!hides([ending], here)) return contains(part, ending, here) && !(Array.isArray(part) && !part.length);
+    // With only its ID, it's still not clear what it's called.
+    return !part || typeof part !== "object" || Object.keys(part).some(name => name === "name" || isPersonal(name, here.at(-1)));
+  });
+}
+
+/** Whether a path ends in one of these. */
+const hides = (hidden, path) => hidden.some(ending => ending.every((part, index) => path[path.length - ending.length + index] === part));
+
+/** Finders for the values of hidden fields in other text: people by their names in any order, and the rest as it is. */
+function valueFinders(values) {
+  const names = values.filter(({ person }) => person).map(({ value }) => value);
+  const others = values.map(({ value }) => value).filter(value => value.length >= minValueLength && /\p{L}{2}|\d{4}/u.test(value));
+  return [...nameFinders(names), ...(others.length ? [wordFinder(others)] : [])];
+}
+
 /** The words of a GraphQL query, without what GraphQL skips between them. */
 const graphql = body => (typeof body === "string" ? body : typeof body?.query === "string" ? body.query : JSON.stringify(body ?? ""))
   .replace(/#[^\n]*/g, " ").replaceAll(",", " ");
 
 /**
  * What an environment's admins hide from agents, as `SettingsStore` keeps it: `fields` has the names of fields by
- * type of record, each the end of its path in an answer, and `texts` and `patterns` say what to hide in any text.
+ * type of record, each the end of its path in an answer, and for the types in `everywhere` their values are hidden
+ * in the rest of the answer too. `texts`, `words` and `patterns` say what to hide in any text, and `codeLength`
+ * from how many characters something can be a key.
  * `apply` wraps an identity's `call`, outside the read cache and the custom settings, which need the real values.
  * TOPdesk still searches and filters on the real values, so agents can find records by what's hidden in them.
  * `cleaned` hides text that the server put together itself.
  */
-export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}) {
-  const texts = [...kinds.map(kind => textKinds[kind].find), ...patterns.map(pattern => {
+export function redaction({ texts: kinds = [], words = [], patterns = [], fields = {}, everywhere = [], codeLength = codeLengths.default } = {}) {
+  const codes = kinds.filter(kind => textKinds[kind].finder).map(kind => textKinds[kind].finder(codeLength));
+  const texts = [...kinds.flatMap(kind => textKinds[kind].find ?? []), ...(words.length ? [wordFinder(words)] : []), ...patterns.map(pattern => {
     const compiled = RE2JS.compile(pattern);
     return function* (text) {
       for (const matcher = compiled.matcher(text); matcher.find();) yield [matcher.start(), matcher.end()];
     };
   })];
-  const any = texts.length > 0 || Object.values(fields).some(names => names.length);
+  const anyText = texts.length > 0 || codes.length > 0;
+  const any = anyText || Object.values(fields).some(names => names.length);
   /** The fields to hide in an operation's answers. Reports and searches can have any type of record in them. */
   const here = operation => {
     const type = typeOf(operation);
     return type ? fields[type] ?? [] : Object.values(fields).flat();
   };
 
+  /** The fields whose values are hidden in the rest of this operation's answers too. */
+  const spread = operation => {
+    const type = typeOf(operation);
+    return (type ? [type] : Object.keys(fields)).filter(type => everywhere.includes(type)).flatMap(type => fields[type] ?? []);
+  };
+  const spreadEndings = operation => spread(operation).flatMap(field => endings(field, operation));
+
   /**
    * Hides what the rules find in the text itself, or in how it reads: formatting can split up a number. All
    * of them look at the whole text, so that one doesn't leave a piece for another that it no longer recognises.
    */
-  function cleaned(text) {
-    if (!texts.length || !text || timestamp.test(text) || wholeId.test(text)) return text;
+  const cleaned = text => cleanedOf(text, [...texts, ...codes]);
+  function cleanedOf(text, finders) {
+    if (!finders.length || !text || timestamp.test(text) || wholeId.test(text)) return text;
     // Per character: 1 is hidden, and 2 is where something hidden starts.
     const hide = new Uint8Array(text.length);
     let found = false;
     const mark = (view, source = at => [at, at + 1]) => {
-      for (const find of texts) for (const [start, end] of find(view)) {
+      for (const find of finders) for (const [start, end] of find(view)) {
         let first = true;
         for (let at = start; at < end; at++) {
           const [from, to] = source(at);
@@ -230,27 +203,44 @@ export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}
     return result;
   }
 
-  function clean(value, hidden, path) {
+  function clean(value, hidden, values, path = []) {
     if (value === null || value === undefined || typeof value === "boolean") return value;
-    if (typeof value === "string") return cleaned(value);
-    if (typeof value === "number") {
-      const text = String(value);
-      return cleaned(text) === text ? value : marker;
-    }
-    if (Array.isArray(value)) return value.map(item => clean(item, hidden, path));
+    const text = () => cleanedOf(String(value), [...texts, ...values, ...(technical.test(path.at(-1) ?? "") ? [] : codes)]);
+    if (typeof value === "string") return text();
+    if (typeof value === "number") return text() === String(value) ? value : marker;
+    if (Array.isArray(value)) return value.map(item => clean(item, hidden, values, path));
     return Object.fromEntries(Object.entries(value).map(([name, item]) => {
       const here = [...path, plain(name)];
-      const hides = hidden.some(ending => ending.every((part, index) => here[here.length - ending.length + index] === part));
-      return [name, hides && item !== null && item !== "" ? marker : clean(item, hidden, here)];
+      return [name, hides(hidden, here) && item !== null && item !== "" ? marker : clean(item, hidden, values, here)];
     }));
   }
 
-  /** Hides data in an answer. What can't be searched for it is left out. */
-  function redact(args, result) {
+  /**
+   * The values of hidden fields, each `{ value, person }`. Of a hidden part of a record those are its own name and
+   * the names and contact details in it, but not the name of a caller's branch, for example.
+   */
+  function* valuesIn(item, hidden, path = [], within = false) {
+    if (Array.isArray(item)) {
+      for (const part of item) yield* valuesIn(part, hidden, path, within);
+    } else if (item && typeof item === "object") {
+      for (const [name, part] of Object.entries(item)) {
+        const here = [...path, plain(name)];
+        const itself = hides(hidden, here);
+        if (part && typeof part === "object") yield* valuesIn(part, hidden, here, within || itself);
+        else if (["string", "number"].includes(typeof part) && String(part).length <= maxValueLength && !timestamp.test(part) && !wholeId.test(part) &&
+          (itself || (within && (isPersonal(name, path.at(-1)) || (name === "name" && hides(hidden, path)))))) {
+          yield { value: String(part).trim(), person: /name$/.test(here.at(-1)) && isPersonal(name, path.at(-1)) };
+        }
+      }
+    }
+  }
+
+  /** Hides data in an answer. What can't be searched for it is left out. `record` is the one it belongs to, see `recordOf`. */
+  function redact(args, result, record) {
     if (!result?.headers) return result;
     const hidden = here(args.operation).flatMap(field => endings(field, args.operation));
     const type = result.headers["content-type"]?.split(";")[0].trim().toLowerCase() ?? "";
-    const headers = Object.fromEntries(Object.entries(result.headers).map(([name, value]) => [name, cleaned(value)]));
+    const headers = Object.fromEntries(Object.entries(result.headers).map(([name, value]) => [name, cleanedOf(value, texts)]));
     const without = note => ({ ...result, headers, data: null, note: [result.note, note].filter(Boolean).join(" ") });
     const { data } = result;
     if (typeof data === "string" && /xml|csv/.test(type)) {
@@ -258,10 +248,12 @@ export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}
       if (args.operation.endsWith("/$metadata")) return result;
       if (hidden.length) return without("The answer isn't shown, because an admin hides some fields and they can only be found in JSON. Ask for JSON.");
     }
-    if (texts.length && typeof data?.base64 === "string") {
+    if ((anyText || spread(args.operation).length) && typeof data?.base64 === "string") {
       return without("The file isn't shown, because an admin hides some kinds of text and a file can't be checked for them. The user can open it in TOPdesk.");
     }
-    return { ...result, headers, data: clean(data, hidden, []) };
+    const copied = spreadEndings(args.operation);
+    const values = copied.length ? valueFinders([...valuesIn(data, copied), ...valuesIn(record, copied)]) : [];
+    return { ...result, headers, data: clean(data, hidden, values) };
   }
 
   /** Refuses requests that would return a hidden field under another name, or that would store the marker. */
@@ -286,18 +278,30 @@ export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}
 
   /** Asks for text where there's something to hide in it. Base64 would keep it from the rules, and what isn't text comes back as that anyway. */
   function asText({ binary, ...args }) {
-    return binary && !texts.length && !here(args.operation).length ? { binary, ...args } : args;
+    return binary && !anyText && !here(args.operation).length ? { binary, ...args } : args;
   }
 
   function apply(call) {
     if (!any) return call;
     const redacted = async (args, signal, how) => {
       check(args);
-      return redact(args, await call(asText(args), signal, how));
+      const copied = spread(args.operation);
+      const owner = copied.length ? recordOf(args) : null;
+      const [result, record] = await Promise.all([call(asText(args), signal, how), owner && call(owner, signal)]);
+      const rest = copied.length && !owner && result?.ok ? requestFor(copied, args, result.data) : null;
+      const source = rest ? await call(rest, signal) : record;
+      if ((owner || rest) && result?.ok && !source?.ok) {
+        throw new Error("The answer isn't shown, because an admin hides some data and TOPdesk didn't return what to look for" +
+          (rest ? ". Ask for these fields too: " + copied.join(", ") + "." : ". Try again later."));
+      }
+      return redact(args, result, source?.data);
     };
     return call.recall ? Object.assign(redacted, {
       recall: async args => {
+        const copied = spread(args.operation);
+        if (copied.length && recordOf(args)) return undefined;
         const result = await call.recall(asText(args));
+        if (copied.length && result?.ok && requestFor(copied, args, result.data)) return undefined;
         return result && redact(args, result);
       }
     }) : redacted;

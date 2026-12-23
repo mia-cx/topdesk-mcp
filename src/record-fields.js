@@ -54,6 +54,8 @@ const customKinds = { text: "Text", memo: "Long text", number: "Number", date: "
 const skipped = /^(id|unid|_.*|@.*|attachments|requests|externalLinks|link|href|self)$/i;
 const personal = /^(email|telephone|(phone|mobile|mobilePhone|fax)(number)?|(sur|first|birth|dynamic|login|tasLogin|networkLogin|mainframeLogin)name|(first)?initials|prefixes|gender|employeeNumber|exchangeAccount|identification(type|number)|numberPlate|carPark)$/i;
 const people = /^(caller|requester|host|visitor|person|persons|visitors|reservedForOther|manager)$/;
+/** Whether a field has a person's name or contact details. `above` is the field it's in. */
+export const isPersonal = (name, above) => personal.test(name) || (name === "name" && people.test(above));
 const kindLabels = { text: "Text", date: "Dates", number: "Numbers", boolean: "Yes or no", choice: "Choices", other: "Other" };
 const personalLabel = "Names and contact details";
 
@@ -66,15 +68,31 @@ function merged(first, second) {
   return both;
 }
 
+/** The fields of the records in an operation's answers. Most lists have their records in one of these. */
+function answered(operation) {
+  const fields = answerFields(lookup(operation));
+  return fields.results?.fields ?? fields.item?.fields ?? fields;
+}
+
+/** Whether TOPdesk says that a record in this operation's answers can have the field. It doesn't know those of assets. */
+export function answersWith(operation, field) {
+  if (typeOf(operation) === "asset") return true;
+  let fields = answered(operation);
+  return field.split(".").every(name => {
+    const found = fields?.[name];
+    fields = found?.fields;
+    return Boolean(found);
+  });
+}
+
 /**
  * The fields of a type of record, as `groups`, each `{ label, main, fields }` with a field as `{ field, label }`, and
  * the custom ones as `tabs`. The `main` groups are what admins look for first. Names and contact details are the first group, because those are hidden most.
  */
 function describe(type) {
-  // A list can have fields that a single record leaves out. Most lists have their records in one of these.
+  // A list can have fields that a single record leaves out.
   const reads = new RegExp("^GET /" + under(collections[type]) + "(?:/(?:id/)?\\{\\w+\\})?$");
-  const found = operations.filter(operation => reads.test(operation)).map(operation => answerFields(lookup(operation)))
-    .map(fields => fields.results?.fields ?? fields.item?.fields ?? fields).reduce(merged, {});
+  const found = operations.filter(operation => reads.test(operation)).map(answered).reduce(merged, {});
   const groups = new Map(Object.values({ personal: personalLabel, ...kindLabels }).map(label => [label, []]));
   const tabs = [];
   const add = (label, path, name = path) => {
@@ -91,7 +109,7 @@ function describe(type) {
         tabs.push({ field: name, label: "Optional fields " + tab[1], kinds: kinds.map(kind => ({ kind, label: customKinds[kind] })) });
       // Something in a part of a record is hidden as a whole, except the texts of a knowledge item.
       } else if ((!above.length || name === "content") && Object.keys(parts ?? {}).filter(part => !skipped.test(part)).length > 1) visit(parts, path);
-      else if (personal.test(name) || (name === "name" && people.test(above.at(-1)))) add(personalLabel, path);
+      else if (isPersonal(name, above.at(-1))) add(personalLabel, path);
       else if (above.length) add(inWords(above), path, [name]);
       else add(kindLabels[parts ? "choice" : kind], path);
     }

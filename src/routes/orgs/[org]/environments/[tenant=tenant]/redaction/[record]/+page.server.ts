@@ -37,10 +37,10 @@ export const load: PageServerLoad = async (event) => {
   if (!record || !methods.some(({ host }) => host === tenant))
     error(404, "Page not found.");
   const redactions: Redactions = await store.environmentRedactions(tenant);
-  const hidden =
-    redactions.modules
-      .flatMap(({ records }) => records)
-      .find((item) => item.type === type)?.hidden ?? [];
+  const saved = redactions.modules
+    .flatMap(({ records }) => records)
+    .find((item) => item.type === type);
+  const hidden = saved?.hidden ?? [];
   if (type === "asset") {
     // Each TOPdesk has its own fields for assets.
     const { assetFields }: FoundModules = await store.findModules(tenant, user);
@@ -58,6 +58,7 @@ export const load: PageServerLoad = async (event) => {
     type,
     ...record,
     hidden: hidden.map(({ field }) => field),
+    everywhere: saved?.everywhere ?? false,
   };
 };
 
@@ -70,12 +71,13 @@ export const actions = {
     const record: RecordType | null = await store.recordType(type);
     if (!record) error(404, "Page not found.");
     const fields = form.getAll("fields").map(String);
+    const everywhere = form.has("everywhere");
     const {
       error: message,
       added,
       removed,
-    } = await store.saveHiddenFields(tenant, type, fields);
-    if (message) return fail(400, { fields, message });
+    } = await store.saveHiddenFields(tenant, type, fields, everywhere);
+    if (message) return fail(400, { fields, everywhere, message });
     if (added.length || removed.length)
       await audit(env, orgId, user, "Changed redaction", {
         environment: tenant,

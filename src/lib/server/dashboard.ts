@@ -66,19 +66,25 @@ export function typedValue({ kind, value }: CustomSetting): string {
 /** What admins hide from agents in an environment, see `environmentRedactions`. */
 export type Redactions = {
   texts: string[];
+  words: string[];
   patterns: string[];
-  /** A kind can be an `option` of another one, `insteadOf` which it's then used. */
+  /** From how many characters something can be a key. */
+  codeLength: number;
+  /** A kind can be an `option` of another one, `insteadOf` which it's then used, or have `lengths` to choose from. */
   kinds: {
     kind: string;
     label: string;
     insteadOf?: string;
     option?: string;
+    lengths?: { default: number; min: number; max: number };
   }[];
   modules: {
     label: string;
     records: {
       type: string;
       label: string;
+      /** Whether the values of its hidden fields are hidden in other fields too. */
+      everywhere: boolean;
       hidden: { field: string; label: string }[];
     }[];
   }[];
