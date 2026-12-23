@@ -26,13 +26,13 @@ const history = { path: /\/history\//, names: ["field", "summary"] };
 // Where a record starts, for a field that only counts in the record itself.
 const root = "^";
 // What TOPdesk puts around the records of a list.
-const wrappers = new Set(["results", "item", "items", "value", "dataset", "data", "edges", "node"]);
+const wrappers = new Set(["results", "item", "dataset"]);
 
 /** Every way that a hidden field can end the path to a value in an answer to this operation. */
 function endings(field, operation) {
   const path = parts(field);
-  // The ID of a ticket isn't that of its operator, which has a field of its own.
-  if (path.length === 1 && idOrLink.test(field)) return [[root, ...path]];
+  // The ID of a ticket isn't that of its operator, which has a field of its own. In reports and searches it can be anywhere.
+  if (path.length === 1 && idOrLink.test(field) && typeOf(operation)) return [[root, ...path]];
   const last = path.at(-1);
   const names = elsewhere.filter(other => other.field === last && other.path.test(operation)).flatMap(({ names }) => names);
   // The same text, with and without its formatting.
@@ -219,7 +219,9 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
 
   function clean(value, hidden, values, path = []) {
     if (value === null || value === undefined || typeof value === "boolean") return value;
-    const text = () => cleanedOf(String(value), [...texts, ...values, ...(technical.test(path.at(-1) ?? "") ? [] : codes)]);
+    const name = path.at(-1) ?? "";
+    // Agents need a record's number, and a part of it can be the same as some other value.
+    const text = () => cleanedOf(String(value), [...texts, ...(name === "number" ? [] : values), ...(technical.test(name) ? [] : codes)]);
     if (typeof value === "string") return text();
     if (typeof value === "number") return text() === String(value) ? value : marker;
     if (Array.isArray(value)) return value.map(item => clean(item, hidden, values, path));
