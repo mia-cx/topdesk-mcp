@@ -25,6 +25,7 @@ const history = { path: /\/history\//, names: ["field", "summary"] };
 
 // Where a record starts, for a field that only counts in the record itself.
 const root = "^";
+const recordNumber = [root, "number"];
 // What TOPdesk puts around the records of a list.
 const wrappers = new Set(["results", "item", "dataset"]);
 
@@ -219,9 +220,8 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
 
   function clean(value, hidden, values, path = []) {
     if (value === null || value === undefined || typeof value === "boolean") return value;
-    const name = path.at(-1) ?? "";
     // Agents need a record's number, and a part of it can be the same as some other value.
-    const text = () => cleanedOf(String(value), [...texts, ...(name === "number" ? [] : values), ...(technical.test(name) ? [] : codes)]);
+    const text = () => cleanedOf(String(value), [...texts, ...(hides([recordNumber], path) ? [] : values), ...(technical.test(path.at(-1) ?? "") ? [] : codes)]);
     if (typeof value === "string") return text();
     if (typeof value === "number") return text() === String(value) ? value : marker;
     if (Array.isArray(value)) return value.map(item => clean(item, hidden, values, path));

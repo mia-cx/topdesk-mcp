@@ -152,6 +152,9 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
   assert.deepEqual(await hidden(fields("caller.dynamicName"), ticket), { ...ticket, caller: partly.caller });
 
   assert.equal((await hidden({ ...fields("optionalFields1"), ...everywhere }, { number: "I 2612 001", optionalFields1: { number1: 2612 } })).number, "I 2612 001");
+  const addresses = { number: "B 1234", address: { number: "1234" }, postalAddress: { number: "1234" } };
+  assert.deepEqual(await hidden({ fields: { branch: ["address.number"] }, everywhere: ["branch"] }, addresses, { operation: "GET /tas/api/branches/id/{id}" }),
+    { number: "B 1234", address: { number: "[redacted]" }, postalAddress: { number: "[redacted]" } });
 
   // The requests of a ticket come without its caller, so the ticket is read too.
   const operation = incident + "/requests";
