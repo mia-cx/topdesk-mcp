@@ -11,6 +11,15 @@ import { connectionAccess } from "./scopes.js";
 import { customSettings } from "./settings.js";
 import manifest from "../package.json" with { type: "json" };
 
+/** For clients that can also see or control the member's browser. A change made in the page skips scopes, custom settings and the audit log. */
+const browserInstructions = [
+  "If a TOPdesk page is open in the browser, use it only to see which record the member means.",
+  "Use these tools for everything else: they return complete fields and follow this team's rules.",
+  "Don't change TOPdesk by clicking or typing in the page.",
+  "If these tools can't do something or refuse it, tell the member instead of trying it in the browser."
+].join(" ");
+const insteadOfPage = " Use this instead of editing the TOPdesk page.";
+
 /**
  * TOPdesk has no rate limits, but asks integrations to keep their API traffic low, so clients are told
  * to fetch in bulk. The Knowledge Base is the only TOPdesk API with GraphQL.
@@ -77,7 +86,7 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
   const server = new McpServer({ name: "topdesk", version }, {
     instructions: [
       customInstructions && "Before you first use TOPdesk in a conversation, call " + instructionsTool + " and follow it. It's how this team works, written by its admins.",
-      instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others),
+      browserInstructions, instructions, knowledge && knowledgeInstructions, access?.summary, others.length > 0 && actingAs(others),
       settings.instructions(anyone)].filter(Boolean).join(" "), ...(env ? {} : { capabilities: { tools: {} } })
   });
   if (!env) return server;
@@ -150,10 +159,10 @@ export function createServer(env, execute, { cache, log, send = fetch, monitor, 
       z.strictObject({}), () => ({ instructions: customInstructions }), { readOnlyHint: true });
   }
   tool("search", "Discover TOPdesk offline. Empty input lists families, workflow tools and FIQL syntax. Search by keywords or family, then pass operation for parameters, schemas and examples, plus ref to inspect a $ref.", withAs(searchInput), discover, { readOnlyHint: true });
-  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls.", withSettings(withAs(callInput), settingsHere && {
+  tool("call", "Run one TOPdesk operation. Returns {ok,status,headers,data}. Use search for the exact template and fields. Prefer one filtered list or OData query over many single-record calls." + insteadOfPage, withSettings(withAs(callInput), settingsHere && {
     type: "object", description: "Settings an admin added for changing records: " + settingsHere + ". Use search with the operation for what they do."
   }), loggedCall, { backedByCall: true });
-  tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate.", z.strictObject({
+  tool("execute", "Run an async JavaScript body with await search(args) and await call(args) as above. Check response.ok. Return only needed JSON. 20 calls total, 30 seconds, no host access. Live writes are immediate." + insteadOfPage, z.strictObject({
     dryRun: z.boolean().optional().describe("Force all calls to dry run. Returns {dryRun,result,previews}."),
     code: z.string().min(1).max(32000)
   }), async ({ code, dryRun }, signal) => {
