@@ -25,7 +25,7 @@ async function named(t, names, options = {}) {
   const environment = await fixture.addEnvironment({ mode: "account", scopes: ["incidents.read", "other.read"], ...options });
   const redaction = environment.tenantPath + "/redaction";
   /** What the page itself shows, without the data for its scripts. */
-  const shown = async path => (await fixture.page(path, fixture.ada)).html.replace(/<script[\s\S]*?<\/script>/g, "");
+  const shown = async path => (await fixture.page(path, fixture.ada)).html.split(/<\/?script\b[^>]*>/i).filter((_, index) => index % 2 === 0).join("");
   /** The optional fields the page got for its tabs, as people see them. */
   const fields = async type => {
     const response = await fixture.request(environment.tenantPath + "/fields/" + type, { headers: { Cookie: fixture.ada } });
@@ -183,6 +183,11 @@ test("names are asked for once a day, or again after ten minutes when that faile
   };
   assert.deepEqual([await cost(0), await cost(23 * hour), await cost(hour), await cost(0)], [6, 0, 6, 0]);
   status = 500;
+  assert.deepEqual([await cost(24 * hour), await cost(hour / 10), await cost(hour / 10)], [6, 0, 6]);
+  // Somebody may give the account permission in TOPdesk.
+  status = 200;
+  await cost(24 * hour);
+  status = 403;
   assert.deepEqual([await cost(24 * hour), await cost(hour / 10), await cost(hour / 10)], [6, 0, 6]);
 });
 

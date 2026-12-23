@@ -4,6 +4,7 @@ import { fieldLabel, recordFields } from "./record-fields.js";
 import { closedKey, fieldNamesKey, modulesKey } from "./worker-connections.js";
 
 const freshMs = 24 * 3600_000;
+// Also after a refusal, because somebody may give the account permission in TOPdesk.
 const retryMs = 10 * 60_000;
 const patienceMs = 3000;
 const maxNameLength = 80;
@@ -127,7 +128,7 @@ export class FieldNames {
     await this.ctx.storage.transaction(async storage => {
       const [closed, methodsLeft, all = {}] = await Promise.all([storage.get(closedKey), storage.list({ prefix: "env:" }), storage.get(fieldNamesKey(host))]);
       if (closed || ![...methodsLeft.values()].some(({ url }) => new URL(url).host === host)) return;
-      await storage.put(fieldNamesKey(host), { ...all, [type]: { at: Date.now(), version, failed: answers.includes(null), kinds } });
+      await storage.put(fieldNamesKey(host), { ...all, [type]: { at: Date.now(), version, failed: !answers.every(Boolean), kinds } });
     });
     return kinds;
   }
