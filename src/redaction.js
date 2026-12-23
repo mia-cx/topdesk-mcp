@@ -5,7 +5,7 @@ import { answersWith, isField, isPersonal, idOrLink, typeOf } from "./record-fie
 import { defaultCountries, isCountry } from "./countries.js";
 import { codeLengths, finderOf, textKinds, uuid } from "./redaction-texts.js";
 import { capitalised, nameFinders, wordFinder } from "./words-in-text.js";
-import { answerFinder, namesInForms } from "./forms-in-text.js";
+import { answerFinder, hasLines, namesInForms, needsLines } from "./forms-in-text.js";
 import { isRead } from "./scopes.js";
 
 /** What an agent sees in place of hidden data. */
@@ -107,18 +107,70 @@ const formField = "request";
 const minValueLength = 3;
 const maxValueLength = 200;
 
+/** The query parameter with which an operation's answers can be limited to some fields, if it has one. */
+const fieldsParameter = ({ operation, family }) => lookup(operation, family).parameters?.find(({ name, in: place }) => place === "query" && /^\$?fields$/.test(name))?.name;
+
+/** What a field is called in a request. Knowledge items have their texts deeper in the answer, and incidents only list whole parts. */
+const requestName = (operation, field) => typeOf(operation) === "knowledgeItem" ? field.replace(/^translation\.(content\.)?/, "") :
+  typeOf(operation) === "incident" ? field.split(".")[0] : field;
+
 /**
- * The request for only these fields of the records in an answer, when it came without them, or null. Agents leave
- * out fields they don't need, and some of TOPdesk's lists do that too. Then it isn't clear what to hide in the rest.
+ * Adds these fields to a request that asks for only some, because without them it isn't clear what to hide in the
+ * rest. Returns the `args` to use, and what was `added` and has to go from the answer again.
  */
-function requestFor(fields, { operation, query, ...args }, data) {
-  const { family, parameters = [] } = lookup(operation, args.family);
-  const parameter = parameters.find(({ name, in: place }) => place === "query" && /^\$?fields$/.test(name));
+function withFields(fields, args) {
+  const parameter = fields.length && fieldsParameter(args);
+  const asked = parameter && args.query?.[parameter];
+  if (!asked?.length) return { args, added: [] };
+  const names = String(asked).split(",").map(name => name.trim());
+  if (names.some(name => /^(all|\*)$/i.test(name))) return { args, added: [] };
+  const missing = fields.filter(field => answersWith(args.operation, field) &&
+    !names.some(name => [field, requestName(args.operation, field)].some(own => own === name || own.startsWith(name + "."))));
+  const added = missing.filter(field => !names.some(name => name.split(".")[0] === requestName(args.operation, field).split(".")[0]))
+    .map(field => typeOf(args.operation) === "knowledgeItem" ? field : field.split(".")[0]);
+  if (!missing.length) return { args, added };
+  const query = { ...args.query, [parameter]: [...new Set([...names, ...missing.map(field => requestName(args.operation, field))])].join(",") };
+  return { args: { ...args, query }, added };
+}
+
+/** The records in an answer with a list of them, or null when it's something else. */
+const listed = data => [data, data?.results, data?.item].find(Array.isArray) ?? null;
+
+/** Takes these fields out of the records in an answer. */
+function leaveOut(data, fields) {
+  if (!fields.length || !data) return data;
+  const tidy = record => {
+    if (!record || typeof record !== "object") return record;
+    const copy = { ...record };
+    for (const field of fields) {
+      const [top, ...rest] = field.split(".");
+      const left = rest.length && copy[top] && typeof copy[top] === "object" ? leaveOut(copy[top], [rest.join(".")]) : undefined;
+      if (left && Object.keys(left).length) copy[top] = left;
+      else delete copy[top];
+    }
+    return copy;
+  };
+  const records = listed(data);
+  if (!records) return tidy(data);
+  const tidied = records.map(tidy);
+  return data === records ? tidied : { ...data, [data.results === records ? "results" : "item"]: tidied };
+}
+
+/**
+ * The request for only these fields of the records in an answer, when it came without them, or null. Some of
+ * TOPdesk's lists leave out fields by themselves.
+ */
+function requestFor(fields, { query, ...args }, data) {
+  const parameter = fieldsParameter(args);
   if (!parameter || !data || typeof data !== "object") return null;
-  const missing = fields.filter(field => answersWith(operation, field) && !contains(data, parts(field)));
-  // Knowledge items have their texts deeper in the answer than in the request.
-  const names = missing.map(field => typeOf(operation) === "knowledgeItem" ? field.replace(/^translation\.(content\.)?/, "") : field);
-  return missing.length ? { ...args, family, operation, query: { ...query, [parameter.name]: names.join(",") } } : null;
+  const missing = fields.filter(field => answersWith(args.operation, field) && !contains(data, parts(field)));
+  return missing.length ? { ...args, query: { ...query, [parameter]: [...new Set(["id", ...missing.map(field => requestName(args.operation, field))])].join(",") } } : null;
+}
+
+/** Whether every record of a list is in another one too. The list can have changed in between. */
+function covers(source, data) {
+  const ids = new Set((listed(source) ?? []).map(record => record?.id));
+  return !listed(data)?.some(record => record?.id && !ids.has(record.id));
 }
 
 /** Whether an answer has a value for the field at this path, which can also be null, in one of its records. */
@@ -198,8 +250,8 @@ export function redaction({ texts: kinds = [], words = [], questions = [], patte
     // Per character: 1 is hidden, and 2 is where something hidden starts.
     const hide = new Uint8Array(text.length);
     let found = false;
-    const mark = (view, source = at => [at, at + 1]) => {
-      for (const find of finders) for (const [start, end] of find(view)) {
+    const mark = (used, view, source = at => [at, at + 1]) => {
+      for (const find of used) for (const [start, end] of find(view)) {
         let first = true;
         for (let at = start; at < end; at++) {
           const [from, to] = source(at);
@@ -212,11 +264,18 @@ export function redaction({ texts: kinds = [], words = [], questions = [], patte
         }
       }
     };
+    // Some look at lines. HTML has its own, and in other text they're where somebody typed them.
+    const [lines, others] = [finders.filter(needsLines), finders.filter(find => !needsLines(find))];
+    const html = lines.length > 0 && hasLines.test(text);
     if (/[<&\t\u00a0\u2000-\u200a\u202f\u3000]|\p{Cf}|(?!-)\p{Pd}|\s\s/u.test(text)) {
       const { text: view, source } = readable(text);
-      mark(view, source);
+      mark(html ? finders : others, view, source);
+      if (lines.length && !html) {
+        const { text: view, source } = readable(text, true);
+        mark(lines, view, source);
+      }
     }
-    mark(text);
+    mark(html ? others : finders, text);
     if (!found) return text;
     let result = "";
     for (let at = 0; at < text.length;) {
@@ -267,13 +326,16 @@ export function redaction({ texts: kinds = [], words = [], questions = [], patte
   /** The names that people gave in a form, anywhere in this data, as `valueFinders` takes them. */
   function* formNames(item) {
     if (typeof item === "string") {
-      if (!item.includes("\n") && !/[:<]/.test(item)) return;
-      for (const view of [item, readable(item).text]) for (const name of namesInForms(view)) yield { value: capitalised(name), person: true };
+      if (!/[\n\t:<]/.test(item)) return;
+      for (const view of hasLines.test(item) ? [readable(item).text] : [item, readable(item, true).text]) for (const name of namesInForms(view)) yield { value: capitalised(name), person: true };
     } else if (item && typeof item === "object") for (const part of Object.values(item)) yield* formNames(part);
   }
 
-  /** Hides data in an answer. What can't be searched for it is left out. `record` is the one it belongs to, see `recordOf`. */
-  function redact(args, result, record) {
+  /**
+   * Hides data in an answer. What can't be searched for it is left out. `record` has what else is known about it: the
+   * one record that it all belongs to with `parent`, see `recordOf`, and otherwise the same records with other fields.
+   */
+  function redact(args, result, record, parent = false) {
     if (!result?.headers) return result;
     const hidden = here(args.operation).flatMap(field => endings(field, args.operation));
     const type = result.headers["content-type"]?.split(";")[0].trim().toLowerCase() ?? "";
@@ -289,10 +351,15 @@ export function redaction({ texts: kinds = [], words = [], questions = [], patte
       return without("The file isn't shown, because an admin hides some kinds of text and a file can't be checked for them. The user can open it in TOPdesk.");
     }
     const copied = spreadEndings(args.operation);
-    const values = valueFinders([
-      ...(copied.length ? [...valuesIn(data, copied), ...valuesIn(record, copied)] : []), ...(kinds.includes("name") ? [...formNames(data), ...formNames(record)] : [])
-    ]);
-    return { ...result, headers, data: clean(data, hidden, values) };
+    const cleanRecord = (item, about) => clean(item, hidden, valueFinders([
+      ...(copied.length ? [...valuesIn(item, copied), ...valuesIn(about, copied)] : []), ...(kinds.includes("name") ? [...formNames(item), ...formNames(about)] : [])
+    ]));
+    // In a list each record has its own caller and form. The other fields of a list have nothing about one record.
+    const records = parent ? null : listed(data);
+    if (!records || !typeOf(args.operation)) return { ...result, headers, data: cleanRecord(data, record) };
+    const about = new Map((listed(record) ?? []).map(other => [other?.id, other]));
+    const cleaned = records.map(item => cleanRecord(item, about.get(item?.id) ?? record));
+    return { ...result, headers, data: data === records ? cleaned : { ...clean(Object.fromEntries(Object.entries(data).filter(([, value]) => value !== records)), hidden, []), [data.results === records ? "results" : "item"]: cleaned } };
   }
 
   /** Refuses requests that would return a hidden field under another name, or that would store the marker. */
@@ -327,14 +394,15 @@ export function redaction({ texts: kinds = [], words = [], questions = [], patte
       const parent = recordOf(args);
       const owner = parent && sources(parent.operation).length ? parent : null;
       const copied = parent ? [] : sources(args.operation);
-      const [result, record] = await Promise.all([call(asText(args), signal, how), owner && call(owner, signal)]);
+      const { args: full, added } = withFields(copied, args);
+      const [result, record] = await Promise.all([call(asText(full), signal, how), owner && call(owner, signal)]);
       const rest = copied.length && result?.ok ? requestFor(copied, args, result.data) : null;
       const source = rest ? await call(rest, signal) : record;
-      if ((owner || rest) && result?.ok && !source?.ok) {
-        throw new Error("The answer isn't shown, because an admin hides some data and TOPdesk didn't return what to look for" +
-          (rest ? ". Ask for these fields too: " + copied.join(", ") + "." : ". Try again later."));
+      if ((owner || rest) && result?.ok && (!source?.ok || (rest && !covers(source.data, result.data)))) {
+        throw new Error("The answer isn't shown, because an admin hides some data and TOPdesk didn't return what to look for. Try again later.");
       }
-      return redact(args, result, source?.data);
+      const redacted = redact(args, result, source?.data, Boolean(owner));
+      return added.length && redacted?.ok ? { ...redacted, data: leaveOut(redacted.data, added) } : redacted;
     };
     return call.recall ? Object.assign(redacted, {
       recall: async args => {

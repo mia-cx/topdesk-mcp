@@ -1,6 +1,6 @@
 import { about, format, isLuhn, mod97 } from "./countries.js";
 import { datePatterns } from "./dates-in-text.js";
-import { births, employeeNumbers, names, signatures } from "./forms-in-text.js";
+import { births, byLine, employeeNumbers, names, signatures } from "./forms-in-text.js";
 import { addressPatterns } from "./postal-addresses.js";
 import { wordStart } from "./words-in-text.js";
 
@@ -309,10 +309,10 @@ export const textKinds = {
   card: { label: "Payment cards", finder: cards, byCountry: true },
   address: { label: "Postal addresses", finder: postalAddresses, byCountry: true },
   password: { label: "Passwords and PINs", find: passwords },
-  name: { label: "Names", find: names },
-  birth: { label: "Dates of birth", finder: births },
-  employee: { label: "Employee numbers", find: employeeNumbers },
-  signature: { label: "Signatures", find: signatures },
+  name: { label: "Names", find: byLine(names) },
+  birth: { label: "Dates of birth", finder: () => byLine(births()) },
+  employee: { label: "Employee numbers", find: byLine(employeeNumbers) },
+  signature: { label: "Signatures", find: byLine(signatures) },
   code: { label: "Keys and other long codes", finder: codes, lengths: codeLengths }
 };
 

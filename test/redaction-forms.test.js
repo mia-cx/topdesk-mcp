@@ -13,6 +13,7 @@ test("names, births, employee numbers and signatures are hidden where forms and 
       ["Name of the new employee: Jane Doe", "Name of the new employee: [redacted]"], ["Voorletters\nM.M.\nAchternaam: Mann", "Voorletters\n[redacted]\nAchternaam: [redacted]"],
       ["Gebeld door M.M. Mann en J. de Vries", "Gebeld door [redacted] en [redacted]"], ["mevr. Mann-de Boer en dhr. dr. K. Jansen", "mevr. [redacted] en dhr. dr. [redacted]"],
       ["22-12-2026 10:30 Mann, M.M.: Printer kapot", "22-12-2026 10:30 [redacted]: Printer kapot"], ["Mijn naam is niet Jan. mijn naam is Piet Jansen", "Mijn naam is niet Jan. mijn naam is [redacted]"],
+      ["Voornaam\nAchternaam\nMann", "Voornaam\nAchternaam\n[redacted]"], ["Full name:\tJane Doe", "Full name:\t[redacted]"],
       // An empty answer, a list, companies, and questions about something else.
       ["Voor- en achternaam\n\nPersoneelsnummer\n12345", null], ["A. Laptop\nB. Muis", null], ["Acme B.V. Amsterdam, Naam printer: HP-01", null], ["Naam: Printer 3\nDe heer is boos", null]
     ],
@@ -29,7 +30,7 @@ test("names, births, employee numbers and signatures are hidden where forms and 
       ["<p>Kapot.</p><p>Met vriendelijke groet,</p><p>Jan de Vries<br>Arts</p><p>Van: Piet</p><p>Meer</p>", "<p>Kapot.</p><p>Met vriendelijke groet,</p><p>[redacted]<br></p><p>Van: Piet</p><p>Meer</p>"],
       ["Groet, Jan\n22-12-2026 10:30 Mann: Nieuw", "Groet, [redacted]\n22-12-2026 10:30 Mann: Nieuw"], ["Hallo\n-- \nJan\nAcme", "Hallo\n-- \n[redacted]"], ["Alvast bedankt!\nJan de Vries", "Alvast bedankt!\n[redacted]"],
       ["Contact: jan <jan@example.com>\nKind regards\nJane Doe\nCTO", "Contact: jan <jan@example.com>\nKind regards\n[redacted]"],
-      ["Bedankt!\nDe printer op kamer 3 doet het weer.", null], ["Doe hem de groeten van Jan", null]
+      ["Bedankt!\nDe printer op kamer 3 doet het weer.", null], ["Cheers for getting back to me.\nPlease reopen this.", null], ["Regards\nJane\n\nFrom: Jo\nMore  text", "Regards\n[redacted]\n\nFrom: Jo\nMore  text"], ["Doe hem de groeten van Jan", null]
     ]
   };
   for (const [kind, examples] of Object.entries(cases)) {
@@ -38,6 +39,7 @@ test("names, births, employee numbers and signatures are hidden where forms and 
   // An admin's own questions, whatever their capitals, accents and punctuation.
   const questions = { questions: ["Kleur telefoonhoes?", "Cliëntnummer"] };
   assert.equal(clean(questions, "kleur telefoonhoes\nBlauw met stip\nCLIENTNUMMER: 12 a\nKleur\nRood"), "kleur telefoonhoes\n[redacted]\nCLIENTNUMMER: [redacted]\nKleur\nRood");
+  assert.equal(clean({ questions: ["Device code"] }, "Device code: A23\n\nPrinter still fails"), "Device code: [redacted]\n\nPrinter still fails");
   assert.match(textProblem({ texts: [], patterns: [], questions: ["?!"] }), /Enter questions of 2 to 100 characters/);
 });
 
@@ -57,8 +59,12 @@ test("a name from a form is hidden everywhere in the ticket, also when the form 
   assert.deepEqual(await read(incident, { path: { id: "1" } }), { briefDescription: "Laptop voor [redacted]", request: "<b>Voor- en achternaam</b><br>[redacted]", action: "[redacted] gebeld" });
   assert.equal(asked.length, 1);
   assert.deepEqual(await read("GET /tas/api/incidents", { query: { fields: "briefDescription" } }), [{ briefDescription: "Laptop voor [redacted]" }]);
-  assert.deepEqual(asked, [["GET /tas/api/incidents", "briefDescription"], ["GET /tas/api/incidents", "request"]]);
+  assert.deepEqual(asked, [["GET /tas/api/incidents", "briefDescription,request"]]);
   assert.deepEqual(await read(incident + "/actions", { path: { id: "1" } }), [{ memoText: "[redacted] belt terug" }]);
+  // A name from one ticket says nothing about the next.
+  const tickets = [{ id: "1", briefDescription: "Jane May", request: "Full name\tJane may" }, { id: "2", briefDescription: "May maintenance, Doe", request: "Full name\nJohn doe" }];
+  const both = await redaction({ texts: ["name"] }).apply(async () => ({ status: 200, ok: true, headers: json, data: tickets }))({ operation: "GET /tas/api/incidents" });
+  assert.deepEqual(both.data.map(({ briefDescription }) => briefDescription), ["[redacted]", "May maintenance, [redacted]"]);
   // Other records have no form to look in.
   await read("GET /tas/api/branches", { query: { $fields: "name" } });
   assert.equal(asked.length, 1);

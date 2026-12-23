@@ -45,6 +45,9 @@ export function* nameFinders(names) {
   yield matching(new RegExp(wordStart + oneOf(parts.flatMap(part => [part, part.toUpperCase()]).map(wordPattern)) + "(?:'?s)?" + wordEnd, "gu"));
 }
 
-/** A name with capitals, for one that somebody typed without them or in capitals only. */
-export const capitalised = name => name !== name.toLowerCase() && name !== name.toUpperCase() ? name : name.toLowerCase()
-  .split(" ").map(word => particles.includes(word) ? word : word.replace(/(?:^|-)\p{L}/gu, letter => letter.toUpperCase())).join(" ");
+/** A name with a capital for each part, also when somebody typed it without them or in capitals only. */
+export const capitalised = name => name.split(" ").map(word => {
+  const lower = word.toLowerCase();
+  if (word.includes(".") || particles.includes(lower) || (word !== lower && word !== word.toUpperCase())) return word;
+  return lower.replace(/(?:^|-)\p{L}/gu, letter => letter.toUpperCase());
+}).join(" ");

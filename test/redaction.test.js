@@ -171,20 +171,30 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
   await read(fields("caller.dynamicName"));
   assert.equal(asked.length, 1);
 
-  // A list without the caller, because the agent didn't ask for that. It gets the same list, with only the text cleaned.
-  const list = async (query, missing) => {
+  // A list without the caller, because the agent didn't ask for that. TOPdesk is asked for it, and the agent doesn't get it.
+  const people = [{ ...ticket, id: "1" }, { id: "2", caller: { dynamicName: "May, Bo" }, request: "Jan en Bo in de zomer" }];
+  const list = async (operation, query, answer) => {
     asked.length = 0;
-    const call = redaction(rules).apply(async args => {
+    return (await redaction({ fields: { incident: ["caller.dynamicName"], change: ["requester.name"] }, everywhere: ["incident", "change"] }).apply(async args => {
       asked.push(args.query);
-      return args.query.fields === "caller.dynamicName" && missing ? missing : { status: 200, ok: true, headers: json, data: args.query.fields.includes("caller") ? [ticket] : [{ request: "Groeten, Jan" }] };
-    });
-    return (await call({ operation: "GET /tas/api/incidents", query })).data;
+      return answer?.(args.query) ?? { status: 200, ok: true, headers: json, data: people.map(person => Object.fromEntries(args.query.fields.split(",").map(name => [name, person[name]]))) };
+    })({ operation, query })).data;
   };
   const query = { query: "closed==false", pageStart: 10, fields: "request" };
-  assert.deepEqual(await list(query), [{ request: "Groeten, [redacted]" }]);
-  assert.deepEqual(asked, [query, { ...query, fields: "caller.dynamicName" }]);
-  await list({ fields: "request,caller" });
-  assert.equal(asked.length, 1);
+  // Each ticket has its own caller, so a name in another one stays.
+  assert.deepEqual(await list("GET /tas/api/incidents", query), [{ request: shown.request.replace("[redacted]", "jdv@example.com") }, { request: "Jan en [redacted] in de zomer" }]);
+  assert.deepEqual(asked, [{ ...query, fields: "request,caller" }]);
+  assert.equal((await list("GET /tas/api/incidents", { fields: "request,caller" }))[0].caller.dynamicName, "[redacted]");
+  assert.equal(asked[0].fields, "request,caller");
+
+  // Some lists leave fields out by themselves. Then it's asked for apart, and has to be about the same records.
+  const change = (id, more) => ({ status: 200, ok: true, headers: json, data: { results: [{ id, ...more }] } });
+  const changes = other => list("GET /tas/api/operatorChanges", undefined, query => query ? change(other, { requester: { name: "Jan de Vries" } }) : change("1", { briefDescription: "Laptop van Jan" }));
+  assert.deepEqual(await changes("1"), { results: [{ id: "1", briefDescription: "Laptop van [redacted]" }] });
+  assert.deepEqual(asked, [undefined, { fields: "id,requester.name" }]);
+  await assert.rejects(changes("2"), /TOPdesk didn't return what to look for/);
+  await assert.rejects(list("GET /tas/api/operatorChanges", undefined, query => query ? { ok: false, headers: json } : change("1", { briefDescription: "x" })), /TOPdesk didn't return what to look for/);
+
   // Requesters never get the caller's e-mail address, and knowledge items have other names in a request.
   const wanted = async (operation, type, field) => {
     asked.length = 0;
@@ -195,8 +205,7 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
     return asked.slice(1);
   };
   assert.deepEqual(await wanted("GET /tas/api/requester/incidents", "incident", "caller.email"), []);
-  assert.deepEqual(await wanted("GET /services/knowledge-base-v1/knowledgeItems", "knowledgeItem", "translation.content.title"), ["title"]);
-  await assert.rejects(list(query, { ok: false, headers: json }), /Ask for these fields too: caller\.dynamicName/);
+  assert.deepEqual(await wanted("GET /services/knowledge-base-v1/knowledgeItems", "knowledgeItem", "translation.content.title"), ["id,title"]);
 
   // A report can have several types of record in it, and only some of them spread.
   const report = { fields: { incident: ["externalNumber"], person: ["email"] }, everywhere: ["person"] };

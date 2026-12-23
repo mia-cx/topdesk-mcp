@@ -40,7 +40,7 @@ const [newline, space] = ["\n", " "].map(character => character.charCodeAt(0));
  * simplified by `asRead`. `source(at)` says which part of `html` the character at that place stands for, as
  * `[start, end]`, which is empty for the start of a line. Answers can be megabytes, so it keeps numbers only.
  */
-export function readable(html) {
+export function readable(html, keepLines = false) {
   const codes = new Uint16Array(html.length);
   const starts = new Uint32Array(html.length);
   let length = 0;
@@ -52,7 +52,7 @@ export function readable(html) {
   for (const { index, 0: piece, groups } of html.matchAll(readablePiece)) {
     if (groups.tag !== undefined) {
       if (blockTag.test(groups.tag)) add(newline, index);
-    } else if (groups.space) add(space, index);
+    } else if (groups.space) add(keepLines && piece.includes("\n") ? newline : space, index);
     else if (groups.entity || groups.special) {
       const decoded = asRead(groups.special ?? decodedEntity(piece), String.fromCharCode(codes[length - 1] ?? space), html[index + piece.length] ?? "");
       for (let at = 0; at < decoded.length; at++) add(decoded.charCodeAt(at), index);

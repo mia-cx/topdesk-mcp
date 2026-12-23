@@ -3,10 +3,11 @@ import { oneOf, wordPattern } from "./words-in-text.js";
 /**
  * Finds personal details by what's around them: the question of a form, a title, or the closing of an e-mail.
  * TOPdesk puts the answers to a self-service form in the text of a ticket, each under its question or behind it.
+ * All of these look at lines, so they need a text in which those are where people see them.
  */
 
-// HTML that has lines of its own. Where those are is only clear in how it reads, which is looked at as well.
-const hasLines = /<\/?(?:br|p|div|li|td|tr|table|h[1-6])\b[^<>]*>/i;
+/** HTML that has lines of its own, so where those are is only clear in how it reads. */
+export const hasLines = /<\/?(?:br|p|div|li|td|tr|table|h[1-6])\b[^<>]*>/i;
 
 const nameWord = "(?:\\p{Lu}|[dDlLO]['\u2019]\\p{Lu})[\\p{L}\\p{M}'\u2019]+(?:-\\p{Lu}?[\\p{L}\\p{M}'\u2019]+){0,2}";
 const particle = "(?i:van|von|de|den|der|het|'t|ten|ter|te|la|le|du|di|da|dos|el|al|bin|ben)";
@@ -52,14 +53,19 @@ function answers(questions, accepts = () => true, most = maxAnswer) {
   const pattern = new RegExp(question + "(?:[:=\\t][ \\t]*(?<same>[^\\s][^\\n]*)|[: ]{0,3}\\r?\\n(?:[ \\t]*\\r?\\n){0,2}[ \\t]*(?<next>[^\\s][^\\n]*))", "gimu");
   const another = new RegExp("^(?:" + [...known, ...questions].join("|") + ")(?: ?\\([^()]*\\))?[ *]*[:?]?$", "iu");
   return function* (text) {
-    if (hasLines.test(text)) return;
     const plain = folded(text);
-    for (const { index, 0: { length }, groups: { same, next } } of plain.matchAll(pattern)) {
+    pattern.lastIndex = 0;
+    for (let match; (match = pattern.exec(plain));) {
+      const { index, 0: { length }, groups: { same, next } } = match;
+      const after = pattern.lastIndex;
       const answer = (same ?? next).trimEnd();
       const start = index + length - (same ?? next).length;
       const original = text.slice(start, start + answer.length);
-      if (answer.length > most || (next && (another.test(answer) || /[:?]$/.test(answer))) || !accepts(original)) continue;
-      yield [start, start + answer.length, original];
+      // The next question has an answer of its own.
+      const isQuestion = next && (another.test(answer) || /[:?]$/.test(answer));
+      if (answer.length <= most && !isQuestion && accepts(original)) yield [start, start + answer.length, original];
+      // Others can use the pattern before this goes on.
+      pattern.lastIndex = next ? plain.lastIndexOf("\n", start) + 1 : after;
     }
   };
 }
@@ -138,11 +144,12 @@ const thanked = new RegExp("^[ \\t]*(?:" + thanks.join("|") + ")[ \\t]*[,.!]*[ \
 const boundary = new RegExp("^[ \\t]*(?:>|[-_=]{5,}|(?:van|from|von|de|verzonden|sent|gesendet|envoye|aan|to|an|onderwerp|subject|betreff|objet|datum|date) ?:|(?:op|on|am|le) .{4,80}(?:schreef|wrote|schrieb|a ecrit)|\\d{1,2}-\\d{1,2}-\\d{4},? \\d{1,2}:\\d{2}|p\\.?s\\.?[ :]|(?:" + known.join("|") + ")(?: ?\\([^()]*\\))?[ *]*[:?]?$)", "iu");
 const maxSignatureLines = 25;
 const maxSignatureLine = 200;
+// What can come behind a closing on the same line: a name, or anything after a comma. "Cheers for helping" is a sentence.
+const closingRest = new RegExp("^(?:" + fullName + "\\b.{0,40}|(?!(?:aan|van|voor|uit|for|from|to|at|and|en|die|der|an|aus|pour|de|a)\\b)[\\p{L}.'\u2019-]+(?: [\\p{L}.'\u2019-]+)?)$", "u");
 const maxClosingRest = 60;
 
 /** Finds signatures: everything below a closing such as "Kind regards", up to the next message. The closing stays. */
 export function* signatures(text) {
-  if (hasLines.test(text)) return;
   const plain = folded(text);
   const lines = [];
   for (let at = 0; at <= plain.length;) {
@@ -158,8 +165,8 @@ export function* signatures(text) {
     const said = closing.exec(own)?.[0];
     if (said === undefined && !thanked.test(own)) continue;
     const from = lines[index][0] + (said ?? own).length;
-    // "Regards to the team for solving this so quickly" is a sentence.
-    if (said !== undefined && own.length - said.length > maxClosingRest) continue;
+    const rest = said === undefined ? "" : text.slice(from, lines[index][1]).trim();
+    if (rest.length > maxClosingRest || (rest && !/[,.!]\s*$/.test(said) && !closingRest.test(rest))) continue;
     let last = index;
     for (let below = index + 1; below < lines.length && below - index <= maxSignatureLines; below++) {
       const content = line(below);
@@ -180,5 +187,13 @@ export function* signatures(text) {
   }
 }
 
+const lineFinders = new WeakSet();
+/** Marks a finder as one that looks at lines, see `needsLines`. */
+export function byLine(find) {
+  lineFinders.add(find);
+  return find;
+}
+export const needsLines = find => lineFinders.has(find);
+
 /** Finds the answers to an admin's own questions, whatever their capitals and accents. */
-export const answerFinder = questions => answers([oneOf(questions.map(question => wordPattern(question.replace(/[\s:?*]+$/, ""))))], () => true, Infinity);
+export const answerFinder = questions => byLine(answers([oneOf(questions.map(question => wordPattern(question.replace(/[\s:?*]+$/, ""))))], () => true, Infinity));
