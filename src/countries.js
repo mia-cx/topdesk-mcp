@@ -59,7 +59,7 @@ const separator = "[ .\\u00a0/-]";
  * left out. Anything between `<` and `>` is a pattern already.
  */
 export const format = text => text.replace(/<([^>]*)>|./g, (character, pattern) => pattern ??
-  { "#": "\\d", A: "[A-Z]", X: "[A-Z\\d]", " ": separator, _: separator + "?" }[character] ?? character.replace(/[.()+*?/\\]/, "\\$&"));
+  { "#": "\\d", A: "[A-Z]", X: "[A-Z\\d]", " ": separator, _: separator + "?" }[character] ?? character.replace(/[.()+*?/\\]/g, "\\$&"));
 
 const digitsOf = text => text.replace(/\D/g, "");
 /** Sums each digit times its weight. */
