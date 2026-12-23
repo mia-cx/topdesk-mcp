@@ -134,14 +134,19 @@ function phones({ countries }) {
   }));
   return inTurn([
     finder("(?<![\\d+])(?:" + international + ")(?!\\d)"), ...formats(dialled.flatMap(({ formats = [] }) => formats.map(text => [text]))),
-    ...groups.map(({ pattern, least, most }) => function* (text) {
-      for (const { index, groups: { found } } of text.matchAll(pattern)) {
-        // A date can start with a 0 too, and another number can follow it.
+    ...groups.map(({ pattern: source, least, most }) => function* (text) {
+      const pattern = new RegExp(source);
+      for (let from = 0, match; pattern.lastIndex = from, match = pattern.exec(text);) {
+        const { index, 0: { length }, groups: { found } } = match;
+        // Another number can follow it, also of a phone, so this goes on right behind what it used.
+        from = index + (found ? /^\D*\d+/.exec(found)[0].length : length);
+        // A date can start with a 0 too.
         for (let number = found; number && !startsWithDate.test(number); number = /^(.*\d)[^\d]+\d+$/.exec(number)?.[1]) {
           const count = countDigits(number);
           if (count < least) break;
           if (count > most) continue;
-          yield [index, index + number.length];
+          from = index + number.length;
+          yield [index, from];
           break;
         }
       }

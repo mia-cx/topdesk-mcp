@@ -23,7 +23,9 @@ const streets = {
   },
   de: {
     ends: ["stra(?:\u00df|ss)e", "str\\.", "gasse"], capitalEnds: [weg, "(?<!arbeits|park|speicher|steck|stell)platz", "allee", "ufer", "damm", "chaussee", "(?<!vor|sto)ring", "markt", "hof"],
-    starts: ["stra(?:\u00df|ss)e"], last: ["stra(?:\u00df|ss)e", "str\\.", "platz", "allee", "damm", "ufer"], loose: ["am", "an der", "auf der", "im", "in der", "zum", "zur", "unter den"]
+    starts: ["stra(?:\u00df|ss)e"], last: ["stra(?:\u00df|ss)e", "str\\.", "platz", "allee", "damm", "ufer"], 
+    // Only with a capital, because in a sentence these are ordinary words.
+    loose: ["(?-i:Am|An der|Auf der|Im|In der|Zum|Zur|Unter den)"]
   },
   lb: { starts: ["rue", "avenue", "boulevard"], ends: ["strooss"] },
   fr: { starts: ["rue", "avenue", "av\\.", "boulevard", "bd\\.?", "chemin", "impasse", "all\u00e9es?", "quai", "faubourg", "chauss\u00e9e", "sentier", "ruelle"], loose: ["route", "place", "cours", "square", "passage", "cit\u00e9", "villa"] },
@@ -97,7 +99,11 @@ const letters = "[\\p{L}\\p{M}'\u2019.]{0,30}";
 const name = "(?:\\p{Lu}|[dlDL]['\u2019])" + letters + "(?:-" + letters + "){0,3}";
 // Ordinals and years are part of street names: 1e Dorpsstraat, Rue du 11 Novembre.
 const names = most => "(?: (?:" + particle + "|" + name + "|\\d{1,2}(?:[\\p{L}\u00ba\u00aa]|\\.)?(?= \\p{L}))){1," + most + "}";
-const before = "(?:(?:" + particle + "|" + name + "|\\d{1,2}(?:e|de|ste|\\.)) ){0,3}";
+// What comes in front in the same name: Van der Helststraat, Oude Dijkweg. In "a fault in de Dorpsstraat", "de" is
+// a part of the sentence, so it can only be in between.
+const inside = "(?:van|von|vom|de|den|der|des|het|'t|ten|ter|la|le)";
+const before = "(?:(?:" + name + "|van|von|\\d{1,2}(?:e|de|ste|\\.)) (?:(?:" + inside + "|" + name + ") ){0,2})?";
+const plainStreet = name + " (?:(?:" + inside + "|" + name + ") ){0,3}";
 const between = "(?:,|;)?\\s{1,3}";
 const poBox = either([
   "postbus", "p\\.? ?o\\.? ?box", "postfach", "bo\u00eete postale", "apartado(?: de correos)?", "caixa postal", "casella postale", "skrytka pocztowa", "postboks", "postbox", "posta kutusu", "pf\\.", "\u03c4\\.\u03b8\\.", "\u0430/\u044f"
@@ -113,7 +119,7 @@ export function addressPatterns(codes) {
   // A town comes after it, or before it in some countries.
   const postcode = numeric.length ? between + "(?:" + [...new Set(numeric)].join("|") + ")" + end + "(?=,? \\p{Lu}|\\s*$|\\s*[\\n.)])" : "(?!)";
   const thenPostcode = "(?:" + postcode + ")?";
-  const townPostcode = "(?=[^\\d]{1,60}?(?:" + [...clear, ...(numeric.length ? [end + "(?:" + numeric.join("|") + ")" + end] : [])].join("|") + "))";
+  const townPostcode = !clear.length && !numeric.length ? "(?!)" : "(?=[^\\d]{1,60}?(?:" + [...clear, ...(numeric.length ? [end + "(?:" + numeric.join("|") + ")" + end] : [])].join("|") + "))";
   const oneWord = "(?:[\\p{L}\\p{M}'\u2019-]{0,40}" + either(all("ends")) + "|\\p{Lu}[\\p{L}\\p{M}'\u2019-]{1,40}" + either(all("capitalEnds")) + ")";
   const english = languages.includes("en");
   return [
@@ -122,7 +128,8 @@ export function addressPatterns(codes) {
     start + either(all("loose")) + names(6) + numbered + postcode,
     start + "(?:" + name + " ){1,3}" + either(all("last")) + numbered + thenPostcode,
     // Any street can be a name alone, but then only with a postcode and a town. In 2026 those would be years.
-    start + "(?:" + name + " ){1,3}" + houseNumber + "(?=" + between + "(?!20[1-4]\\d ))" + postcode + "(?<=,.{4,12})",
+    ...(codes.includes("NL") ? [start + plainStreet + houseNumber + between + "[1-9]\\d{3} ?(?!S[ADS])[A-Z]{2}" + end] : []),
+    start + plainStreet + houseNumber + "(?=" + between + "(?!20[1-4]\\d ))" + postcode + "(?<=,.{4,12})",
     ...(languages.includes("fr") || languages.includes("vi") ? [frenchOrder([...all("numberFirst"), ...(languages.includes("fr") ? [...streets.fr.starts, ...streets.fr.loose] : [])]) + thenPostcode] : []),
     ...(english ? [start + numberFirst(englishWords.clear), start + numberFirst(englishWords.loose) + townPostcode,
       // In some countries a town is in between.
@@ -130,7 +137,7 @@ export function addressPatterns(codes) {
     start + poBox + "[: ]{1,2}\\d{1,6}" + end + thenPostcode,
     ...languages.flatMap(language => otherScripts[language] ?? []),
     ...clear
-  ].filter(pattern => !pattern.includes(start + "(?!)"));
+  ].filter(pattern => !pattern.includes(start + "(?!)") && !pattern.endsWith("(?!)"));
 }
 
 const englishWords = english;

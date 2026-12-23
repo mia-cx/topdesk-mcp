@@ -157,6 +157,15 @@ test("each country's numbers, dates and addresses are hidden", () => {
   }
 });
 
+test("the text around it stays", () => {
+  for (const [kind, countries, text, expected] of [
+    ["address", ["NL"], "Storing op de Dorpsstraat 12", "Storing op de [redacted]"], ["address", ["NL"], "Adres: Van der Helststraat 3, graag", "Adres: [redacted], graag"],
+    ["address", ["NL"], "Printer bij Lange Meent 12, 3011 JD Rotterdam", "Printer bij [redacted] Rotterdam"], ["address", ["HK"], "5 Google Drive accounts", "5 Google Drive accounts"],
+    ["address", ["DE"], "St\u00f6rung in der Hauptstra\u00dfe 5, 10115 Berlin", "St\u00f6rung in der [redacted] Berlin"],
+    ["phone", ["NL"], "06-12345678 020-1234567 0612345678 en 0201234567", "[redacted] [redacted] [redacted] en [redacted]"], ["phone", ["NL"], "0612345678 01-02-2026 10:30", "[redacted] 01-02-2026 10:30"]
+  ]) assert.equal(clean(kind, countries, text), expected);
+});
+
 test("what only looks like one stays", () => {
   const others = [
     "Onderweg 5 minuten", "Via Teams 365 en via Outlook 2016", "I 2612 001 en 2612-001 Printer kapot", "3 Shared Drive mappings",
