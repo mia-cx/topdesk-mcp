@@ -24,7 +24,7 @@ export const load: PageServerLoad = async (event) => {
     store.environmentRedactions(tenant),
     store.findModules(tenant, user),
   ]);
-  const { texts, patterns, kinds, modules } = redactions;
+  const { texts, words, patterns, codeLength, kinds, modules } = redactions;
   const labels = new Map(
     found.assetFields.map(({ field, label }) => [field, label]),
   );
@@ -34,7 +34,9 @@ export const load: PageServerLoad = async (event) => {
   return {
     host: tenant,
     texts,
+    words,
     patterns,
+    codeLength,
     kinds,
     modules: modules
       .map(({ label, records }) => ({
@@ -61,6 +63,14 @@ export const actions = {
     const { tenant } = event.params;
     const values = {
       texts: form.getAll("texts").map(String),
+      words: String(form.get("words") ?? "")
+        .split("\n")
+        .map((word) => word.trim())
+        .filter(Boolean),
+      // It's only in the form while its kind of text is ticked.
+      codeLength: form.has("codeLength")
+        ? Number(form.get("codeLength"))
+        : undefined,
       // Spaces can be part of a pattern.
       patterns: form.getAll("patterns").map(String).filter(Boolean),
     };

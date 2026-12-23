@@ -32,7 +32,7 @@
 
 **Block**: A **custom setting** that agents can't set, for a yes or no field. While the field is ticked on a record, agents can read the record but not change it.
 
-**Redaction**: Fields of a type of record, or kinds of text such as BSNs, that the admins of an **environment** hide from agents. They show as `[redacted]`, and agents can still search for them.
+**Redaction**: Fields of a type of record, kinds of text such as BSNs, or words, that the admins of an **environment** hide from agents. They show as `[redacted]`, and agents can still search for them.
 
 **Custom instructions**: What the admins of an **environment** wrote for agents about how their team works. Agents get it from a **tool** of its own, once per conversation.
 

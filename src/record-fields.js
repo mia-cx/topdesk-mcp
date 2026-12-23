@@ -54,6 +54,8 @@ const customKinds = { text: "Text", memo: "Long text", number: "Number", date: "
 const skipped = /^(id|unid|_.*|@.*|attachments|requests|externalLinks|link|href|self)$/i;
 const personal = /^(email|telephone|(phone|mobile|mobilePhone|fax)(number)?|(sur|first|birth|dynamic|login|tasLogin|networkLogin|mainframeLogin)name|(first)?initials|prefixes|gender|employeeNumber|exchangeAccount|identification(type|number)|numberPlate|carPark)$/i;
 const people = /^(caller|requester|host|visitor|person|persons|visitors|reservedForOther|manager)$/;
+/** Whether a field has a person's name or contact details. `above` is the field it's in. */
+export const isPersonal = (name, above) => personal.test(name) || (name === "name" && people.test(above));
 const kindLabels = { text: "Text", date: "Dates", number: "Numbers", boolean: "Yes or no", choice: "Choices", other: "Other" };
 const personalLabel = "Names and contact details";
 
@@ -91,7 +93,7 @@ function describe(type) {
         tabs.push({ field: name, label: "Optional fields " + tab[1], kinds: kinds.map(kind => ({ kind, label: customKinds[kind] })) });
       // Something in a part of a record is hidden as a whole, except the texts of a knowledge item.
       } else if ((!above.length || name === "content") && Object.keys(parts ?? {}).filter(part => !skipped.test(part)).length > 1) visit(parts, path);
-      else if (personal.test(name) || (name === "name" && people.test(above.at(-1)))) add(personalLabel, path);
+      else if (isPersonal(name, above.at(-1))) add(personalLabel, path);
       else if (above.length) add(inWords(above), path, [name]);
       else add(kindLabels[parts ? "choice" : kind], path);
     }

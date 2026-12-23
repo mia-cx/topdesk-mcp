@@ -10,6 +10,7 @@
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
+  import { Textarea } from "$lib/components/ui/textarea/index.js";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -137,6 +138,9 @@
             {@const option = data.kinds.find(
               ({ insteadOf }) => insteadOf === kind,
             )}
+            {@const lengths = data.kinds.find(
+              (other) => other.kind === kind,
+            )?.lengths}
             {@const used =
               option && texts.includes(option.kind) ? option.kind : kind}
             <div class="grid content-start gap-3">
@@ -162,8 +166,34 @@
                   {option.option}
                 </Label>
               {/if}
+              {#if lengths && texts.includes(kind)}
+                <Label class="ml-6 font-normal">
+                  From
+                  <Input
+                    type="number"
+                    name="codeLength"
+                    class="w-20"
+                    value={form?.values?.codeLength ?? data.codeLength}
+                    min={lengths.min}
+                    max={lengths.max}
+                    required
+                  />
+                  characters
+                </Label>
+              {/if}
             </div>
           {/each}
+        </div>
+        <div class="grid gap-2">
+          <Label for="words">Words and names, one per line</Label>
+          <Textarea
+            id="words"
+            name="words"
+            rows={4}
+            value={(form?.values?.words ?? data.words).join("\n")}
+            autocapitalize="none"
+            spellcheck={false}
+          />
         </div>
         <div class="grid gap-3" role="group" aria-labelledby="patterns-title">
           <span id="patterns-title" class="text-sm font-medium">

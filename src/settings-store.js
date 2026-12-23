@@ -1,5 +1,6 @@
 import { fieldLabel, modules, recordFields, recordLabels } from "./record-fields.js";
-import { fieldProblem, redactionTexts, textProblem } from "./redaction.js";
+import { fieldProblem, textProblem } from "./redaction.js";
+import { codeLengths, redactionTexts } from "./redaction-texts.js";
 import { fixedValue, kinds, knownFields, settingTypes } from "./settings.js";
 import { closedKey, instructionsKey, redactionsKey, settingsKey } from "./worker-connections.js";
 
@@ -22,7 +23,7 @@ const difference = (before, after) => ({ added: after.filter(name => !before.inc
  * record type a `tab` and `number`. `behaviour` is "keep" for a value that stays, "change" for one that's put
  * back after the change, "block" for a field that keeps agents from changing the record while it's ticked, and
  * "fill" for one that gets the same `value` in every change. Agents don't hear of the last, so it has no
- * description. What's hidden from agents is `{ texts, patterns, fields }`, see `redaction`. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
+ * description. What's hidden from agents is `{ texts, words, patterns, codeLength, fields, everywhere }`, see `redaction`. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
  */
 export class SettingsStore {
   constructor(ctx) {
@@ -41,12 +42,12 @@ export class SettingsStore {
    * fields as `{ field, label }`.
    */
   async environmentRedactions(host) {
-    const { texts = [], patterns = [], fields = {} } = await this.ctx.storage.get(redactionsKey(host)) ?? {};
+    const { texts = [], words = [], patterns = [], codeLength = codeLengths.default, fields = {}, everywhere = [] } = await this.ctx.storage.get(redactionsKey(host)) ?? {};
     return {
-      texts, patterns, kinds: redactionTexts,
+      texts, words, patterns, codeLength, kinds: redactionTexts,
       modules: modules.map(({ label, records }) => ({
         label, records: Object.keys(records).map(type => ({
-          type, label: recordLabels[type],
+          type, label: recordLabels[type], everywhere: everywhere.includes(type),
           hidden: (fields[type] ?? []).map(field => ({ field, label: type === "asset" ? field : fieldLabel(field) }))
         }))
       }))
@@ -98,18 +99,26 @@ export class SettingsStore {
   }
 
   /** Saves which kinds of text agents don't see. Returns what was `added` and `removed`, or an `error` for the admin. */
-  async saveHiddenTexts(host, { texts, patterns }) {
-    const error = textProblem({ texts, patterns });
+  async saveHiddenTexts(host, { texts, words, patterns, codeLength }) {
+    const error = textProblem({ texts, words, patterns, codeLength });
     if (error) return { error };
-    const names = saved => [...(saved.texts ?? []).map(kind => redactionTexts.find(text => text.kind === kind).label), ...(saved.patterns ?? [])];
-    return this.#saveHidden(host, saved => ({ ...saved, texts: [...new Set(texts)], patterns: [...new Set(patterns)] }), names);
+    const names = saved => [
+      ...(saved.texts ?? []).map(kind => redactionTexts.find(text => text.kind === kind))
+        .map(({ label, lengths }) => label + (lengths ? " from " + (saved.codeLength ?? codeLengths.default) + " characters" : "")),
+      ...(saved.words ?? []).map(word => "\u201c" + word + "\u201d"), ...(saved.patterns ?? [])
+    ];
+    const chosen = { texts: [...new Set(texts)], words: [...new Set(words)], patterns: [...new Set(patterns)], codeLength };
+    return this.#saveHidden(host, saved => ({ ...saved, ...chosen }), names);
   }
 
-  /** Saves which fields of a record type agents don't see. Returns what was `added` and `removed`, or an `error` for the admin. */
-  async saveHiddenFields(host, type, fields) {
+  /** Saves which fields of a record type agents don't see, and whether their values are hidden `everywhere` else too. Returns what was `added` and `removed`, or an `error` for the admin. */
+  async saveHiddenFields(host, type, fields, everywhere) {
     const error = fieldProblem(type, fields);
     if (error) return { error };
-    return this.#saveHidden(host, saved => ({ ...saved, fields: { ...saved.fields, [type]: [...new Set(fields)] } }), saved => saved.fields?.[type] ?? []);
+    return this.#saveHidden(host, saved => ({
+      ...saved, fields: { ...saved.fields, [type]: [...new Set(fields)] },
+      everywhere: [...(saved.everywhere ?? []).filter(other => other !== type), ...(everywhere ? [type] : [])]
+    }), saved => [...(saved.fields?.[type] ?? []), ...(saved.everywhere?.includes(type) ? ["their values in other fields"] : [])]);
   }
 
   #saveHidden(host, change, names) {

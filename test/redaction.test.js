@@ -51,12 +51,41 @@ test("text is hidden wherever it is, without taking other text along", async () 
       ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],
       ["I 2612 001 op 01-02-2026 10:30, 06-12-2026 10:30", null]
     ],
+    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111111111111112, IMEI 356938035643809", null]],
+    address: [
+      ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "Dorpsstraat [redacted] Utrecht, [redacted] en 3 mei"], ["1024 MB in 2026 en 2025 SS", null]
+    ],
+    password: [
+      ["Wachtwoord: Welkom01!", "Wachtwoord: [redacted]"], ["ww Welkom01, pincode 1234", "ww [redacted] pincode [redacted]"],
+      ["Wifi-wachtwoord voor gasten = geheim", "Wifi-wachtwoord voor gasten = [redacted]"], ["mot de passe : bonjour", "mot de passe : [redacted]"],
+      ["password was reset to Summer2026", "password was reset to [redacted]"], ["<b>Kennwort</b>: <i>geheim</i>", "<b>Kennwort</b>: <i>[redacted]</i>"],
+      ['{"password":"a b","user":"jan"}', '{"password":[redacted],"user":"jan"}'], ["pw=ab<c&d", "pw=[redacted]"],
+      ["Het wachtwoord is verlopen op 22-12-2026. Mijn wachtwoord vergeten! WW-uitkering, PIN op printer2", null]
+    ],
+    code: [
+      ["9e107d9d372bb6826bd81d3542a419d6 of ab3de-f6g7h-i8j9k-l0m1n-o2p3q", "[redacted] of [redacted]"],
+      ["whsec_a1b2c3d4e5f6g7h8, AKIAIOSFODNN7EXAMPLE", "[redacted], [redacted]"], ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "[redacted]"],
+      ["https://example.com/s/aB3dE5fG7hI9jK1lM3nO5pQ7?web=1", "https://example.com/s/[redacted]?web=1"],
+      ["-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY----- klaar", "[redacted] klaar"],
+      ["Personeelsnummer 00123456, 123456789012345678901234567890", null],
+      ["meervoudigepersoonlijkheidsstoornis Rechtsschutzversicherungsgesellschaften ==============================", null],
+      ["/Users/Jan/Documents2/Project2026/Factuur12.pdf IMG_20261223_112233_Schermafbeelding.png", null],
+      ["https://example.com/articles/how-to-reset-5-printers-today-2026 Microsoft.WindowsDesktop.App.Runtime.8.0.11", null],
+      ["/incident?unid=3fa85f64571745629b3fc2c963f66afa /id/3fa85f64-5717-4562-b3fc-2c963f66afa6/x", null]
+    ],
     iban: [["NL91 ABNA 0417 1643 00 EN MEER", "[redacted] EN MEER"], ["NL91ABNA0417164301", null]]
   };
   for (const [kind, examples] of Object.entries(cases)) {
     for (const [text, expected] of examples) assert.deepEqual(await hidden(texts(kind), { a: [text] }), { a: [expected ?? text] }, kind + ": " + text);
   }
   assert.deepEqual(await hidden({ patterns: ["(?i)dossier \\d+"], texts: ["bsn"] }, "Dossier 12, 123456782"), "[redacted], [redacted]");
+  const words = { words: ["Jan", "Caf\u00e9 Zuid", "C++"] };
+  assert.equal(await hidden(words, "Jan's JAN in januari, cafe  zuid en CAFE\u0301 ZUID met C++"), "[redacted]'s [redacted] in januari, [redacted] en [redacted] met [redacted]");
+  assert.equal(await hidden({ ...texts("code"), codeLength: 12 }, "a1b2c3d4e5f6"), "[redacted]");
+  // An agent passes these back, for the next page.
+  const paged = { next: "aB3dE5fG7hI9jK1lM3nO5pQ7", _links: { next: { href: "/x?start=aB3dE5fG7hI9jK1lM3nO5pQ7" } } };
+  const { data, headers } = await answer(texts("code"), paged, {}, { link: "</x?start=aB3dE5fG7hI9jK1lM3nO5pQ7>" });
+  assert.deepEqual([data, headers.link], [paged, "</x?start=aB3dE5fG7hI9jK1lM3nO5pQ7>"]);
   // Formatting can split it up, and one rule doesn't leave a piece of what another one hides.
   for (const [text, expected] of [
     ["<p>BSN <b>123</b>456<i>782</i>!</p>", "<p>BSN <b>[redacted]</b><i></i>!</p>"], ["123&nbsp;456&nbsp; 782", "[redacted] "], ["&#49;23456782 &amp; 1", "[redacted] &amp; 1"],
@@ -95,6 +124,32 @@ test("a field is hidden at any depth, in every spelling, and only in its type of
     [{ field: "[redacted]", summary: "[redacted]", number: "A1" }]);
 });
 
+test("the values of hidden fields can be hidden in the rest of the answer too", async () => {
+  const caller = { id: "3fa85f64-5717-4562-b3fc-2c963f66afa6", dynamicName: "Vries, Jan de", email: "jdv@example.com", branch: { name: "Zuid" } };
+  const ticket = { caller, briefDescription: "Laptop van Jan", request: "Mail jdv@example.com, tel. 204.<br>Groeten, <b>Jan</b> de Vries", action: "jan. en Zuid" };
+  const everywhere = { everywhere: ["incident"] };
+  const shown = { ...ticket, briefDescription: "Laptop van [redacted]", request: "Mail [redacted], tel. 204.<br>Groeten, <b>[redacted]</b>" };
+  assert.deepEqual(await hidden({ ...fields("caller"), ...everywhere }, [ticket]), [{ ...shown, caller: "[redacted]" }]);
+  const partly = { ...shown, request: shown.request.replace("[redacted]", "jdv@example.com"), caller: { ...caller, dynamicName: "[redacted]" } };
+  assert.deepEqual(await hidden({ ...fields("caller.dynamicName"), ...everywhere }, ticket), partly);
+  assert.deepEqual(await hidden(fields("caller.dynamicName"), ticket), { ...ticket, caller: partly.caller });
+
+  // The requests of a ticket come without its caller, so the ticket is read too.
+  const operation = incident + "/requests";
+  const asked = [];
+  const read = (rules, ticketAnswer) => redaction(rules).apply(async args => {
+    asked.push(args);
+    return args.operation === incident ? ticketAnswer : { status: 200, ok: true, headers: json, data: [{ memoText: "Groeten, Jan" }] };
+  })({ operation, path: { id: "42" } });
+  const rules = { ...fields("caller.dynamicName"), ...everywhere };
+  assert.deepEqual((await read(rules, { ok: true, headers: json, data: ticket })).data, [{ memoText: "Groeten, [redacted]" }]);
+  assert.deepEqual(asked, [{ operation, path: { id: "42" } }, { operation: incident, path: { id: "42" } }]);
+  await assert.rejects(read(rules, { ok: false, headers: json }), /isn't clear what to hide/);
+  asked.length = 0;
+  await read(fields("caller.dynamicName"));
+  assert.equal(asked.length, 1);
+});
+
 test("an answer can't get around the rules in another format or under another name", async () => {
   const rules = { fields: { incident: ["title"], person: ["email"], knowledgeItem: ["title"] }, texts: ["bsn"] };
   // Base64 on request would hide the text. A real file can't be checked, and fields are only found in JSON.
@@ -130,7 +185,8 @@ test("what would hide nothing or everything isn't saved", () => {
   }
   assert.equal(fieldProblem("incident", ["caller.email", "request", "optionalFields2.text5"]), null);
   assert.equal(fieldProblem("asset", ["serial-nr", "@assignments"]), null);
-  for (const [rules, problem] of [[{ texts: ["nothing"], patterns: [] }, /Choose what/], [{ texts: [], patterns: ["x*"] }, /matches nothing/], [{ texts: [], patterns: ["a", "(?=x)"] }, /isn't a pattern/]]) {
+  for (const [rules, problem] of [[{ texts: ["nothing"], patterns: [] }, /Choose what/], [{ texts: [], patterns: [], words: ["a"] }, /Enter words of 2/],
+    [{ texts: [], patterns: [], words: ["--"] }, /with a letter/], [{ texts: [], patterns: [], codeLength: 3 }, /from 12 to 100/], [{ texts: [], patterns: [], codeLength: NaN }, /from 12/], [{ texts: [], patterns: ["x*"] }, /matches nothing/], [{ texts: [], patterns: ["a", "(?=x)"] }, /isn't a pattern/]]) {
     assert.match(textProblem(rules), problem);
   }
   assert.equal(textProblem({ texts: ["bsn"], patterns: ["(?i)dossier \\d+"] }), null);
@@ -199,9 +255,20 @@ test("admins hide data in every tool, and agents can still search for it", async
   assert.equal((await run("get_incident", path)).data.caller.email, "[redacted]@example.com");
   assert.match(await about(), /only see the domain/);
   assert.match(await names(), /E-mail addresses[^]*Show the domain/);
+  await save("", { texts: "code", codeLength: "30", words: "BSN\r\n\r\n zandkasteel " });
+  assert.equal((await run("get_incident", path)).data.request, "[redacted] 123456782");
+  const textPage = (await page(redactionPage, ada)).html;
+  assert.match(textPage, /name="codeLength"[^>]*value="30"|value="30"[^>]*name="codeLength"/);
+  assert.match(textPage, />\s*BSN\nzandkasteel<\/textarea>/);
+  assert.equal((await save("", { texts: "code", codeLength: "3" })).status, 400);
+  await save("/incident", { fields: "caller.dynamicName", everywhere: "on" });
+  assert.match((await page(redactionPage + "/incident", ada)).html, /name="everywhere"/);
+  item.request = "Groeten, Bo";
+  assert.equal((await run("list_incidents", { query: "number==1" })).data[0].request, "Groeten, [redacted]");
+  await save("/incident", { fields: "caller.phoneNumber" });
   await save("", {});
   assert.equal((await run("get_incident", path)).data.request, item.request);
-  assert.match((await page(org + "/log", ada)).html.replace(/<[^>]+>/g, " "), /hid E-mail addresses, except the domain; shows BSNs again[^]*hid caller\.phoneNumber; shows caller\.email again[^]*hid BSNs/);
+  assert.match((await page(org + "/log", ada)).html.replace(/<[^>]+>/g, " "), /hid caller\.dynamicName, their values in other fields; [^]*hid Keys and other long codes from 30 characters, \u201cBSN\u201d, \u201czandkasteel\u201d; [^]*hid E-mail addresses, except the domain; shows BSNs again[^]*hid caller\.phoneNumber; shows caller\.email again[^]*hid BSNs/);
 
   // They go with the environment.
   await post(environment.tenantPath + "?/delete", ada, {});

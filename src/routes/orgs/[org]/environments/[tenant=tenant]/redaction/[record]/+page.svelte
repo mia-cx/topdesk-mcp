@@ -228,6 +228,15 @@
             </Button>
           {/if}
         {/if}
+        {#if all.length}
+          <Label class="border-t pt-4 font-normal">
+            <Checkbox
+              name="everywhere"
+              checked={form?.everywhere ?? data.everywhere}
+            />
+            Also hide these values in other fields
+          </Label>
+        {/if}
         <div class="flex gap-2">
           {#if all.length}
             <Button type="submit">Save changes</Button>
