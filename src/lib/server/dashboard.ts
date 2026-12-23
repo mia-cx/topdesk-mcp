@@ -101,6 +101,37 @@ export type FoundModules = {
   assetFields: { field: string; label: string }[];
 };
 
+/** A field that admins of a TOPdesk can name, see `FieldNames`. */
+export type NamedField = {
+  field: string;
+  /** Its name in TOPdesk, or null when that's unknown. */
+  name: string | null;
+  label: string;
+};
+export type OptionalField = NamedField & {
+  tab: number;
+  kind: string;
+  number: number;
+  /** Where it is, such as "Optional fields 1, text 1". */
+  plain: string;
+  /** False when TOPdesk says it isn't in use, and null when that's unknown. */
+  used: boolean | null;
+};
+
+/** The fields of a type of record that admins of the TOPdesk can name. Reading those of assets can take a while. */
+export async function namedFields(
+  env: Env,
+  orgId: string,
+  host: string,
+  type: string,
+  user: string,
+): Promise<(NamedField | OptionalField)[]> {
+  const store = orgStore(env, orgId);
+  if (type !== "asset") return store.fieldNames(host, type, user);
+  const { assetFields }: FoundModules = await store.findModules(host, user);
+  return assetFields.map((field) => ({ ...field, name: field.label }));
+}
+
 /** What an admin changed about what's hidden, for the audit log. */
 export const hidingDetail = (added: string[], removed: string[]) =>
   [
@@ -173,6 +204,18 @@ export async function emailOf(
     userId,
   ).catch(() => null);
   return known?.email ?? userId;
+}
+
+/** Like `signedIn`, for requests by a page's own code: only admins of the route's organisation, from the copy. */
+export async function signedInAdmin(event: RequestEvent) {
+  const { env, user } = await signedIn(event);
+  const { memberships } = await account(event);
+  const isAdmin = memberships.some(
+    ({ organization_id, role }) =>
+      organization_id === event.params.org && role === "admin",
+  );
+  if (!isAdmin) error(403, "Only organisation admins can do that.");
+  return { env, user };
 }
 
 /** Like `signedIn`, for form actions: rejects cross-site posts and expired sessions. */

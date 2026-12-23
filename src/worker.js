@@ -20,6 +20,7 @@ import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { RecordTurns } from "./record-turns.js";
 import { SettingsStore } from "./settings-store.js";
+import { FieldNames } from "./field-names.js";
 import { ModuleFinder } from "./modules.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
@@ -39,6 +40,7 @@ class ConnectionObject extends DurableObject {
     this.store = new TopdeskConnectionStore(ctx, env, this.retention);
     this.sessions = new TopdeskSessions(this.store);
     this.modules = new ModuleFinder(ctx, this.store, this.sessions);
+    this.names = new FieldNames(ctx, this.store, this.sessions);
     this.reads = new ReadCache();
     this.turns = new RecordTurns();
     this.audit = new AuditLog(ctx, this.retention);
@@ -77,7 +79,7 @@ async function prepareReports({ knowledge, retention }) {
 const parts = {
   store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention,
   workos: WorkosCopy, settings: SettingsStore, turns: RecordTurns,
-  sessions: TopdeskSessions, modules: ModuleFinder
+  sessions: TopdeskSessions, modules: ModuleFinder, names: FieldNames
 };
 for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {

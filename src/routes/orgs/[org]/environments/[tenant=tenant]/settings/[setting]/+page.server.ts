@@ -3,6 +3,7 @@ import {
   adminMembership,
   audit,
   formActor,
+  namedFields,
   signedIn,
   typedValue,
   type CustomSetting,
@@ -24,7 +25,7 @@ const environmentPath = ({ params }: Pick<RequestEvent, "params">) =>
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
-  const { env } = await signedIn(event);
+  const { env, user } = await signedIn(event);
   const { org, tenant, setting: id } = event.params;
   const store = orgStore(env, org);
   const [{ settings, types }, methods] = await Promise.all([
@@ -36,8 +37,17 @@ export const load: PageServerLoad = async (event) => {
   const setting: CustomSetting | null =
     settings.find((item: CustomSetting) => item.id === id) ?? null;
   if (!setting && id !== "new") error(404, "Setting not found.");
+  const type = setting?.type ?? "incident";
   return {
     host: tenant,
+    /** The names of the fields that the page starts with. It asks for others itself, because those can take longer. */
+    named: {
+      type,
+      fields:
+        type === "asset"
+          ? null
+          : await namedFields(env, org, tenant, type, user),
+    },
     setting: setting && { ...setting, value: typedValue(setting) },
     types: types as {
       type: string;

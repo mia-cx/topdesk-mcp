@@ -6,6 +6,7 @@ import {
   hidingDetail,
   signedIn,
   type FoundModules,
+  type OptionalField,
   type Redactions,
 } from "$lib/server/dashboard";
 import { orgStore } from "../../../../../../../worker-connections.js";
@@ -20,7 +21,7 @@ type RecordType = {
     whole: string | null;
     fields: { field: string; label: string }[];
   }[];
-  /** The custom fields, five of each kind per tab. */
+  /** The tabs with optional fields. */
   tabs: {
     field: string;
     label: string;
@@ -55,10 +56,20 @@ export const load: PageServerLoad = async (event) => {
       ? [{ label: "Fields", main: true, whole: null, fields }]
       : [];
   }
+  const optional: OptionalField[] = await store.fieldNames(tenant, type, user);
   return {
     host: tenant,
     type,
     ...record,
+    tabs: record.tabs.map((tab) => ({
+      ...tab,
+      kinds: tab.kinds.map((kind) => ({
+        ...kind,
+        fields: optional.filter(({ field }) =>
+          field.startsWith(tab.field + "." + kind.kind),
+        ),
+      })),
+    })),
     hidden: hidden.map(({ field }) => field),
     everywhere: saved?.everywhere ?? false,
   };
@@ -84,7 +95,10 @@ export const actions = {
       await audit(env, orgId, user, "Changed redaction", {
         environment: tenant,
         target: record.label,
-        detail: hidingDetail(added, removed),
+        detail: hidingDetail(
+          await store.loggedFields(tenant, type, added),
+          await store.loggedFields(tenant, type, removed),
+        ),
       });
     redirect(303, "/orgs/" + orgId + "/environments/" + tenant + "/redaction");
   },

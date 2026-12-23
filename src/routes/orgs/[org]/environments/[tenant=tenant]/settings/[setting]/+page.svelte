@@ -9,6 +9,7 @@
   import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
+  import type { NamedField, OptionalField } from "$lib/server/dashboard";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -18,8 +19,6 @@
   let saved = $derived(form?.values ?? data.setting);
   let type = $derived(saved?.type || "incident");
   let kind = $derived(saved?.kind || "boolean");
-  let tab = $derived(String(saved?.tab || 1));
-  let number = $derived(String(saved?.number || 1));
   let behaviour = $derived(saved?.behaviour || "keep");
   let choose = $derived(saved?.choose || "no");
 
@@ -52,6 +51,56 @@
   let chosenKind = $derived(
     kinds.some(({ value }) => value === kind) ? kind : "boolean",
   );
+
+  type Place = { type: string; kind: string; tab: number; number: number };
+  let fetched: Record<string, (NamedField | OptionalField)[]> = $state({});
+  let named = $derived(
+    (type === data.named.type && data.named.fields) || fetched[type] || [],
+  );
+  $effect(() => {
+    const wanted = type;
+    if (fetched[wanted] || (wanted === data.named.type && data.named.fields))
+      return;
+    fetched[wanted] = [];
+    fetch(back + "/fields/" + wanted)
+      .then((response) => (response.ok ? response.json() : []))
+      .then((fields) => (fetched[wanted] = fields))
+      // Without names the fields go by their number.
+      .catch(() => {});
+  });
+  let ofKind = $derived(
+    named.filter(
+      (field): field is OptionalField =>
+        "kind" in field && field.kind === chosenKind,
+    ),
+  );
+  let picked: Place | null = $derived(
+    saved && {
+      type: saved.type,
+      kind: saved.kind,
+      tab: saved.tab || 1,
+      number: saved.number || 1,
+    },
+  );
+  let place = $derived(
+    picked?.type === type && picked.kind === chosenKind
+      ? picked
+      : (ofKind.find(({ name }) => name) ?? picked ?? { tab: 1, number: 1 }),
+  );
+  const pick = (tab: number, number: number) =>
+    (picked = { type, kind: chosenKind, tab, number });
+  const placeOptions = (fields: OptionalField[]) =>
+    fields.map(({ tab, number, label }) => ({
+      value: tab + "." + number,
+      label,
+    }));
+  let namedOptions = $derived(placeOptions(ofKind.filter(({ name }) => name)));
+  let otherOptions = $derived(placeOptions(ofKind.filter(({ name }) => !name)));
+  let assetField = $derived(saved?.field ?? "");
+  let assetFieldName = $derived(
+    named.find(({ field }) => field === assetField)?.name,
+  );
+
   const allBehaviours = [
     {
       value: "keep",
@@ -112,6 +161,48 @@
   </div>
 {/snippet}
 
+{#snippet fieldSelect()}
+  {@const value = place.tab + "." + place.number}
+  <input type="hidden" name="tab" value={place.tab} />
+  <input type="hidden" name="number" value={place.number} />
+  <div class="grid min-w-0 gap-2 sm:col-span-2">
+    <Label for="setting-place">Field</Label>
+    <Select.Root
+      type="single"
+      bind:value={
+        () => value,
+        (value) => {
+          const [tab, number] = value.split(".").map(Number);
+          pick(tab, number);
+        }
+      }
+    >
+      <Select.Trigger id="setting-place" class="w-full">
+        <span class="truncate">
+          {[...namedOptions, ...otherOptions].find(
+            (option) => option.value === value,
+          )?.label}
+        </span>
+      </Select.Trigger>
+      <Select.Content>
+        <Select.Group>
+          {#each namedOptions as option (option.value)}
+            <Select.Item {...option} />
+          {/each}
+        </Select.Group>
+        {#if otherOptions.length}
+          <Select.Group>
+            <Select.Label>Other fields</Select.Label>
+            {#each otherOptions as option (option.value)}
+              <Select.Item {...option} />
+            {/each}
+          </Select.Group>
+        {/if}
+      </Select.Content>
+    </Select.Root>
+  </div>
+{/snippet}
+
 <PageHeader title={data.setting ? data.setting.name : "Add setting"} />
 
 <div class="grid max-w-2xl gap-4 p-4 sm:p-6">
@@ -145,28 +236,47 @@
               <Input
                 id="setting-field"
                 name="field"
-                value={saved?.field ?? ""}
+                bind:value={assetField}
+                list="setting-asset-fields"
+                aria-describedby={assetFieldName
+                  ? "setting-field-name"
+                  : undefined}
                 maxlength={100}
                 required
               />
+              <datalist id="setting-asset-fields">
+                {#each named as { field, label } (field)}
+                  <option value={field}>{label}</option>
+                {/each}
+              </datalist>
+              {#if assetFieldName}
+                <p
+                  id="setting-field-name"
+                  class="text-sm [overflow-wrap:anywhere] text-muted-foreground"
+                >
+                  {assetFieldName}
+                </p>
+              {/if}
             </div>
+          {:else if namedOptions.length}
+            {@render fieldSelect()}
           {:else}
             {@render select(
               "tab",
               "Tab",
-              tab,
+              String(place.tab),
               numbered(2, "Optional fields "),
               (value) => {
-                tab = value;
+                pick(Number(value), place.number);
               },
             )}
             {@render select(
               "number",
               "Number",
-              number,
+              String(place.number),
               numbered(5),
               (value) => {
-                number = value;
+                pick(place.tab, Number(value));
               },
             )}
           {/if}

@@ -150,6 +150,7 @@ const maxSignatureLine = 200;
 const shortName = "(?!(?:aan|van|voor|uit|for|from|to|at|and|en|die|der|an|aus|pour|de|a|the)\\b)[\\p{L}.'\u2019-]+(?: (?:" + particle + " ){0,3}[\\p{L}.'\u2019-]+)?(?: ?[|,/(].{0,50})?";
 const closingName = new RegExp("^(?:" + fullName + "\\b.{0,40}|" + shortName + ")$", "u");
 const onlyShortName = new RegExp("^" + shortName + "$", "u");
+const onlyInitials = new RegExp("^" + initials + "{1,6}$", "u");
 const onlyName = new RegExp("^[ \\t]*" + fullName + "[ \\t]*$", "u");
 // These are also a brand, or the start of a sentence, so then only a name counts. A brand can have one behind it too.
 const ambiguous = /^\s*(?:lg|vg|cheers)\b/i;
@@ -190,7 +191,7 @@ export function* signatures(text) {
       }
       // Below a comma a name can be without capitals. "Thanks!" can have the next sentence below it.
       const written = text.slice(...lines[below]).trim();
-      const isName = onlyName.test(written) || (/,\s*$/.test(own) && !written.endsWith(".") && onlyShortName.test(written));
+      const isName = onlyName.test(written) || onlyInitials.test(written) || (/,\s*$/.test(own) && !written.endsWith(".") && onlyShortName.test(written));
       if (unclear && !rest && last === index && !isName) break;
       last = below;
       count++;
