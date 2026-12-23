@@ -111,6 +111,12 @@ test("a field is hidden at any depth, in every spelling, and only in its type of
   const data = { id: "1", email: "a", caller: { email: "b", phoneNumber: null }, operator: { email: "c" }, optionalFields1: { text1: "d" }, closed: true };
   assert.deepEqual(await hidden(fields("caller.email", "closed"), data), { ...data, caller: { ...data.caller, email: "[redacted]" }, closed: "[redacted]" });
   assert.deepEqual(await hidden(fields("caller"), [data]), [{ ...data, caller: "[redacted]" }]);
+  // An ID is only that of the record itself, also in a list.
+  const linked = { id: "1", operator: { id: "2" }, caller: { id: "3" } };
+  for (const answer of [linked, [linked], { results: [linked] }, { item: [linked], next: "x" }]) {
+    const text = JSON.stringify(await hidden(fields("id", "caller.id"), answer));
+    assert.match(text, /"id":"\[redacted\]","operator":\{"id":"2"\},"caller":\{"id":"\[redacted\]"\}/);
+  }
   assert.deepEqual(await hidden(fields("phone_number"), { phoneNumber: "1" }), { phoneNumber: "[redacted]" });
 
   // Reports and searches can have any type of record in them.
@@ -134,7 +140,10 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
   const ticket = { caller, briefDescription: "Laptop van Jan", request: "Mail jdv@example.com, tel. 204.<br>Groeten, <b>Jan</b> de Vries", action: "jan. en Zuid" };
   const everywhere = { everywhere: ["incident"] };
   const shown = { ...ticket, briefDescription: "Laptop van [redacted]", request: "Mail [redacted], tel. 204.<br>Groeten, <b>[redacted]</b>" };
-  assert.deepEqual(await hidden({ ...fields("caller"), ...everywhere }, [ticket]), [{ ...shown, caller: "[redacted]" }]);
+  // Everything about the caller includes what their branch is called.
+  assert.deepEqual(await hidden({ ...fields("caller"), ...everywhere }, [ticket]), [{ ...shown, caller: "[redacted]", action: "jan. en [redacted]" }]);
+  const custom = { optionalFields1: { text1: "Dossier Zandkasteel", searchlist1: { id: caller.id, name: "Kamer Oost" }, boolean1: true }, request: "Over dossier zandkasteel in kamer oost" };
+  assert.equal((await hidden({ ...fields("optionalFields1"), ...everywhere }, custom)).request, "Over [redacted] in [redacted]");
   const partly = { ...shown, request: shown.request.replace("[redacted]", "jdv@example.com"), caller: { ...caller, dynamicName: "[redacted]" } };
   assert.deepEqual(await hidden({ ...fields("caller.dynamicName"), ...everywhere }, ticket), partly);
   assert.deepEqual(await hidden(fields("caller.dynamicName"), ticket), { ...ticket, caller: partly.caller });

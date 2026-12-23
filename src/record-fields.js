@@ -55,7 +55,7 @@ const customKinds = { text: "Text", memo: "Long text", number: "Number", date: "
 // What TOPdesk adds to an answer, such as the link to the next page.
 const skipped = /^(_.*|@.*)$/;
 // These say little by themselves, so a part of a record with only a name next to them is one field.
-const technical = /^(id|unid|attachments|requests|externalLinks|link|href|self)$/i;
+export const idOrLink = /^(id|unid|attachments|requests|externalLinks|link|href|self)$/i;
 const personal = /^(email|telephone|(phone|mobile|mobilePhone|fax)(number)?|(sur|first|birth|dynamic|login|tasLogin|networkLogin|mainframeLogin)name|(first)?initials|prefixes|gender|employeeNumber|exchangeAccount|identification(type|number)|numberPlate|carPark)$/i;
 const people = /^(caller|requester|host|visitor|person|persons|visitors|reservedForOther|manager)$/;
 /** Whether a field has a person's name or contact details. `above` is the field it's in. */
@@ -116,12 +116,12 @@ function describe(type) {
         const kinds = Object.keys(customKinds).filter(kind => Object.hasOwn(parts ?? {}, kind + 1));
         tabs.push({ field: name, label: "Optional fields " + tab[1], kinds: kinds.map(kind => ({ kind, label: customKinds[kind] })) });
       // Something in a part of a record is hidden as a whole, except the texts of a knowledge item.
-      } else if ((!above.length || name === "content") && Object.keys(parts ?? {}).filter(part => !skipped.test(part) && !technical.test(part)).length > 1) {
+      } else if ((!above.length || name === "content") && Object.keys(parts ?? {}).filter(part => !skipped.test(part) && !idOrLink.test(part)).length > 1) {
         groups.set(inWords(path), { whole: path.join("."), person: people.test(name) || name === customer, fields: [] });
         visit(parts, path);
       } else if (above.length) add(inWords(above), path, [name]);
       else if (isPersonal(name)) add(personalLabel, path);
-      else if (technical.test(name)) add(technicalLabel, path);
+      else if (idOrLink.test(name)) add(technicalLabel, path);
       else add(kindLabels[parts ? "choice" : kind], path);
     }
   };
