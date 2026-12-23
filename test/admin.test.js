@@ -133,14 +133,21 @@ test("anyone can run organisations with members, roles and shared environments",
   assert.equal((await page(envPath, ada)).status, 403);
   assert.equal(await status(post(acme + "/members?/role", bo, { membershipId: adaMembership.id, role: "admin" })), 303);
 
-  // Saving without a secret keeps the saved one and its token, unless it would go to another account.
+  // Saving without a secret keeps the saved one and its token, unless it's for another tenant or kind of method.
   const renamed = { ...environment, name: "Service desk", secret: "" };
   assert.equal(await status(post(envPath + "?/save", ada, renamed)), 303);
   assert.match((await page(tenantPath, ada)).html, />\s*Service desk\s*</);
   assert.equal((await mcp(token)).isError, false);
-  for (const change of [{ url: "https://other.topdesk.net" }, { id: "other-client" }, { mode: "account" }]) {
+  for (const change of [{ url: "https://other.topdesk.net" }, { mode: "account" }]) {
     assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, ...change })), 400);
   }
+  assert.match((await page(envPath, ada)).html, /name="shownId" value="app-client"/);
+  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, id: "other-client", shownId: "app-client" })), 303);
+  // A form from before that doesn't undo it.
+  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, shownId: "app-client" })), 409);
+  assert.equal((await mcp(token)).isError, false);
+  assert.ok(topdesk.some(([, , credentials]) => credentials === "client_credentials other-client:app-secret"));
+  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, shownId: "other-client" })), 303);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...renamed, name: "No secret" })), 400);
 
   // An admin turns scopes on and off for connected clients, using the names of the environment's mode.

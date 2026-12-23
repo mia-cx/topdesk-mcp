@@ -34,7 +34,7 @@ export class ModuleFinder {
    */
   async findModules(host, userId) {
     const methods = (await this.store.listMethods()).filter(method => method.host === host);
-    const version = JSON.stringify(methods.map(({ envId, version, scopes }) => [envId, version, scopes]));
+    const version = JSON.stringify(methods.map(({ envId, id, version, scopes }) => [envId, id, version, scopes]));
     const known = await this.ctx.storage.get(modulesKey(host));
     const current = known?.version === version;
     if (current && known.at + freshMs > Date.now()) return known;

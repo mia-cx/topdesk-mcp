@@ -8,11 +8,11 @@ const basic = (loginName, token) => "Basic " + Buffer.from(loginName + ":" + tok
 /**
  * An organisation with a user-delegated environment that also offers changes. TOPdesk grants everyone
  * `incidents.read` only, and accepts the API tokens in `valid`. `sent` lists its API requests, and
- * `during.check` runs while TOPdesk checks a token.
+ * `during.check` runs while TOPdesk checks a token and `during.signIn` while it signs someone in.
  */
 async function delegated(t) {
   const sent = [];
-  const during = { check: null };
+  const during = { check: null, signIn: null };
   const valid = new Map([
     [basic("bo", "bo-token"), { id: "1" }],
     [basic("bo", "new-token"), { id: "1", apiAccount: false }],
@@ -21,6 +21,7 @@ async function delegated(t) {
   const fixture = await organisation(t, async (request, url) => {
     if (url.pathname === "/oauth/token") {
       const code = new URLSearchParams(await request.text()).get("code");
+      await during.signIn?.();
       return Response.json({ access_token: "oauth-" + code, token_type: "Bearer", expires_in: 3600, scope: "incidents.read" });
     }
     const auth = request.headers.get("authorization");
@@ -148,6 +149,37 @@ test("a member keeps control of their API token while the environment changes ar
   assert.doesNotMatch(html, /Add API token for/);
   await removeToken();
   assert.doesNotMatch((await page(org, bo)).html, /User-delegated/);
+});
+
+test("an empty token in the form is the saved one, and only for the member it belongs to", async t => {
+  const { ada, bo, org, post, page, envId, valid, client, saveToken } = await delegated(t);
+  const calls = await client(bo, "bo");
+  assert.equal((await saveToken("bo", "")).status, 400);
+  await saveToken("bo", "bo-token");
+  assert.match((await page(org, bo)).html, /loginName:"bo"/);
+  // The login name was wrong or changed in TOPdesk.
+  valid.set(basic("bo.new", "bo-token"), { id: "1" });
+  assert.equal((await saveToken("bo.new", "")).status, 303);
+  valid.delete(basic("bo", "bo-token"));
+  assert.equal((await calls("list_changes")).status, 200);
+  assert.equal((await saveToken("someone", "")).status, 400);
+  assert.equal((await post(org + "?/saveToken", ada, { envId, url: "https://acme.topdesk.net", loginName: "bo.new", token: "" })).status, 400);
+  assert.doesNotMatch((await page(org, ada)).html + (await page(org, bo)).html, /bo-token/);
+});
+
+test("what a member starts for one client ID isn't saved for the next", async t => {
+  const { bo, org, page, envId, during, saveToken, hasToken, saveEnvironment, connectTopdesk } = await delegated(t);
+  const replace = (shownId, id) => () => saveEnvironment({ id, shownId, secret: "" });
+  during.check = replace("app", "app-2");
+  assert.equal((await saveToken("bo", "bo-token")).status, 409);
+  assert.equal(await hasToken(), false);
+  during.check = null;
+  during.signIn = replace("app-2", "app-3");
+  await connectTopdesk(bo, { envId }, "bo");
+  assert.match((await page(org, bo)).html, /Not connected/);
+  during.signIn = null;
+  await connectTopdesk(bo, { envId }, "bo");
+  assert.doesNotMatch((await page(org, bo)).html, /Not connected/);
 });
 
 test("a personal API token goes with the member, and with the tenant and client ID it was added for", async t => {

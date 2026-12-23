@@ -10,6 +10,7 @@
     label: string;
     url: string;
     hasApiToken: boolean;
+    loginName: string;
   };
   let {
     environments,
@@ -48,7 +49,7 @@
     {#if environment}
       <Dialog.Header>
         <Dialog.Title class="break-all">
-          {environment.hasApiToken ? "Replace" : "Add"} API token for {environment.label}
+          {environment.hasApiToken ? "Change" : "Add"} API token for {environment.label}
         </Dialog.Title>
         <Dialog.Description>
           If you also do change management, or use other modules that your
@@ -86,7 +87,7 @@
             id="token-login"
             bind:ref={loginName}
             name="loginName"
-            value={entered?.loginName ?? ""}
+            value={entered?.loginName ?? environment.loginName}
             data-1p-ignore
             data-lpignore="true"
             data-bwignore
@@ -105,7 +106,10 @@
             data-lpignore="true"
             data-bwignore
             maxlength={1024}
-            required
+            placeholder={environment.hasApiToken
+              ? "Leave empty to keep the saved one"
+              : null}
+            required={!environment.hasApiToken}
           />
         </div>
         <Dialog.Footer>

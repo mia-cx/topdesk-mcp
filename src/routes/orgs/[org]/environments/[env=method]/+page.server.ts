@@ -160,6 +160,7 @@ export const actions = {
       scopes,
       everyone: fields.everyone,
       secret,
+      shownId: text("shownId"),
     });
     if (result.error === "duplicate")
       return refuse(
@@ -171,14 +172,23 @@ export const actions = {
         409,
         "This environment already has a user-delegated integration.",
       );
+    if (result.error === "stale")
+      return refuse(
+        409,
+        "Somebody changed the login name or client ID after you opened this page. Check it and save again.",
+      );
     if (result.error === "secret")
       return refuse(
         400,
-        "Enter the secret or password again, because the URL, mode or ID changed.",
+        "No secret or password is saved for this kind of sign-in method yet, so enter it.",
       );
     if (result.error === "missing") error(404, "Sign-in method not found.");
-    // The index may have stopped because of the old secret.
-    if (method?.knowledge && secret && !result.knowledgeOff)
+    // The index may have stopped because of the old credentials.
+    if (
+      method?.knowledge &&
+      (secret || saved.id !== method.id) &&
+      !result.knowledgeOff
+    )
       await orgStore(env, orgId).turnOnKnowledge(orgId, method.envId);
     const changed = [
       ...(["name", "url", "mode", "id"] as const).filter(

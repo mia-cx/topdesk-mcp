@@ -24,6 +24,8 @@ import type { Actions, PageServerLoad } from "./$types";
 /** A sign-in method as one member sees it. */
 type OwnMethod = {
   envId: string;
+  /** Its client ID. */
+  id: string;
   label: string;
   url: string;
   host: string;
@@ -80,6 +82,17 @@ export const load: PageServerLoad = async (event) => {
     store.apiTokenEnvironments(user),
     isAdmin ? outdatedItems(env, event.params.org) : new Map(),
   ]);
+  const loginNames = new Map(
+    await Promise.all(
+      withToken.map(
+        async (envId) =>
+          [
+            envId,
+            ((await store.getApiToken(envId, user))?.loginName ?? "") as string,
+          ] as const,
+      ),
+    ),
+  );
   const flash = event.url.searchParams;
   // Admins also see what they can manage but not use, and members the methods where a TOPdesk sign-in or
   // API token of theirs is still stored, so they can remove it.
@@ -118,6 +131,8 @@ export const load: PageServerLoad = async (event) => {
           connected: connected.includes(method.envId),
           takesApiToken: takesApiToken(method),
           hasApiToken: withToken.includes(method.envId),
+          /** The login name saved with the API token. */
+          loginName: loginNames.get(method.envId) ?? "",
         })),
         /** The shared methods this member may use. */
         shared: here
@@ -176,7 +191,7 @@ export const actions = {
       return fail(404, {
         message: "This environment doesn't use personal API tokens anymore.",
       });
-    const { envId, url, version, host } = environment;
+    const { envId, id, url, version, host } = environment;
     // Never send a token to another tenant than the form named.
     if (field("url") !== url)
       return fail(409, {
@@ -185,14 +200,18 @@ export const actions = {
     const withToken: string[] = await store.apiTokenEnvironments(user);
     const replacing = withToken.includes(envId);
     const loginName = field("loginName");
-    const token = field("token");
+    // Left empty, it's the saved one, for example to correct the login name.
+    const token =
+      field("token") ||
+      (replacing && (await store.getApiToken(envId, user))?.token) ||
+      "";
     const problem = await apiTokenProblem(url, loginName, token);
     if (problem)
       return fail(400, { apiToken: { envId, loginName, message: problem } });
     const saved = await store.saveApiToken(
       envId,
       user,
-      { version, checkedAt, replacing },
+      { version, id, checkedAt, replacing },
       { loginName, token, tenantUrl: url },
     );
     if (!saved)
