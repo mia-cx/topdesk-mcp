@@ -8,6 +8,7 @@
     Plus,
     ScrollText,
     Settings,
+    UserRound,
     Users,
   } from "@lucide/svelte";
   import { afterNavigate } from "$app/navigation";
@@ -23,8 +24,10 @@
     organisations,
   }: { email: string; organisations: Organisation[] } = $props();
 
+  // Someone with one organisation keeps its menu on their account page.
   let current = $derived(
-    organisations.find(({ id }) => id === page.params.org),
+    organisations.find(({ id }) => id === page.params.org) ??
+      (organisations.length === 1 ? organisations[0] : undefined),
   );
   let creating = $state(false);
   // The phone drawer is a modal: close it once a link has taken the user somewhere.
@@ -144,8 +147,17 @@
     </Sidebar.Group>
   </Sidebar.Content>
   <Sidebar.Footer>
-    <p class="truncate px-2 text-xs text-muted-foreground">{email}</p>
     <Sidebar.Menu>
+      <Sidebar.MenuItem>
+        <Sidebar.MenuButton isActive={isActive("/orgs/account")}>
+          {#snippet child({ props })}
+            <a href="/orgs/account" aria-label={"Account: " + email} {...props}>
+              <UserRound />
+              <span>{email}</span>
+            </a>
+          {/snippet}
+        </Sidebar.MenuButton>
+      </Sidebar.MenuItem>
       <Sidebar.MenuItem>
         <form action="/auth/logout" method="POST" data-sveltekit-reload>
           <Sidebar.MenuButton>

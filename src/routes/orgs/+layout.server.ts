@@ -1,13 +1,12 @@
 import { redirect } from "@sveltejs/kit";
 import { SIDEBAR_COOKIE_NAME } from "$lib/components/ui/sidebar/constants";
-import { account, dashboardEnv } from "$lib/server/dashboard";
-import { userSession } from "../../workos.js";
+import { account, currentSession, dashboardEnv } from "$lib/server/dashboard";
 import type { LayoutServerLoad } from "./$types";
 
 /** The signed-in user, their organisations and whether the sidebar was left open. Everyone else signs in first. */
 export const load: LayoutServerLoad = async (event) => {
   const env = dashboardEnv(event);
-  const session = env && (await userSession(event.request, env));
+  const session = env && (await currentSession(event, env));
   const sidebarOpen = event.cookies.get(SIDEBAR_COOKIE_NAME) !== "false";
   if (!env) return { email: null, organisations: [], sidebarOpen };
   if (!session) redirect(303, "/auth/login");
@@ -20,7 +19,7 @@ export const load: LayoutServerLoad = async (event) => {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return {
-    email: email ?? (session.user as string),
+    email: email ?? session.user,
     organisations,
     sidebarOpen,
   };

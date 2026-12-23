@@ -30,6 +30,12 @@
       open quickly.
     </li>
     <li>
+      How you sign in: your password, two-step sign-in and passkeys, and the
+      browsers you're signed in with, with their approximate location. WorkOS
+      stores these. This service passes your changes on without keeping them,
+      and only remembers for about a day which sessions you signed out.
+    </li>
+    <li>
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client
       IDs or API login names, and the matching secrets. Secrets are encrypted
       before they're stored. Also the instructions your admins write for agents,
@@ -79,7 +85,10 @@
   </p>
 
   <h2>Cookies</h2>
-  <p>Only the cookies needed to keep you signed in and to finish a sign-in.</p>
+  <p>
+    Only the cookies needed to keep you signed in, and to finish a sign-in or a
+    change to how you sign in.
+  </p>
 
   <h2>Who processes data</h2>
   <ul>

@@ -9,7 +9,7 @@ export default {
     // different builds of a commit, while Sentry has one set of source maps for it.
     version: { name: process.env.RELEASE },
     csp: {
-      directives: { "default-src": ["self"], "style-src": ["self", "unsafe-inline"], "connect-src": ["self", "https://*.ingest.de.sentry.io"], "frame-ancestors": ["none"], "base-uri": ["none"], "form-action": ["self", "https://*.topdesk.net"] }
+      directives: { "default-src": ["self"], "style-src": ["self", "unsafe-inline"], "img-src": ["self", "data:"], "connect-src": ["self", "https://*.ingest.de.sentry.io"], "frame-ancestors": ["none"], "base-uri": ["none"], "form-action": ["self", "https://*.topdesk.net"] }
     }
   }
 };

@@ -34,6 +34,9 @@ export async function limitSignIn(env, request, { pathname }) {
   return allowed ? null : tooMany("Too many sign-in requests. Try again in a minute.");
 }
 
+/** Whether someone may make another change to their own account, so that nobody can keep guessing a code or password. */
+export const accountChangeAllowed = (env, userId) => within(env, 30, "account:" + userId);
+
 /**
  * The limits of one MCP connection. `actor` is who uses it (see `liveGrant` and `storedConnection`), or
  * null for direct TOPdesk credentials, which are limited per address. `refusal()` is the answer when it

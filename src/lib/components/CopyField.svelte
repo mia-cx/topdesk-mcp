@@ -40,5 +40,5 @@
   </Button>
 </div>
 <p role="status" class={failed ? "mt-2 text-sm text-destructive" : "sr-only"}>
-  {failed ? "Couldn't copy. Select the URL above and copy it yourself." : ""}
+  {failed ? "Couldn't copy. Select it above and copy it yourself." : ""}
 </p>

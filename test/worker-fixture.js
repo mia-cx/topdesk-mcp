@@ -13,9 +13,13 @@ export const env = {
 
 /**
  * In-memory WorkOS: users sign in with their key as the authorization code.
- * `memberships` and `invitations` are exposed so tests can accept invites.
+ * A user with `sso` signs in through their organisation. `memberships` and `invitations` are exposed so tests
+ * can accept invites, and `accounts` holds how each user signs in and the codes that were sent.
  */
-export function fakeWorkos(users) {
+export function fakeWorkos(people) {
+  const users = structuredClone(people);
+  const sessions = new Map();
+  const accounts = Object.fromEntries(Object.values(users).map(({ id }) => [id, { password: null, twoStep: false, passkeys: [], codes: {} }]));
   const organizations = new Map();
   const memberships = new Map();
   const invitations = new Map();
@@ -27,17 +31,105 @@ export function fakeWorkos(users) {
     return record;
   };
 
+  /** The Widgets API as one user. A proof only comes from a code sent to their current address, and only works for them. */
+  function account(userId, query, input) {
+    const user = Object.values(users).find(user => user.id === userId);
+    const own = accounts[userId];
+    const name = query.match(/^mutation.*?\{\s*(\w+)/s)?.[1];
+    const send = to => { own.codes[to] = String(100000 + ++nextId); };
+    const answer = (type, fields) => ({ [name]: { __typename: type, ...fields } });
+    if (!name) {
+      return {
+        me: { firstName: user.firstName ?? null, lastName: null, passwordSet: Boolean(own.password), mfaEnabled: own.twoStep },
+        authenticationSettings: { passwordAuthEnabled: true, mfaEnabled: true },
+        passkeys: own.passkeys,
+        sessions: [...sessions.values()].filter(session => session.userId === userId)
+      };
+    }
+    if (name === "sendVerificationCode") {
+      send(user.email);
+      return answer("VerificationCodeSent", { authenticationChallengeId: "challenge-" + userId });
+    }
+    if (name === "verifyCurrentEmail") {
+      const right = input.code === own.codes[user.email] && input.authenticationChallengeId === "challenge-" + userId;
+      return right ? answer("CurrentEmailVerified", { elevatedAccessToken: "proof-" + userId }) : answer("VerificationCodeIncorrect");
+    }
+    if (name === "updateProfile") return Object.assign(user, input) && answer("ProfileUpdated");
+    if (name === "updatePassword") {
+      if (input.currentPassword !== own.password) return answer("IncorrectPassword");
+      own.password = input.newPassword;
+      return answer("PasswordUpdated");
+    }
+    if (name === "revokeSession") {
+      if (sessions.get(input.sessionId)?.userId !== userId) return answer("SessionNotFound");
+      sessions.delete(input.sessionId);
+      return answer("SessionRevoked");
+    }
+    if (name === "revokeAllSessions") {
+      for (const { id, userId: owner } of sessions.values()) if (owner === userId && id !== input.currentSessionId) sessions.delete(id);
+      return answer("AllSessionsRevoked");
+    }
+    if (input.elevatedAccessToken !== "proof-" + userId) return answer("ElevatedAccessTokenInvalid");
+    if (name === "sendEmailChange") {
+      if (Object.values(users).some(({ email }) => email === input.newEmail)) return answer("EmailNotAvailable");
+      own.newEmail = input.newEmail;
+      send(input.newEmail);
+      return answer("EmailChangeSent");
+    }
+    if (name === "confirmEmailChange") {
+      if (input.code !== own.codes[own.newEmail]) return answer("EmailChangeCodeIncorrect");
+      user.email = own.newEmail;
+      return answer("EmailChangeConfirmed");
+    }
+    if (name === "createPassword") {
+      if (input.password.length < 10) {
+        return answer("PasswordPolicyViolation", { violations: [{ code: "password_too_short", minimumLength: 10 }] });
+      }
+      own.password = input.password;
+      return answer("PasswordCreated");
+    }
+    if (name === "enrollTotp") {
+      return answer("TotpFactor", { authenticationChallengeId: "app-" + userId, qrCode: "data:image/png;base64,iVBORw0KGgo=", secret: "JBSWY3DPEHPK3PXP" });
+    }
+    if (name === "verifyTotp") {
+      if (input.code !== "123456" || input.authenticationChallengeId !== "app-" + userId) return answer("TotpVerificationFailed");
+      own.twoStep = true;
+      return answer("TotpVerified");
+    }
+    if (name === "removeMfaFactor") {
+      own.twoStep = false;
+      return answer("MfaFactorRemoved");
+    }
+    if (name === "deletePasskey") {
+      own.passkeys = own.passkeys.filter(({ id }) => id !== input.passkeyId);
+      return answer("PasskeyDeleted");
+    }
+    assert.fail("Unexpected account change: " + name);
+  }
+
   async function handle(request, url) {
     this.asked++;
     if (this.failing) return new Response(null, { status: 500 });
     const { method } = request;
     if (url.pathname === "/user_management/authenticate") {
       const { code } = await request.json();
-      return users[code] ? Response.json({ user: users[code] }) : new Response(null, { status: 400 });
+      const user = users[code];
+      if (!user) return new Response(null, { status: 400 });
+      const session = { id: id("session"), userId: user.id, userAgent: "Mozilla/5.0 (Windows NT 10.0) Firefox/140.0", createdAt: new Date().toISOString() };
+      sessions.set(session.id, session);
+      const access_token = ["e30", Buffer.from(JSON.stringify({ sub: user.id, sid: session.id })).toString("base64url"), "signature"].join(".");
+      return Response.json({ user, access_token, authentication_method: user.sso ? "SSO" : "Password" });
+    }
+    if (url.pathname === "/client/graphql") {
+      const userId = request.headers.get("authorization").match(/^Bearer widget-(user_\w+)$/)?.[1];
+      const { query, variables } = await request.json();
+      this.queries.push(query);
+      return Response.json({ data: account(userId, query, variables?.input) });
     }
     assert.equal(request.headers.get("authorization"), "Bearer " + env.WORKOS_API_KEY);
     const [area, resource, recordId, action] = url.pathname.slice(1).split("/");
     const body = method === "POST" || method === "PUT" ? await request.json().catch(() => ({})) : null;
+    if (url.pathname === "/widgets/token") return Response.json({ token: "widget-" + body.user_id }, { status: 201 });
     if (area === "organizations") {
       if (method === "POST") {
         const org = { id: id("org"), name: body.name };
@@ -104,7 +196,9 @@ export function fakeWorkos(users) {
     failing: false,
     /** Set to make WorkOS refuse to delete memberships. */
     failRemovals: false,
-    organizations, memberships, invitations, handle,
+    /** What was asked from the Widgets API. */
+    queries: [],
+    organizations, memberships, invitations, users, sessions, accounts, handle,
     /** Accepts a pending invite the way AuthKit would. */
     accept(email) {
       const invitation = [...invitations.values()].find(invite => invite.email === email && invite.state === "pending");
