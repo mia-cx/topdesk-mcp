@@ -8,7 +8,8 @@ import {
   typedValue,
   type CustomSetting,
   type Method,
-  type Redaction,
+  type Redactions,
+  waitUntil,
 } from "$lib/server/dashboard";
 import { knowledgeScope } from "../../../../../scopes.js";
 import {
@@ -60,7 +61,7 @@ const readers = (methods: Method[]) =>
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
-  const { env } = await signedIn(event);
+  const { env, user } = await signedIn(event);
   const methods = await methodsHere(env, event);
   const reader = methods.find(({ knowledge }) => knowledge);
   const status: KnowledgeStatus | null = reader
@@ -71,16 +72,22 @@ export const load: PageServerLoad = async (event) => {
     : null;
   const {
     settings,
-    redactions,
     instructions,
     types,
   }: {
     settings: CustomSetting[];
-    redactions: Redaction[];
     instructions: string;
     types: { type: string; label: string }[];
   } = await orgStore(env, event.params.org).environmentSettings(
     event.params.tenant,
+  );
+  const redactions: Redactions = await orgStore(
+    env,
+    event.params.org,
+  ).environmentRedactions(event.params.tenant);
+  // Asking TOPdesk takes a moment, so it's done before the admin opens the page that needs it.
+  waitUntil(event)(
+    orgStore(env, event.params.org).findModules(event.params.tenant, user),
   );
   return {
     host: event.params.tenant,
@@ -96,15 +103,22 @@ export const load: PageServerLoad = async (event) => {
         records: types.find((option) => option.type === type)?.label ?? type,
       };
     }),
-    redactions: redactions.map(({ id, name, kind, records }) => ({
-      id,
-      name,
-      where: records
-        ? "Only in " + records
-        : kind === "field"
-          ? "Everywhere"
-          : "In any text",
-    })),
+    hidden: [
+      ...redactions.kinds
+        .filter(({ kind }) => redactions.texts.includes(kind))
+        .map(({ label }) => label),
+      ...redactions.patterns,
+      ...redactions.modules
+        .flatMap(({ records }) => records)
+        .filter(({ hidden }) => hidden.length)
+        .map(
+          ({ label, hidden }) =>
+            label +
+            ": " +
+            hidden.length +
+            (hidden.length === 1 ? " field" : " fields"),
+        ),
+    ],
     methods: methods.map(({ envId, label, mode, everyone, members }) => {
       const chosen = Object.values(members);
       const some = chosen.filter((scopes) => scopes.length).length;

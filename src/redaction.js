@@ -1,28 +1,11 @@
 import { RE2JS } from "re2js";
-import { fieldNames, lookup } from "./catalog.js";
+import { lookup } from "./catalog.js";
 import { readable } from "./knowledge-text.js";
+import { isField, typeOf } from "./record-fields.js";
 import { isRead } from "./scopes.js";
-import { recordTypes } from "./setting-routes.js";
 
 /** What an agent sees in place of hidden data. */
 export const marker = "[redacted]";
-
-const collections = {
-  ...recordTypes,
-  knowledgeItem: { label: "knowledge items", collections: ["knowledgeItems"] },
-  service: { label: "services", collections: ["services"] }
-};
-/** The record types a field can be hidden in. Without one it's hidden everywhere. */
-export const redactionTypes = Object.entries(collections).map(([type, { label }]) => ({ type, label }));
-const paths = Object.entries(collections).map(([type, { collections }]) =>
-  [type, new RegExp("^\\w+ /(?:tas/api|services/knowledge-base-v1)/(?:requester/)?(?:" + collections.join("|") + ")(?:/|$)")]);
-
-/** The type of record an operation is about, or null when it can answer with others too, as reports and searches do. */
-function typeOf(operation) {
-  // The change that an activity belongs to.
-  if (/\/change(\/|$)/.test(operation)) return null;
-  return paths.find(([, path]) => path.test(operation))?.[0] ?? null;
-}
 
 // TOPdesk's APIs don't write a name the same everywhere: phoneNumber, phone_number.
 const plain = name => name.toLowerCase().replaceAll("_", "");
@@ -31,13 +14,15 @@ const parts = field => field.split(".").map(plain);
 /** Where the text of one field is under another name, by the end of the path. */
 const elsewhere = [
   { path: /\/(requests|progresstrail)(\/|$)/, field: "request", names: ["memotext", "plaintext"] },
-  { path: /\/(actions|progresstrail)(\/|$)/, field: "action", names: ["memotext", "plaintext"] }
+  { path: /\/(actions|progresstrail)(\/|$)/, field: "action", names: ["memotext", "plaintext"] },
+  { path: /\/actions(\/|$)/, field: "actions", names: ["memotext", "plaintext"] },
+  { path: /\/progresstrail(\/|$)/, field: "progresstrail", names: ["memotext", "plaintext"] }
 ];
 // An asset's history names the field that changed, with its old and new value, so with any hidden field those go.
 const history = { path: /\/history\//, names: ["field", "summary"] };
 
-/** Every way that a rule's field can end the path to a value in an answer to this operation. */
-function endings({ field }, operation) {
+/** Every way that a hidden field can end the path to a value in an answer to this operation. */
+function endings(field, operation) {
   const path = parts(field);
   const last = path.at(-1);
   const names = elsewhere.filter(other => other.field === last && other.path.test(operation)).flatMap(({ names }) => names);
@@ -114,42 +99,32 @@ const textKinds = {
   iban: { label: "IBANs", find: ibans }
 };
 
-export const redactionKinds = [
-  { kind: "field", label: "A field" },
-  ...Object.entries(textKinds).map(([kind, { label }]) => ({ kind, label })),
-  { kind: "pattern", label: "Text that matches a pattern" }
-];
-
-/** What people see for a rule. */
-export function redactionName({ kind, field, pattern }) {
-  return kind === "field" ? field : kind === "pattern" ? pattern : textKinds[kind].label;
-}
+/** The kinds of text an admin can choose, each `{ kind, label }`. */
+export const redactionTexts = Object.entries(textKinds).map(([kind, { label }]) => ({ kind, label }));
 
 const maxPatternLength = 500;
+const maxPatterns = 20;
 
-/** What's wrong with a rule, for the admin, or null. */
-export function redactionProblem({ kind, field, type, pattern }) {
-  if (kind === "field") {
-    if (type && !Object.hasOwn(collections, type)) return "Choose where to hide the field.";
-    if (field.length > 200 || !/^[\w@-]+(\.[\w@-]+)*$/.test(field)) return "Enter the field's name as TOPdesk's API has it, such as email or optionalFields1.text1.";
-    if (["id", "unid"].includes(parts(field).at(-1))) return "Agents need the ID of a record to work with it, so it can't be hidden.";
-    // A misspelt name would hide nothing. Only assets have fields that TOPdesk's API doesn't list.
-    const unknown = type === "asset" ? [] : field.split(".").filter(name => !knownNames.has(plain(name)));
-    return unknown.length ? "TOPdesk's API has no field called " + unknown.join(" or ") + ". For an asset's own field, choose assets." : null;
+/** What's wrong with the kinds of text and patterns to hide, for the admin, or null. */
+export function textProblem({ texts, patterns }) {
+  if (texts.some(kind => !Object.hasOwn(textKinds, kind))) return "Choose what to hide.";
+  if (patterns.length > maxPatterns) return "Enter up to " + maxPatterns + " patterns.";
+  for (const pattern of patterns) {
+    if (pattern.length > maxPatternLength) return "Enter patterns of up to " + maxPatternLength + " characters.";
+    try {
+      if (RE2JS.compile(pattern).matcher("").find()) return pattern + " also matches nothing at all, so it would match everywhere.";
+    } catch (error) {
+      return pattern + " isn't a pattern that works here: " + error.message.replace(/^error parsing regexp: /, "") + ".";
+    }
   }
-  if (kind !== "pattern") return Object.hasOwn(textKinds, kind) ? null : "Choose what to hide.";
-  if (!pattern || pattern.length > maxPatternLength) return "Enter a pattern of up to " + maxPatternLength + " characters.";
-  try {
-    return RE2JS.compile(pattern).matcher("").find() ? "This pattern also matches nothing at all, so it would match everywhere." : null;
-  } catch (error) {
-    return "This isn't a pattern that works here: " + error.message.replace(/^error parsing regexp: /, "") + ".";
-  }
+  return null;
 }
 
-const numbered = name => /^(boolean|number|text|memo|date|searchlist)1$/.exec(name)?.[1];
-/** Every name TOPdesk's API has for a field. Some of its schemas list only the first of five custom fields. */
-export const knownFieldNames = [...new Set(fieldNames.flatMap(name => numbered(name) ? [1, 2, 3, 4, 5].map(number => numbered(name) + number) : [name]))].sort();
-const knownNames = new Set(knownFieldNames.map(plain));
+/** What's wrong with the fields to hide in a type of record, for the admin, or null. */
+export function fieldProblem(type, fields) {
+  const unknown = fields.filter(field => !isField(type, field));
+  return unknown.length ? "There's no field " + unknown.join(" or ") + " to hide here." : null;
+}
 
 // The value of a date field. Agents plan with those, so only rules for a field hide them.
 const timestamp = /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})?$/;
@@ -160,24 +135,24 @@ const graphql = body => (typeof body === "string" ? body : typeof body?.query ==
   .replace(/#[^\n]*/g, " ").replaceAll(",", " ");
 
 /**
- * The data an environment's admins hide from agents, from the `rules` that `SettingsStore` keeps: a field, by the
- * end of its path in an answer, or text that looks like something, in any field. `apply` wraps an identity's
- * `call`, outside the read cache and the custom settings, which need the real values. TOPdesk still searches
- * and filters on the real values, so agents can find records by what's hidden in them. `cleaned` hides text
- * that the server put together itself.
+ * What an environment's admins hide from agents, as `SettingsStore` keeps it: `fields` has the names of fields by
+ * type of record, each the end of its path in an answer, and `texts` and `patterns` say what to hide in any text.
+ * `apply` wraps an identity's `call`, outside the read cache and the custom settings, which need the real values.
+ * TOPdesk still searches and filters on the real values, so agents can find records by what's hidden in them.
+ * `cleaned` hides text that the server put together itself.
  */
-export function redaction(rules = []) {
-  const fields = rules.filter(({ kind }) => kind === "field");
-  const texts = rules.filter(({ kind }) => kind !== "field").map(({ kind, pattern }) => {
-    if (kind !== "pattern") return textKinds[kind].find;
+export function redaction({ texts: kinds = [], patterns = [], fields = {} } = {}) {
+  const texts = [...kinds.map(kind => textKinds[kind].find), ...patterns.map(pattern => {
     const compiled = RE2JS.compile(pattern);
     return function* (text) {
       for (const matcher = compiled.matcher(text); matcher.find();) yield [matcher.start(), matcher.end()];
     };
-  });
+  })];
+  const any = texts.length > 0 || Object.values(fields).some(names => names.length);
+  /** The fields to hide in an operation's answers. Reports and searches can have any type of record in them. */
   const here = operation => {
     const type = typeOf(operation);
-    return fields.filter(rule => !rule.type || !type || rule.type === type);
+    return type ? fields[type] ?? [] : Object.values(fields).flat();
   };
 
   /**
@@ -188,7 +163,7 @@ export function redaction(rules = []) {
     if (!texts.length || !text || timestamp.test(text) || wholeId.test(text)) return text;
     // Per character: 1 is hidden, and 2 is where something hidden starts.
     const hide = new Uint8Array(text.length);
-    let any = false;
+    let found = false;
     const mark = (view, source = at => [at, at + 1]) => {
       for (const find of texts) for (const [start, end] of find(view)) {
         let first = true;
@@ -198,7 +173,7 @@ export function redaction(rules = []) {
           for (let place = from; place < to; place++) hide[place] ||= 1;
           if (first) hide[from] = 2;
           first = false;
-          any = true;
+          found = true;
         }
       }
     };
@@ -207,7 +182,7 @@ export function redaction(rules = []) {
       const { text: view, source } = readable(text);
       mark(view, source);
     }
-    if (!any) return text;
+    if (!found) return text;
     let result = "";
     for (let at = 0; at < text.length;) {
       let end = at;
@@ -238,7 +213,7 @@ export function redaction(rules = []) {
   /** Hides data in an answer. What can't be searched for it is left out. */
   function redact(args, result) {
     if (!result?.headers) return result;
-    const hidden = here(args.operation).flatMap(rule => endings(rule, args.operation));
+    const hidden = here(args.operation).flatMap(field => endings(field, args.operation));
     const type = result.headers["content-type"]?.split(";")[0].trim().toLowerCase() ?? "";
     const headers = Object.fromEntries(Object.entries(result.headers).map(([name, value]) => [name, cleaned(value)]));
     const without = note => ({ ...result, headers, data: null, note: [result.note, note].filter(Boolean).join(" ") });
@@ -261,7 +236,7 @@ export function redaction(rules = []) {
       throw new Error("Nothing was changed, because the change contains " + marker + ". That stands for data an admin hides, and it would replace the real data. " +
         "Leave out the fields or text with it, or ask the user for the value.");
     }
-    const names = new Set(here(operation).flatMap(({ field }) => parts(field)));
+    const names = new Set(here(operation).flatMap(parts));
     if (!names.size) return;
     const mentions = text => (String(text).match(/\w+/g) ?? []).some(word => names.has(plain(word)));
     const refuse = how => { throw new Error("An admin hides a field in this request, so " + how + " You can filter on it."); };
@@ -280,7 +255,7 @@ export function redaction(rules = []) {
   }
 
   function apply(call) {
-    if (!rules.length) return call;
+    if (!any) return call;
     const redacted = async (args, signal, how) => {
       check(args);
       return redact(args, await call(asText(args), signal, how));
@@ -293,7 +268,7 @@ export function redaction(rules = []) {
     }) : redacted;
   }
 
-  const instructions = rules.length > 0 && "An admin hides some data from you, which shows as " + marker + ". " +
+  const instructions = any && "An admin hides some data from you, which shows as " + marker + ". " +
     "TOPdesk still searches and filters on the real values, so a record can match a term that you don't see in it. " +
     "Tell the user when something they need is hidden. Never try to work out what it says, and never put " + marker + " in a change.";
   return { apply, cleaned, instructions };

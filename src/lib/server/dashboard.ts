@@ -63,17 +63,34 @@ export function typedValue({ kind, value }: CustomSetting): string {
   return kind === "date" ? String(value).slice(0, 10) : String(value);
 }
 
-/** What an admin hides from agents: a field, everywhere or in one `type` of record, or text of some kind. */
-export type Redaction = {
-  id: string;
-  name: string;
-  kind: string;
-  field?: string;
-  type?: string;
-  /** What `type` is called. */
-  records: string | null;
-  pattern?: string;
+/** What admins hide from agents in an environment, see `environmentRedactions`. */
+export type Redactions = {
+  texts: string[];
+  patterns: string[];
+  kinds: { kind: string; label: string }[];
+  modules: {
+    label: string;
+    records: {
+      type: string;
+      label: string;
+      hidden: { field: string; label: string }[];
+    }[];
+  }[];
 };
+/** The record types agents can read in an environment, and its asset fields, see `ModuleFinder`. */
+export type FoundModules = {
+  types: string[];
+  assetFields: { field: string; label: string }[];
+};
+
+/** What an admin changed about what's hidden, for the audit log. */
+export const hidingDetail = (added: string[], removed: string[]) =>
+  [
+    added.length && "hid " + added.join(", "),
+    removed.length && "shows " + removed.join(", ") + " again",
+  ]
+    .filter(Boolean)
+    .join("; ");
 
 export type Account = { email: string | null; memberships: Membership[] };
 export type Directory = {
@@ -96,7 +113,7 @@ export async function signedIn(event: RequestEvent) {
   return { env, user: session.user as string };
 }
 
-const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
+export const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
   event.platform?.ctx.waitUntil(promise);
 
 /** The signed-in user's email and memberships, from the copy. Asked once per request. */

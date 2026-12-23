@@ -3,6 +3,7 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
@@ -135,42 +136,22 @@
         search for it.
       </Card.Description>
     </Card.Header>
-    {#if data.redactions.length}
+    {#if data.hidden.length}
       <Card.Content>
-        <div class="rounded-lg border">
-          <Table.Root>
-            <Table.Header>
-              <Table.Row>
-                <Table.Head>Hidden</Table.Head>
-                <Table.Head>Where</Table.Head>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {#each data.redactions as redaction (redaction.id)}
-                <Table.Row>
-                  <Table.Cell
-                    class="[overflow-wrap:anywhere] whitespace-normal"
-                  >
-                    <a
-                      href={base + data.host + "/redactions/" + redaction.id}
-                      class="font-medium underline underline-offset-4"
-                    >
-                      {redaction.name}
-                    </a>
-                  </Table.Cell>
-                  <Table.Cell class="whitespace-normal text-muted-foreground">
-                    {redaction.where}
-                  </Table.Cell>
-                </Table.Row>
-              {/each}
-            </Table.Body>
-          </Table.Root>
-        </div>
+        <ul class="flex flex-wrap gap-2" aria-label="Hidden from agents">
+          {#each data.hidden as hidden (hidden)}
+            <li class="max-w-full">
+              <Badge variant="secondary" class="max-w-full">
+                <span class="truncate">{hidden}</span>
+              </Badge>
+            </li>
+          {/each}
+        </ul>
       </Card.Content>
     {/if}
     <Card.Footer>
-      <Button href={base + data.host + "/redactions/new"} variant="outline">
-        <Plus /> Add redaction
+      <Button href={base + data.host + "/redaction"} variant="outline">
+        Choose what to hide
       </Button>
     </Card.Footer>
   </Card.Root>

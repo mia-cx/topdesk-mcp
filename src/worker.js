@@ -20,6 +20,7 @@ import { connectionLimits, limitSignIn } from "./rate-limits.js";
 import { ReadCache } from "./read-cache.js";
 import { RecordTurns } from "./record-turns.js";
 import { SettingsStore } from "./settings-store.js";
+import { ModuleFinder } from "./modules.js";
 import { executeWorker } from "./worker-execute.js";
 import { knowledgeIndex, orgStore, storageReady, storedConnection, tenantName, TopdeskConnectionStore } from "./worker-connections.js";
 import { TopdeskSessions } from "./topdesk-sessions.js";
@@ -37,6 +38,7 @@ class ConnectionObject extends DurableObject {
     this.retention = new ZeroRetention(ctx);
     this.store = new TopdeskConnectionStore(ctx, env, this.retention);
     this.sessions = new TopdeskSessions(this.store);
+    this.modules = new ModuleFinder(ctx, this.store, this.sessions);
     this.reads = new ReadCache();
     this.turns = new RecordTurns();
     this.audit = new AuditLog(ctx, this.retention);
@@ -75,7 +77,7 @@ async function prepareReports({ knowledge, retention }) {
 const parts = {
   store: TopdeskConnectionStore, reads: ReadCache, audit: AuditLog, knowledge: KnowledgeIndex, retention: ZeroRetention,
   workos: WorkosCopy, settings: SettingsStore, turns: RecordTurns,
-  sessions: TopdeskSessions
+  sessions: TopdeskSessions, modules: ModuleFinder
 };
 for (const [part, { prototype }] of Object.entries(parts)) {
   for (const name of Object.getOwnPropertyNames(prototype)) {
@@ -176,7 +178,7 @@ async function route(request, env, ctx) {
   let actor = null;
   let knowledge = null;
   let settings = [];
-  let redactions = [];
+  let redactions = {};
   let instructions = "";
   let zeroRetention = false;
   let others = [];

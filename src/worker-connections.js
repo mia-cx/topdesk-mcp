@@ -119,6 +119,9 @@ export const instructionsKey = host => instructionsPrefix + host;
 const redactionsPrefix = "redactions:";
 /** Where the rules for data that agents don't get to see are, see `SettingsStore`. */
 export const redactionsKey = host => redactionsPrefix + host;
+const modulesPrefix = "modules:";
+/** Where the modules found in an environment are, see `ModuleFinder`. */
+export const modulesKey = host => modulesPrefix + host;
 const userTokenPrefix = "userToken:";
 const userTokenKey = (envId, userId) => userTokenPrefix + envId + ":" + userId;
 const apiTokenPrefix = "apiToken:";
@@ -245,7 +248,7 @@ export class TopdeskConnectionStore {
   /** Deletes the custom settings, redactions and instructions of environments that have no sign-in method left, so aren't there anymore. */
   async #deleteUnusedSettings(storage) {
     const hosts = [...(await storage.list({ prefix: "env:" })).values()].map(hostOf);
-    for (const prefix of [settingsPrefix, redactionsPrefix, instructionsPrefix]) {
+    for (const prefix of [settingsPrefix, redactionsPrefix, modulesPrefix, instructionsPrefix]) {
       const keys = [...(await storage.list({ prefix })).keys()];
       await this.#deleteKeys(storage, keys.filter(key => !hosts.includes(key.slice(prefix.length))));
     }
@@ -357,7 +360,7 @@ export class TopdeskConnectionStore {
     const records = await this.#methods();
     const knowledge = scopes.includes(knowledgeScope)
       ? records.find(other => other.knowledge && other.url === url)?.knowledge ?? null : null;
-    const [settings = [], redactions = [], instructions = ""] = await Promise.all(
+    const [settings = [], redactions = {}, instructions = ""] = await Promise.all(
       [settingsKey, redactionsKey, instructionsKey].map(key => this.ctx.storage.get(key(hostOf(record)))));
     const name = uniqueName(record, records);
     return { envId, name, label: connectionLabel(record, name), url, mode, id, secret, version, scopes, knowledge, settings, redactions, instructions, zeroRetention: this.retention.on };
