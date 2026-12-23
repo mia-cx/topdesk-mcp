@@ -28,11 +28,11 @@ function decodeEntity(entity, decimal, hex, name) {
 const entity = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});/iy;
 const readablePiece = /<(?<tag>[a-z/!][^<>]*)>|(?<entity>&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});)|(?<space>\s+)|(?<special>\p{Cf}|\p{Pd})|[^<&\s\p{Cf}\p{Pd}]+|[<&]/giu;
 /**
- * A character as people read it after `before`, where any dash or space will do. Nothing for soft hyphens,
- * direction marks and the like. A dash after a letter separates words, and as a hyphen it would join them.
+ * A character as people read it between `before` and `after`, where any dash or space will do. Nothing for soft
+ * hyphens, direction marks and the like. Only a long dash between two words stays, because a hyphen would join them.
  */
-const asRead = (character, before) => character.replace(/\p{Cf}/gu, "").replace(/\s/g, " ")
-  .replace(/\p{Pd}/gu, dash => /\p{L}/u.test(before) ? dash : "-");
+const asRead = (character, before, after) => character.replace(/\p{Cf}/gu, "").replace(/\s/g, " ")
+  .replace(/\p{Pd}/gu, dash => /[\u2014\u2015]/.test(dash) && [before, after].every(other => /\p{L}/u.test(other)) ? dash : "-");
 const [newline, space] = ["\n", " "].map(character => character.charCodeAt(0));
 
 /**
@@ -54,7 +54,7 @@ export function readable(html) {
       if (blockTag.test(groups.tag)) add(newline, index);
     } else if (groups.space) add(space, index);
     else if (groups.entity || groups.special) {
-      const decoded = asRead(groups.special ?? decodedEntity(piece), String.fromCharCode(codes[length - 1] ?? space));
+      const decoded = asRead(groups.special ?? decodedEntity(piece), String.fromCharCode(codes[length - 1] ?? space), html[index + piece.length] ?? "");
       for (let at = 0; at < decoded.length; at++) add(decoded.charCodeAt(at), index);
     } else for (let at = 0; at < piece.length; at++) add(piece.charCodeAt(at), index + at);
   }

@@ -59,7 +59,8 @@ test("text is hidden wherever it is, without taking other text along", async () 
     // A link in the middle stays whole.
     ["123 <a href='/x'> 456</a> 782", "[redacted]<a href='/x'> </a>"]
   ]) assert.equal(await hidden(texts("bsn"), text), expected ?? text);
-  assert.equal(await hidden(texts("email"), "Contact\u2014jan-piet@example.com of Contact&ndash;bo@example.com"), "Contact\u2014[redacted] of Contact&ndash;[redacted]");
+  assert.equal(await hidden(texts("email"), "Contact\u2014jan-piet@example.com, jan\u2011piet@example.com"), "Contact\u2014[redacted], [redacted]");
+  assert.equal(await hidden(texts("date"), "3\u2011mei\u20111980, 3\u2013mei\u20131980 en 3&mdash;mei&mdash;1980"), "[redacted], [redacted] en [redacted]");
   assert.equal(await hidden(texts("phone"), "\u202a+31\u00a06\u00a012345678\u202c"), "\u202a[redacted]\u202c");
   assert.equal(await hidden({ patterns: ["3456"], texts: ["bsn"] }, "123456782 of 3456"), "[redacted] of [redacted]");
   assert.equal((await answer(texts("email"), null, {}, { link: "/x?query=email==a@example.com" })).headers.link, "/x?query=email==[redacted]");
