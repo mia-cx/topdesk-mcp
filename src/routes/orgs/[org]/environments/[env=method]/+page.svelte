@@ -32,12 +32,8 @@
   );
   let url = $derived(fields?.url ?? environment?.url ?? "");
   let id = $derived(fields?.id ?? data.method?.id ?? "");
-  // A saved secret only works for the URL, mode and ID it was entered with.
-  let saved = $derived(
-    data.method?.mode === mode &&
-      data.method.url === url.trim().replace(/\/$/, "") &&
-      data.method.id === id.trim(),
-  );
+  // The other kinds of sign-in method have a secret of their own.
+  let saved = $derived(data.method?.mode === mode);
   // Each mode has its own scopes. A mode picked just now starts with reading only.
   let scopes: string[] = $derived(
     fields?.mode === mode
@@ -207,6 +203,11 @@
               id="env-id"
               name="id"
               bind:value={id}
+              autocapitalize="none"
+              spellcheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
               maxlength={1024}
               required
             />
@@ -220,6 +221,7 @@
               autocomplete="new-password"
               data-1p-ignore
               data-lpignore="true"
+              data-bwignore
               maxlength={1024}
               placeholder={saved ? "Leave empty to keep the saved one" : null}
               aria-describedby={data.method ? "env-secret-note" : null}

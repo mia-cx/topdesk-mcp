@@ -188,9 +188,8 @@ export class TopdeskConnectionStore {
 
   /**
    * Creates or changes a sign-in method. `config.everyone` sets the default access of a new one. Without
-   * `config.secret` it keeps the saved secret, version and header token, so nobody is signed out. A saved
-   * secret only works for the URL, mode and ID it was entered with, which also keeps it from being sent to
-   * another tenant. Semantic search stays on as long as the method is shared, has its scope and keeps its
+   * `config.secret` it keeps the saved secret, version and header token, so no client is signed out, also when
+   * the ID changes. There's no saved secret for another mode, and it's never sent to another tenant. Semantic search stays on as long as the method is shared, has its scope and keeps its
    * URL; `knowledgeOff` says it was turned off. An environment has one user-delegated method at most.
    */
   async saveMethod(envId, config) {
@@ -216,13 +215,11 @@ export class TopdeskConnectionStore {
       const kept = { knowledge: keepsKnowledge ? previous.knowledge : undefined };
       const saved = { envId: id, token, knowledge: previous?.knowledge, knowledgeOff: Boolean(previous?.knowledge && !keepsKnowledge) };
       const sameAccount = previous && ["url", "id", "mode"].every(key => previous[key] === config[key]);
+      if (!secret && moved) return { error: "secret" };
+      if (previous && !sameAccount) await this.#deleteUserTokens(storage, owner => owner.startsWith(id + ":"));
       if (!secret) {
-        if (!sameAccount) return { error: "secret" };
-        await storage.put(envKey(id), { ...previous, ...kept, name: config.name, scopes: config.scopes });
+        await storage.put(envKey(id), { ...previous, ...kept, name: config.name, id: config.id, scopes: config.scopes });
         return saved;
-      }
-      if (previous && !sameAccount) {
-        await this.#deleteUserTokens(storage, owner => owner.startsWith(id + ":"));
       }
       await storage.put(envKey(id), {
         envId: id, name: config.name, url: config.url, mode: config.mode, id: config.id, scopes: config.scopes,

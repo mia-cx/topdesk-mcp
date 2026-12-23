@@ -240,7 +240,7 @@
                               <DropdownMenu.Item
                                 onSelect={() => tokenDialog.show(environment)}
                               >
-                                Replace API token
+                                Change API token
                               </DropdownMenu.Item>
                             {/if}
                             <DropdownMenu.Item class="w-full">

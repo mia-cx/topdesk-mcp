@@ -150,6 +150,22 @@ test("a member keeps control of their API token while the environment changes ar
   assert.doesNotMatch((await page(org, bo)).html, /User-delegated/);
 });
 
+test("an empty token in the form is the saved one, and only for the member it belongs to", async t => {
+  const { ada, bo, org, post, page, envId, valid, client, saveToken } = await delegated(t);
+  const calls = await client(bo, "bo");
+  assert.equal((await saveToken("bo", "")).status, 400);
+  await saveToken("bo", "bo-token");
+  assert.match((await page(org, bo)).html, /loginName:"bo"/);
+  // The login name was wrong or changed in TOPdesk.
+  valid.set(basic("bo.new", "bo-token"), { id: "1" });
+  assert.equal((await saveToken("bo.new", "")).status, 303);
+  valid.delete(basic("bo", "bo-token"));
+  assert.equal((await calls("list_changes")).status, 200);
+  assert.equal((await saveToken("someone", "")).status, 400);
+  assert.equal((await post(org + "?/saveToken", ada, { envId, url: "https://acme.topdesk.net", loginName: "bo.new", token: "" })).status, 400);
+  assert.doesNotMatch((await page(org, ada)).html + (await page(org, bo)).html, /bo-token/);
+});
+
 test("a personal API token goes with the member, and with the tenant and client ID it was added for", async t => {
   const { ada, bo, org, membership, workos, post, saveToken, hasToken, saveEnvironment } = await delegated(t);
   const original = { url: "https://acme.topdesk.net", id: "app", secret: "secret" };
