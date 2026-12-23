@@ -16,6 +16,8 @@ type RecordType = {
   groups: {
     label: string;
     main: boolean;
+    /** The field that hides all of them, when they're a part of the record. */
+    whole: string | null;
     fields: { field: string; label: string }[];
   }[];
   /** The custom fields, five of each kind per tab. */
@@ -50,7 +52,7 @@ export const load: PageServerLoad = async (event) => {
       ...assetFields,
     ];
     record.groups = fields.length
-      ? [{ label: "Fields", main: true, fields }]
+      ? [{ label: "Fields", main: true, whole: null, fields }]
       : [];
   }
   return {

@@ -44,20 +44,27 @@ export function typeOf(operation) {
 }
 
 const spelling = { id: "ID", sla: "SLA", ssd: "SSP", ssp: "SSP", vat: "VAT", api: "API", tas: "TAS", email: "e-mail", budgetholder: "budget holder", a: "A", b: "B" };
+// In a record these are only links. The requests of a ticket have an answer of their own.
+const links = { requests: "Link to the requests", attachments: "Link to the attachments" };
 /** A name as TOPdesk's API has it, in words: `briefDescription` is "Brief description". */
-const inWords = path => capital(path.flatMap(name => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[ _]/))
+const inWords = path => links[path.join(".")] ?? capital(path.flatMap(name => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[ _]/))
   .map(word => spelling[word.toLowerCase()] ?? word.toLowerCase()).join(" ").replace(/\bsur name/, "surname").replace(/\bdynamic name/, "full name"));
 
 const custom = /^optionalFields(?:Tab)?([12])$/;
 const customKinds = { text: "Text", memo: "Long text", number: "Number", date: "Date", boolean: "Yes or no", searchlist: "Choice list" };
-// Links and what agents need to work with a record.
-const skipped = /^(id|unid|_.*|@.*|attachments|requests|externalLinks|link|href|self)$/i;
+// What TOPdesk adds to an answer, such as the link to the next page.
+const skipped = /^(_.*|@.*)$/;
+// These say little by themselves, so a part of a record with only a name next to them is one field.
+const technical = /^(id|unid|attachments|requests|externalLinks|link|href|self)$/i;
 const personal = /^(email|telephone|(phone|mobile|mobilePhone|fax)(number)?|(sur|first|birth|dynamic|login|tasLogin|networkLogin|mainframeLogin)name|(first)?initials|prefixes|gender|employeeNumber|exchangeAccount|identification(type|number)|numberPlate|carPark)$/i;
 const people = /^(caller|requester|host|visitor|person|persons|visitors|reservedForOther|manager)$/;
 /** Whether a field has a person's name or contact details. `above` is the field it's in. */
 export const isPersonal = (name, above) => personal.test(name) || (name === "name" && people.test(above));
+// For whoever serves several organisations, the caller's branch is the customer.
+const customer = "callerBranch";
 const kindLabels = { text: "Text", date: "Dates", number: "Numbers", boolean: "Yes or no", choice: "Choices", other: "Other" };
 const personalLabel = "Names and contact details";
+const technicalLabel = "IDs and links";
 
 /** The fields of two answers with the same record. One for requesters, for example, leaves some out. */
 function merged(first, second) {
@@ -86,18 +93,19 @@ export function answersWith(operation, field) {
 }
 
 /**
- * The fields of a type of record, as `groups`, each `{ label, main, fields }` with a field as `{ field, label }`, and
- * the custom ones as `tabs`. The `main` groups are what admins look for first. Names and contact details are the first group, because those are hidden most.
+ * The fields of a type of record, as `groups`, each `{ label, main, whole, fields }` with a field as `{ field, label }`,
+ * and the custom ones as `tabs`. A group for a part of the record, such as the caller, has that part's own field as
+ * `whole`, which hides all of it. The `main` groups are what admins look for first, and start with people.
  */
 function describe(type) {
   // A list can have fields that a single record leaves out.
   const reads = new RegExp("^GET /" + under(collections[type]) + "(?:/(?:id/)?\\{\\w+\\})?$");
   const found = operations.filter(operation => reads.test(operation)).map(answered).reduce(merged, {});
-  const groups = new Map(Object.values({ personal: personalLabel, ...kindLabels }).map(label => [label, []]));
+  const groups = new Map(Object.values({ personal: personalLabel, ...kindLabels }).map(label => [label, { fields: [] }]));
   const tabs = [];
   const add = (label, path, name = path) => {
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label).push({ field: path.join("."), label: inWords(name) });
+    if (!groups.has(label)) groups.set(label, { fields: [] });
+    groups.get(label).fields.push({ field: path.join("."), label: inWords(name) });
   };
   const visit = (fields, above) => {
     for (const [name, { kind, fields: parts }] of Object.entries(fields)) {
@@ -108,28 +116,36 @@ function describe(type) {
         const kinds = Object.keys(customKinds).filter(kind => Object.hasOwn(parts ?? {}, kind + 1));
         tabs.push({ field: name, label: "Optional fields " + tab[1], kinds: kinds.map(kind => ({ kind, label: customKinds[kind] })) });
       // Something in a part of a record is hidden as a whole, except the texts of a knowledge item.
-      } else if ((!above.length || name === "content") && Object.keys(parts ?? {}).filter(part => !skipped.test(part)).length > 1) visit(parts, path);
-      else if (isPersonal(name, above.at(-1))) add(personalLabel, path);
-      else if (above.length) add(inWords(above), path, [name]);
+      } else if ((!above.length || name === "content") && Object.keys(parts ?? {}).filter(part => !skipped.test(part) && !technical.test(part)).length > 1) {
+        groups.set(inWords(path), { whole: path.join("."), person: people.test(name) || name === customer, fields: [] });
+        visit(parts, path);
+      } else if (above.length) add(inWords(above), path, [name]);
+      else if (isPersonal(name)) add(personalLabel, path);
+      else if (technical.test(name)) add(technicalLabel, path);
       else add(kindLabels[parts ? "choice" : kind], path);
     }
   };
   visit(found, []);
-  return { groups: Array.from(groups, ([label, fields]) => ({ label, main: [personalLabel, kindLabels.text].includes(label), fields })).filter(({ fields }) => fields.length), tabs };
+  const described = Array.from(groups, ([label, { whole = null, person = false, fields }]) => ({
+    label, whole, person, main: person || [personalLabel, kindLabels.text].includes(label),
+    fields: fields.sort((first, second) => first.label.endsWith("ID") - second.label.endsWith("ID"))
+  }))
+    .filter(({ fields }) => fields.length).sort((first, second) => second.person - first.person || (first.label === technicalLabel) - (second.label === technicalLabel));
+  return { groups: described.map(({ person, ...group }) => group), tabs };
 }
 
 /** Per type of record, what `describe` says. An asset's fields are up to each TOPdesk. */
 export const recordFields = Object.fromEntries(Object.keys(collections).map(type => [type, type === "asset" ? { groups: [], tabs: [] } : describe(type)]));
 
 const known = Object.fromEntries(Object.entries(recordFields).map(([type, { groups, tabs }]) => [type, new Set([
-  ...groups.flatMap(({ fields }) => fields.map(({ field }) => field)),
-  ...tabs.flatMap(({ field, kinds }) => kinds.flatMap(({ kind }) => [1, 2, 3, 4, 5].map(number => field + "." + kind + number)))
+  ...groups.flatMap(({ whole, fields }) => [...(whole ? [whole] : []), ...fields.map(({ field }) => field)]),
+  ...tabs.flatMap(({ field, kinds }) => [field, ...kinds.flatMap(({ kind }) => [1, 2, 3, 4, 5].map(number => field + "." + kind + number))])
 ])]));
 
 /** What people see for a field when its group isn't next to it. */
 export function fieldLabel(field) {
-  const [, tab, kind, number] = /^optionalFields(?:Tab)?([12])\.([a-z]+)(\d)$/.exec(field) ?? [];
-  return tab ? "Optional fields " + tab + ", " + customKinds[kind].toLowerCase() + " " + number : inWords(field.split("."));
+  const [, tab, kind, number] = /^optionalFields(?:Tab)?([12])(?:\.([a-z]+)(\d))?$/.exec(field) ?? [];
+  return tab ? "Optional fields " + tab + (kind ? ", " + customKinds[kind].toLowerCase() + " " + number : "") : inWords(field.split("."));
 }
 
 /** Whether a type of record can have this field. Any name could be a field of an asset. */
