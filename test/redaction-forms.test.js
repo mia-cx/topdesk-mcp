@@ -32,7 +32,8 @@ test("names, births, employee numbers and signatures are hidden where forms and 
       ["Contact: jan <jan@example.com>\nKind regards\nJane Doe\nCTO", "Contact: jan <jan@example.com>\nKind regards\n[redacted]"],
       ["Bedankt!\nDe printer op kamer 3 doet het weer.", null], ["Cheers for getting back to me.\nPlease reopen this.", null], ["Regards\nJane\n\nFrom: Jo\nMore  text", "Regards\n[redacted]\n\nFrom: Jo\nMore  text"], ["Doe hem de groeten van Jan", null],
       // LG is a brand too, and short for "Liebe Gr\u00fc\u00dfe".
-      ["LG: monitor keeps flickering\nPlease send a technician", null], ["LG Monitor 27\nkapot", null], ["Cheers \u2014 the printer still jams.\nJo", null], ["LG,\nAnna Mann\nBerlin", "LG,\n[redacted]"], ["Cheers, Jo", "Cheers, [redacted]"],
+      ["LG: monitor keeps flickering\nPlease send a technician", null], ["LG Monitor 27\nkapot", null], ["Cheers \u2014 the printer still jams.\nJo", null], ["LG,\nAnna Mann\nBerlin", "LG,\n[redacted]"], ["Cheers, Jo", "Cheers, [redacted]"], ["Cheers Jo\nIT", "Cheers [redacted]"], ["Cheers,\njane doe\nIT", "Cheers,\n[redacted]"],
+      ["Kind regards: jane doe | IT Support", "Kind regards: [redacted]"], ["LG\nmonitor kapot", null],
       ["Groeten: de printer op kamer 3 is stuk", null]
     ]
   };

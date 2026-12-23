@@ -146,10 +146,14 @@ const boundary = new RegExp("^[ \\t]*(?:>|[-_=]{5,}|(?:van|from|von|de|verzonden
 const maxSignatureLines = 25;
 const maxSignatureLine = 200;
 // What can come behind a closing on the same line: a name, or after a comma anything short. "Cheers for helping" is a sentence.
-const closingName = new RegExp("^(?:" + fullName + "\\b.{0,40}|(?!(?:aan|van|voor|uit|for|from|to|at|and|en|die|der|an|aus|pour|de|a|the)\\b)[\\p{L}.'\u2019-]+(?: (?:" + particle + " ){0,3}[\\p{L}.'\u2019-]+)?)$", "u");
+// One or two words, which people often write without capitals here.
+const shortName = "(?!(?:aan|van|voor|uit|for|from|to|at|and|en|die|der|an|aus|pour|de|a|the)\\b)[\\p{L}.'\u2019-]+(?: (?:" + particle + " ){0,3}[\\p{L}.'\u2019-]+)?(?: ?[|,/(].{0,50})?";
+const closingName = new RegExp("^(?:" + fullName + "\\b.{0,40}|" + shortName + ")$", "u");
+const onlyShortName = new RegExp("^" + shortName + "$", "u");
 const onlyName = new RegExp("^[ \\t]*" + fullName + "[ \\t]*$", "u");
-// These are also a brand, or the start of a sentence, so then only a name counts.
+// These are also a brand, or the start of a sentence, so then only a name counts. A brand can have one behind it too.
 const ambiguous = /^\s*(?:lg|vg|cheers)\b/i;
+const brand = /^\s*[lv]g\b/i;
 const maxClosingRest = 60;
 
 /** Finds signatures: everything below a closing such as "Kind regards", up to the next message. The closing stays. */
@@ -172,7 +176,7 @@ export function* signatures(text) {
     const rest = said === undefined ? "" : text.slice(from, lines[index][1]).trim();
     const comma = /[,.!]\s*$/.test(said ?? "");
     const unclear = said === undefined || ambiguous.test(said);
-    if (rest.length > maxClosingRest || (rest && (unclear ? !comma || !onlyName.test(rest) : !comma && !closingName.test(rest)))) continue;
+    if (rest.length > maxClosingRest || (rest && (unclear ? !onlyName.test(rest) || (!comma && (brand.test(said) || /[:\p{Pd}]\s*$/u.test(said))) : !comma && !closingName.test(rest)))) continue;
     let last = index;
     let count = 0;
     // HTML can have several empty lines between two others, so those don't count.
@@ -184,7 +188,10 @@ export function* signatures(text) {
         if (said === undefined && last > index) break;
         continue;
       }
-      if (unclear && !rest && last === index && !onlyName.test(text.slice(...lines[below]))) break;
+      // Below a comma or a thank you a name can be without capitals.
+      const written = text.slice(...lines[below]).trim();
+      const isName = onlyName.test(written) || ((comma || said === undefined) && onlyShortName.test(written));
+      if (unclear && !rest && last === index && !isName) break;
       last = below;
       count++;
     }
