@@ -404,6 +404,7 @@ export async function startTopdeskConnect(env, userId, orgId, envId, origin, app
     orgId,
     envId,
     version: credentials.version,
+    clientId: credentials.id,
     approving,
     state,
     codeVerifier,
@@ -477,7 +478,7 @@ export async function handleOAuthCallback(request, env, url) {
   const member = await checking;
   if (!member) return fail(member === null ? "WorkOS membership check failed" : "not a member of the organisation");
   // Saving checks the version again, so credentials changed mid-exchange discard this session.
-  const saved = await store.saveUserToken(flow.envId, session.user, flow.version, {
+  const saved = await store.saveUserToken(flow.envId, session.user, { version: flow.version, id: flow.clientId }, {
     sessionId: randomToken(),
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,

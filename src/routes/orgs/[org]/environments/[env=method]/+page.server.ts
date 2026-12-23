@@ -160,6 +160,7 @@ export const actions = {
       scopes,
       everyone: fields.everyone,
       secret,
+      shownId: text("shownId"),
     });
     if (result.error === "duplicate")
       return refuse(
@@ -170,6 +171,11 @@ export const actions = {
       return refuse(
         409,
         "This environment already has a user-delegated integration.",
+      );
+    if (result.error === "stale")
+      return refuse(
+        409,
+        "Somebody changed the login name or client ID after you opened this page. Check it and save again.",
       );
     if (result.error === "secret")
       return refuse(

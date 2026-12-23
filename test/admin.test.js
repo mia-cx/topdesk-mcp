@@ -141,10 +141,13 @@ test("anyone can run organisations with members, roles and shared environments",
   for (const change of [{ url: "https://other.topdesk.net" }, { mode: "account" }]) {
     assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, ...change })), 400);
   }
-  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, id: "other-client" })), 303);
+  assert.match((await page(envPath, ada)).html, /name="shownId" value="app-client"/);
+  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, id: "other-client", shownId: "app-client" })), 303);
+  // A form from before that doesn't undo it.
+  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, shownId: "app-client" })), 409);
   assert.equal((await mcp(token)).isError, false);
   assert.ok(topdesk.some(([, , credentials]) => credentials === "client_credentials other-client:app-secret"));
-  assert.equal(await status(post(envPath + "?/save", ada, renamed)), 303);
+  assert.equal(await status(post(envPath + "?/save", ada, { ...renamed, shownId: "other-client" })), 303);
   assert.equal(await status(post(acme + "/environments/new?/save", ada, { ...renamed, name: "No secret" })), 400);
 
   // An admin turns scopes on and off for connected clients, using the names of the environment's mode.

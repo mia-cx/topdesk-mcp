@@ -197,6 +197,9 @@
               />
             </div>
           {/if}
+          {#if data.method}
+            <input type="hidden" name="shownId" value={data.method.id} />
+          {/if}
           <div class="grid gap-2">
             <Label for="env-id">{selected.id}</Label>
             <Input

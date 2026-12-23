@@ -189,7 +189,8 @@ export class TopdeskConnectionStore {
   /**
    * Creates or changes a sign-in method. `config.everyone` sets the default access of a new one. Without
    * `config.secret` it keeps the saved secret, version and header token, so no client is signed out, also when
-   * the ID changes. There's no saved secret for another mode, and it's never sent to another tenant. Semantic search stays on as long as the method is shared, has its scope and keeps its
+   * the ID changes. For that, `config.shownId` is the ID the admin saw, so that an old form doesn't undo a
+   * later change. There's no saved secret for another mode, and it's never sent to another tenant. Semantic search stays on as long as the method is shared, has its scope and keeps its
    * URL; `knowledgeOff` says it was turned off. An environment has one user-delegated method at most.
    */
   async saveMethod(envId, config) {
@@ -216,6 +217,7 @@ export class TopdeskConnectionStore {
       const saved = { envId: id, token, knowledge: previous?.knowledge, knowledgeOff: Boolean(previous?.knowledge && !keepsKnowledge) };
       const sameAccount = previous && ["url", "id", "mode"].every(key => previous[key] === config[key]);
       if (!secret && moved) return { error: "secret" };
+      if (!secret && previous.id !== config.id && previous.id !== config.shownId) return { error: "stale" };
       if (previous && !sameAccount) await this.#deleteUserTokens(storage, owner => owner.startsWith(id + ":"));
       if (!secret) {
         await storage.put(envKey(id), { ...previous, ...kept, name: config.name, id: config.id, scopes: config.scopes });
@@ -372,10 +374,10 @@ export class TopdeskConnectionStore {
     return this.credentials(envId);
   }
 
-  /** Saves a member's TOPdesk session if the environment still has the credentials it was obtained with. */
-  async saveUserToken(envId, userId, expectedVersion, tokenData) {
+  /** Saves a member's TOPdesk session if the method still has the `version` and client `id` it was obtained with. */
+  async saveUserToken(envId, userId, { version, id }, tokenData) {
     const record = await this.ctx.storage.get(envKey(envId));
-    if (record?.mode !== "delegated" || record.version !== expectedVersion || record.url !== tokenData.tenantUrl ||
+    if (record?.mode !== "delegated" || record.version !== version || record.id !== id || record.url !== tokenData.tenantUrl ||
       typeof tokenData.sessionId !== "string") return false;
     const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, userTokenKey(envId, userId), tokenData);
     await this.ctx.storage.put(userTokenKey(envId, userId), {
@@ -432,17 +434,17 @@ export class TopdeskConnectionStore {
 
   /**
    * Saves a member's personal API token, `{ loginName, token, tenantUrl }`, if the environment still has
-   * the `version` it had when the token was checked, the member wasn't removed since `checkedAt`, and a
+   * the `version` and client `id` it had when the token was checked, the member wasn't removed since `checkedAt`, and a
    * token they were `replacing` wasn't removed in the meantime. Returns "added", "replaced" or null.
    */
-  async saveApiToken(envId, userId, { version, checkedAt, replacing }, apiToken) {
+  async saveApiToken(envId, userId, { version, id, checkedAt, replacing }, apiToken) {
     const key = apiTokenKey(envId, userId);
     const sealed = await seal(this.env.TOPDESK_STORAGE_PASSWORD, key, apiToken);
     return this.ctx.storage.transaction(async storage => {
       const [record, revokedAt, existing] = await Promise.all([
         storage.get(envKey(envId)), storage.get("revoked:" + userId), storage.get(key)
       ]);
-      if (record?.mode !== "delegated" || record.version !== version || record.url !== apiToken.tenantUrl ||
+      if (record?.mode !== "delegated" || record.version !== version || record.id !== id || record.url !== apiToken.tenantUrl ||
         checkedAt <= (revokedAt ?? 0) || (replacing && !existing)) return null;
       await storage.put(key, { tenantUrl: apiToken.tenantUrl, sealed });
       return existing ? "replaced" : "added";

@@ -24,6 +24,8 @@ import type { Actions, PageServerLoad } from "./$types";
 /** A sign-in method as one member sees it. */
 type OwnMethod = {
   envId: string;
+  /** Its client ID. */
+  id: string;
   label: string;
   url: string;
   host: string;
@@ -189,7 +191,7 @@ export const actions = {
       return fail(404, {
         message: "This environment doesn't use personal API tokens anymore.",
       });
-    const { envId, url, version, host } = environment;
+    const { envId, id, url, version, host } = environment;
     // Never send a token to another tenant than the form named.
     if (field("url") !== url)
       return fail(409, {
@@ -209,7 +211,7 @@ export const actions = {
     const saved = await store.saveApiToken(
       envId,
       user,
-      { version, checkedAt, replacing },
+      { version, id, checkedAt, replacing },
       { loginName, token, tenantUrl: url },
     );
     if (!saved)
