@@ -51,7 +51,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
       ["(020) 123 45 67, 0318 - 123456, 06.12.34.56.78, +31 (0)6 12345678", "[redacted], [redacted], [redacted], [redacted]"],
       ["I 2612 001 op 01-02-2026 10:30, 06-12-2026 10:30", null]
     ],
-    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111 1111 1111 1111 123", "[redacted] 123"], ["/id/3fa85f64-4111-1111-1111-111111111111, unid=a4111111111111111b3fa85f64571745", null], ["VISA4111111111111111", "VISA[redacted]"], ["Kassa 1234 4111 1111 1111 1111", "Kassa 1234 [redacted]"], ["4111111111111112, IMEI 356938035643809", null]],
+    card: [["4111 1111 1111 1111 12/28, 378282246310005", "[redacted] 12/28, [redacted]"], ["4111 1111 1111 1111 123", "[redacted] 123"], ["/id/3fa85f64-4111-1111-1111-111111111111, unid=a4111111111111111b3fa85f64571745", null], ["VISA4111111111111111", "VISA[redacted]"], ["Kassa 1234 4111 1111 1111 1111", "Kassa 1234 [redacted]"], ["Ref 4008 4111 1111 1111 1111", "Ref [redacted]"], ["4111111111111112, IMEI 356938035643809", null]],
     address: [
       ["Dorpsstraat 12a, 1234 AB Utrecht, 1234AB 56 en 3 mei", "Dorpsstraat [redacted] Utrecht, [redacted] en 3 mei"], ["12, 1234ab en 1234AB 10:30", "[redacted] en [redacted] 10:30"], ["1024 MB in 2026 en 2025 SS, 4 1024mb", null]
     ],

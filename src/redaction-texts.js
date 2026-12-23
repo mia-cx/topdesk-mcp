@@ -85,12 +85,11 @@ function* cards(text) {
   let from = 0;
   for (let found; cardPattern.lastIndex = from, found = cardPattern.exec(text);) {
     const { index, 0: { length }, groups: { card } } = found;
-    from = index + length;
+    // Another number in front of the card can look like its first digits, so the next one can start inside this one.
+    from = index + (card ? 1 : length);
     if (!card) continue;
     const number = [card, card.replace(/[ -]\d{3}$/, "")].find(isCard);
-    // Another number in front of the card can look like its first digits.
-    from = number ? index + number.length : index + 1;
-    if (number) yield [index, from];
+    if (number) yield [index, index + number.length];
   }
 }
 
