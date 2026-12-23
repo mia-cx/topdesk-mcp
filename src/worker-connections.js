@@ -122,6 +122,9 @@ export const redactionsKey = host => redactionsPrefix + host;
 const modulesPrefix = "modules:";
 /** Where the modules found in an environment are, see `ModuleFinder`. */
 export const modulesKey = host => modulesPrefix + host;
+const fieldNamesPrefix = "fieldNames:";
+/** Where the names of an environment's optional fields are, see `FieldNames`. */
+export const fieldNamesKey = host => fieldNamesPrefix + host;
 const userTokenPrefix = "userToken:";
 const userTokenKey = (envId, userId) => userTokenPrefix + envId + ":" + userId;
 const apiTokenPrefix = "apiToken:";
@@ -247,7 +250,7 @@ export class TopdeskConnectionStore {
   /** Deletes the custom settings, redactions and instructions of environments that have no sign-in method left, so aren't there anymore. */
   async #deleteUnusedSettings(storage) {
     const hosts = [...(await storage.list({ prefix: "env:" })).values()].map(hostOf);
-    for (const prefix of [settingsPrefix, redactionsPrefix, modulesPrefix, instructionsPrefix]) {
+    for (const prefix of [settingsPrefix, redactionsPrefix, modulesPrefix, fieldNamesPrefix, instructionsPrefix]) {
       const keys = [...(await storage.list({ prefix })).keys()];
       await this.#deleteKeys(storage, keys.filter(key => !hosts.includes(key.slice(prefix.length))));
     }

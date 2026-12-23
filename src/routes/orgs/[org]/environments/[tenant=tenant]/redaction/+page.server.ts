@@ -6,6 +6,7 @@ import {
   hidingDetail,
   signedIn,
   type FoundModules,
+  type OptionalField,
   type Redactions,
 } from "$lib/server/dashboard";
 import { orgStore } from "../../../../../../worker-connections.js";
@@ -35,8 +36,27 @@ export const load: PageServerLoad = async (event) => {
     kinds,
     modules,
   } = redactions;
+  // Only what's hidden shows here, so only those records need the names of their optional fields.
+  const named = await Promise.all(
+    modules
+      .flatMap(({ records }) => records)
+      .filter(({ hidden }) =>
+        hidden.some(({ field }) => field.startsWith("optionalFields")),
+      )
+      .map(async ({ type }) => {
+        const fields: OptionalField[] = await store.fieldNames(
+          tenant,
+          type,
+          user,
+        );
+        return [type, fields] as const;
+      }),
+  );
   const labels = new Map(
-    found.assetFields.map(({ field, label }) => [field, label]),
+    [["asset", found.assetFields] as const, ...named].flatMap(
+      ([type, fields]) =>
+        fields.map(({ field, label }) => [type + " " + field, label]),
+    ),
   );
   // What's hidden already stays in sight, also when TOPdesk doesn't answer for it anymore.
   const shown = ({ type, hidden }: { type: string; hidden: unknown[] }) =>
@@ -57,7 +77,9 @@ export const load: PageServerLoad = async (event) => {
         records: records.filter(shown).map(({ type, label, hidden }) => ({
           type,
           label,
-          hidden: hidden.map(({ field, label }) => labels.get(field) ?? label),
+          hidden: hidden.map(
+            ({ field, label }) => labels.get(type + " " + field) ?? label,
+          ),
         })),
       }))
       .filter(({ records }) => records.length),

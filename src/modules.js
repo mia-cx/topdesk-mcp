@@ -1,14 +1,12 @@
-import { lookup } from "./catalog.js";
-import { createClient } from "./client.js";
+import { environmentReader, methodsAt } from "./environment-reader.js";
 import { Fault } from "./fault.js";
+import { cleanName } from "./field-names.js";
 import { modules } from "./record-fields.js";
-import { connectionAccess } from "./scopes.js";
-import { clientConfig, isShared, modulesKey } from "./worker-connections.js";
+import { modulesKey } from "./worker-connections.js";
 
 const freshMs = 24 * 3600_000;
 const patienceMs = 5000;
 const probes = Object.assign({}, ...modules.map(({ records }) => records));
-const allows = (access, { operation }) => access.allows(operation, lookup(operation).family);
 // TOPdesk says per category which fields are used.
 const assetFields = ["asset", "stock", "bulkItem"].map(resourceCategory => ({
   operation: "GET /tas/api/assetmgmt/fields", query: { includeInUse: true, resourceCategory }, headers: { Accept: "application/x.topdesk-am-fields-v2+json" }
@@ -33,8 +31,7 @@ export class ModuleFinder {
    * `{ field, label }`. A user-delegated method is tried as the admin `userId`. What it isn't sure about counts as there.
    */
   async findModules(host, userId) {
-    const methods = (await this.store.listMethods()).filter(method => method.host === host);
-    const version = JSON.stringify(methods.map(({ envId, id, version, scopes }) => [envId, id, version, scopes]));
+    const { methods, version } = await methodsAt(this.store, host);
     const known = await this.ctx.storage.get(modulesKey(host));
     const current = known?.version === version;
     if (current && known.at + freshMs > Date.now()) return known;
@@ -49,51 +46,21 @@ export class ModuleFinder {
   }
 
   async #find(host, methods, version, userId) {
-    const clients = await Promise.all(methods.map(method => this.#client(method, userId)));
+    const reader = await environmentReader(this.store, this.sessions, methods, userId);
     const signal = AbortSignal.timeout(patienceMs);
-    /** Asks with one method after another until TOPdesk answers. Returns that answer, false if it refused all, or null if that's unknown. */
-    const ask = async request => {
-      const able = clients.filter(({ access }) => allows(access, request));
-      let sure = true;
-      for (const { call, shared } of able) {
-        const status = await call?.(request, signal).then(answer => answer.ok ? answer : answer.status, error => {
-          console.warn("Finding modules failed: " + error.message);
-          return null;
-        });
-        if (typeof status === "object" && status) return status;
-        // The admin may not see what a member can. With any other answer, the module may still be there.
-        if (status !== 404 && !(shared && [401, 403].includes(status))) sure = false;
-      }
-      return sure ? false : null;
-    };
+    const ask = request => reader.ask(request, signal);
     const [inventories, answers] = await Promise.all([assetFields, Object.values(probes)].map(requests => Promise.all(requests.map(ask))));
     const used = inventories.flatMap(inventory => inventory?.data?.fields ?? []).filter(({ id, inUse }) => typeof id === "string" && inUse !== false);
+    const named = [...new Map(used.map(field => [field.id, field])).values()].map(({ id, label, displayName, name }) => ({ field: id, label: cleanName(label ?? displayName ?? name ?? "") || id }));
+    const same = ({ label }) => named.filter(other => other.label.toLowerCase() === label.toLowerCase()).length > 1;
     const found = {
       at: Date.now(), version,
       types: Object.keys(probes).filter((type, index) => answers[index] !== false),
-      assetFields: [...new Map(used.map(field => [field.id, field])).values()].map(({ id, label, displayName, name }) => ({ field: id, label: String(label ?? displayName ?? name ?? id) }))
+      assetFields: named.map(({ field, label }) => ({ field, label: same({ label }) ? label + " (" + field + ")" : label }))
         .sort((a, b) => a.label.localeCompare(b.label))
     };
     // Next time the admin may have connected TOPdesk, or TOPdesk may answer.
     if (!answers.includes(null)) await this.ctx.storage.put(modulesKey(host), found);
     return found;
-  }
-
-  /** What a method can do here, with a `call` if it can be tried now. */
-  async #client({ envId, mode }, userId) {
-    const shared = isShared(mode);
-    const credentials = await this.store.credentials(envId);
-    if (!credentials) return { access: { allows: () => false } };
-    const [{ session }, apiToken] = shared ? [{}, null]
-      : await Promise.all([this.sessions.topdeskSession(envId, userId), this.store.getApiToken(envId, userId)]);
-    const config = clientConfig(credentials, { session, apiToken });
-    // Members can have an API token when the admin doesn't.
-    const access = shared ? connectionAccess(config) : connectionAccess({ ...config, TOPDESK_API_KEY: "any" });
-    const own = connectionAccess(config);
-    const client = createClient(config);
-    return { shared, access, call: shared || session ? async (request, signal) => {
-      if (!allows(own, request)) return { ok: false, status: null };
-      return client(request, signal);
-    } : null };
   }
 }

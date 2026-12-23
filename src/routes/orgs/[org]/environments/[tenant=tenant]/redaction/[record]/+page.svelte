@@ -7,6 +7,7 @@
   import { Checkbox } from "$lib/components/ui/checkbox/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import { findFields, searchWords } from "$lib/field-search.js";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -20,8 +21,8 @@
   let chosen: string[] = $derived(form?.fields ?? data.hidden);
   let search = $state("");
 
-  type Field = { field: string; label: string };
-  const numbers = [1, 2, 3, 4, 5];
+  type Field = { field: string; label: string; plain?: string };
+  type Tab = (typeof data.tabs)[number];
   const maxResults = 30;
   const plainGroups = [
     "Names and contact details",
@@ -34,13 +35,25 @@
     "Fields",
     "IDs and links",
   ];
-  // What TOPdesk calls them elsewhere, so that people find them by those names too.
-  const otherNames: Record<string, string> = {
-    caller: "customer client klant aanmelder melder",
-    callerBranch: "customer client klant vestiging",
-    requester: "customer client klant aanvrager",
-    operator: "behandelaar",
-  };
+
+  const fieldsOf = (tab: Tab) => tab.kinds.flatMap(({ fields }) => fields);
+  let optional = $derived(data.tabs.flatMap(fieldsOf));
+  // What TOPdesk says isn't in use is only found by searching, unless it's hidden.
+  const inSight = ({ field, used }: (typeof optional)[number]) =>
+    used !== false || data.hidden.includes(field) || chosen.includes(field);
+  let tabs = $derived(
+    data.tabs
+      .map((tab) => ({
+        ...tab,
+        kinds: tab.kinds
+          .map((kind) => ({ ...kind, fields: kind.fields.filter(inSight) }))
+          .filter(({ fields }) => fields.length),
+      }))
+      .filter(
+        ({ field, kinds }) =>
+          kinds.length || data.hidden.includes(field) || chosen.includes(field),
+      ),
+  );
 
   /** Every field with a name that also says enough outside its group. */
   let all: Field[] = $derived([
@@ -55,27 +68,15 @@
           : group.label + ": " + label.toLowerCase(),
       })),
     ]),
-    ...data.tabs.flatMap((tab) => [
-      { field: tab.field, label: tab.label + ": everything" },
-      ...tab.kinds.flatMap(({ kind, label }) =>
-        numbers.map((number) => ({
-          field: tab.field + "." + kind + number,
-          label: tab.label + ": " + label.toLowerCase() + " " + number,
-        })),
-      ),
-    ]),
+    ...data.tabs.map((tab) => ({
+      field: tab.field,
+      label: tab.label + ": everything",
+    })),
+    ...optional.filter(({ used }) => used !== false),
+    ...optional.filter(({ used }) => used === false),
   ]);
-  let words = $derived(search.toLowerCase().split(/\s+/).filter(Boolean));
-  let results = $derived(
-    all.filter(({ field, label }) =>
-      words.every((word) =>
-        [label, field, otherNames[field.split(".")[0]]]
-          .join(" ")
-          .toLowerCase()
-          .includes(word),
-      ),
-    ),
-  );
+  let words = $derived(searchWords(search));
+  let results = $derived(findFields(all, words));
   // Some asset registers have hundreds of fields, so then only what's hidden is shown until someone searches.
   let long = $derived(data.type === "asset" && all.length > maxResults);
   let listed = $derived(all.filter(({ field }) => chosen.includes(field)));
@@ -113,10 +114,7 @@
     if (!count) return "";
     return count === fields.length ? "All hidden" : count + " hidden";
   }
-  const tabFields = ({ field, kinds }: (typeof data.tabs)[number]) =>
-    kinds.flatMap(({ kind }) =>
-      numbers.map((number) => field + "." + kind + number),
-    );
+  const tabFields = (tab: Tab) => fieldsOf(tab).map(({ field }) => field);
 </script>
 
 {#snippet option({ field, label }: Field)}
@@ -241,13 +239,18 @@
             value={data.groups.slice(0, 1).map(({ label }) => label)}
           >
             {@render groups(main)}
-            {#each data.tabs as tab (tab.field)}
+            {#each tabs as tab (tab.field)}
               <Accordion.Item value={tab.field}>
-                {@render trigger(tab.label, hiddenText(tabFields(tab)))}
+                {@render trigger(
+                  tab.label,
+                  chosen.includes(tab.field)
+                    ? "All hidden"
+                    : hiddenText(tabFields(tab)),
+                )}
                 <Accordion.Content>
                   {@render everything(tabFields(tab), tab.field)}
                   <div class="grid gap-4 sm:gap-3">
-                    {#each tab.kinds as { kind, label } (kind)}
+                    {#each tab.kinds as { kind, label, fields } (kind)}
                       <div
                         role="group"
                         aria-label={label}
@@ -255,10 +258,15 @@
                       >
                         <span class="text-muted-foreground">{label}</span>
                         <div class="flex flex-wrap gap-x-5 gap-y-3">
-                          {#each numbers as number (number)}
+                          {#each fields as field (field.field)}
                             {@render option({
-                              field: tab.field + "." + kind + number,
-                              label: String(number),
+                              field: field.field,
+                              label:
+                                field.used === null
+                                  ? String(field.number)
+                                  : field.name
+                                    ? field.label
+                                    : label + " " + field.number,
                             })}
                           {/each}
                         </div>

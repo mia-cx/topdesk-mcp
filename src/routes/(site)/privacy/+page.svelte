@@ -40,7 +40,8 @@
       IDs or API login names, and the matching secrets. Secrets are encrypted
       before they're stored. Also the instructions your admins write for agents,
       the custom settings they add, with their names, descriptions and fixed
-      values, and what they hide from agents.
+      values, what they hide from agents, and the names your TOPdesk has for its
+      fields.
     </li>
     <li>
       Your TOPdesk sign-in, if you connect your TOPdesk account. The tokens are
