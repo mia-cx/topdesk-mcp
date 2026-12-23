@@ -2,6 +2,7 @@ import { base64url, digest, open, randomToken, seal } from "./sealed.js";
 
 const flowCookie = "__Host-topdesk-flow";
 const sessionCookie = "__Host-topdesk-session";
+export const sessionSeconds = 3600;
 const api = "https://api.workos.com/";
 const workos = api + "user_management/";
 const userId = /^user_[a-z0-9]{1,64}$/i;
@@ -9,11 +10,12 @@ export const orgId = /^org_[a-z0-9]{1,64}$/i;
 const memberships = "user_management/organization_memberships";
 const invitations = "user_management/invitations";
 
-async function workosRequest(env, path, { method = "GET", body, allowMissing = false } = {}) {
+/** Asks WorkOS with the API key, or as one user with their `token`. */
+export async function workosRequest(env, path, { method = "GET", body, allowMissing = false, token = env.WORKOS_API_KEY } = {}) {
   const response = await fetch(api + path, {
     method, redirect: "manual", signal: AbortSignal.timeout(10000),
     headers: {
-      Authorization: "Bearer " + env.WORKOS_API_KEY,
+      Authorization: "Bearer " + token,
       ...(body && { "Content-Type": "application/json" })
     },
     body: body && JSON.stringify(body)
@@ -157,6 +159,15 @@ export async function startSignIn(env, returnTo = "/orgs") {
   return { location: url.href, cookie: await issue(env, flowCookie, { state, verifier, returnTo: safeReturnTo }, 600) };
 }
 
+/** The WorkOS session an access token is for. It comes from WorkOS itself, so its signature needs no check. */
+function sessionId(accessToken) {
+  try {
+    return JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString()).sid ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function finishSignIn(request, env, params) {
   const flow = await read(request, env, flowCookie);
   const cookies = [cookie(flowCookie, "", 0)];
@@ -164,7 +175,7 @@ export async function finishSignIn(request, env, params) {
   if (!flow || params.get("state") !== flow.state || !code || params.has("error")) {
     return { status: 400, cookies };
   }
-  let user;
+  let user, method, sid;
   try {
     const response = await fetch(workos + "authenticate", {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
@@ -175,23 +186,33 @@ export async function finishSignIn(request, env, params) {
       })
     });
     if (!response.ok) return { status: 502, cookies };
-    ({ user } = await response.json());
+    const answer = await response.json();
+    ({ user, authentication_method: method } = answer);
+    sid = sessionId(answer.access_token);
     if (typeof user?.id !== "string" || !userId.test(user.id)) {
       return { status: 403, cookies };
     }
   } catch {
     return { status: 502, cookies };
   }
-  cookies.push(await issue(env, sessionCookie, {
-    user: user.id, email: typeof user.email === "string" ? user.email.toLowerCase() : null
-  }, 3600));
+  cookies.push(await issue(env, sessionCookie, { user: user.id, sid, sso: method === "SSO" }, sessionSeconds));
   const returnTo = flow.returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/orgs";
   return { status: 303, cookies, returnTo, user: user.id };
 }
 
+/** The object that keeps what's known about a user or organisation, see `WorkosCopy`. */
+export const copyOf = (env, id) => env.TOPDESK_CONNECTIONS.getByName("workos:" + id);
+
+/**
+ * Who is signed in: their `user` ID, the `sid` of their WorkOS session and whether they signed in through
+ * their organisation (`sso`). Null when they aren't, or when they ended this session from another one.
+ */
 export async function userSession(request, env) {
   const session = await read(request, env, sessionCookie);
-  return typeof session?.user === "string" && userId.test(session.user) ? session : null;
+  // Cookies from before these sessions had an ID can't be ended from another browser.
+  if (typeof session?.user !== "string" || !userId.test(session.user) || session.sid === undefined) return null;
+  const startedAt = session.expires - sessionSeconds * 1000;
+  return await copyOf(env, session.user).sessionEnded(session.sid, startedAt) ? null : session;
 }
 
 export function signOut() {

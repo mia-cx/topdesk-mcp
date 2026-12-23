@@ -1,13 +1,15 @@
 import { Fault } from "./fault.js";
-import { getUser, listInvitations, listOrgMemberships, listOrgUsers, listUserMemberships } from "./workos.js";
+import { copyOf, getUser, listInvitations, listOrgMemberships, listOrgUsers, listUserMemberships, sessionSeconds } from "./workos.js";
 
 const copyKey = "workosCopy";
+const endedKey = "endedSessions";
 const freshMs = 30_000;
 const keptMs = 24 * 3600_000;
 
 /**
  * What WorkOS last said about one user or organisation, so that opening a page doesn't wait for WorkOS.
  * Each has a Durable Object of its own, see `copied`. It's deleted a day after it was last refreshed.
+ * A user's object also knows which of their sessions they ended, because the session cookie can't.
  */
 export class WorkosCopy {
   #version = crypto.randomUUID();
@@ -30,16 +32,34 @@ export class WorkosCopy {
 
   async forgetWorkos() {
     this.#version = crypto.randomUUID();
-    await Promise.all([this.ctx.storage.delete(copyKey), this.ctx.storage.deleteAlarm()]);
+    await this.ctx.storage.delete(copyKey);
+    if (!await this.ctx.storage.get(endedKey)) await this.ctx.storage.deleteAlarm();
+  }
+
+  /** Ends the session `sid`, or every session that started before now except `keep`. Remembered until their cookies expire. */
+  async endSessions({ sid, keep }) {
+    const now = Date.now();
+    const { ids = {}, others } = await this.ctx.storage.get(endedKey) ?? {};
+    const recent = Object.entries(ids).filter(([, at]) => at > now - sessionSeconds * 1000);
+    await Promise.all([
+      this.ctx.storage.put(endedKey, sid
+        ? { ids: { ...Object.fromEntries(recent), [sid]: now }, others }
+        : { ids: Object.fromEntries(recent), others: { keep, at: now } }),
+      this.ctx.storage.setAlarm(now + keptMs)
+    ]);
+  }
+
+  async sessionEnded(sid, startedAt) {
+    const { ids = {}, others } = await this.ctx.storage.get(endedKey) ?? {};
+    return Object.hasOwn(ids, sid) || Boolean(others && others.keep !== sid && startedAt <= others.at);
   }
 
   /** The alarm. Returns false when this object holds no copy. */
-  expireWorkos() {
-    return this.ctx.storage.delete(copyKey);
+  async expireWorkos() {
+    const deleted = await Promise.all([copyKey, endedKey].map(key => this.ctx.storage.delete(key)));
+    return deleted.includes(true);
   }
 }
-
-const copyOf = (env, id) => env.TOPDESK_CONNECTIONS.getByName("workos:" + id);
 
 /**
  * The copy of what `load` answers for `id`, or the answer itself when there's no copy yet. A copy older than

@@ -3,7 +3,9 @@ import {
   finishSignIn,
   signOut,
   startSignIn,
+  userSession,
 } from "../../../workos.js";
+import { endSession } from "../../../workos-account.js";
 import { copyAtSignIn } from "../../../workos-copy.js";
 import { storageReady } from "../../../worker-connections.js";
 import type { RequestHandler } from "./$types";
@@ -66,9 +68,22 @@ export const GET: RequestHandler = async ({
   );
 };
 
-export const POST: RequestHandler = ({ request, url, params }) => {
+export const POST: RequestHandler = async ({
+  request,
+  url,
+  params,
+  platform,
+}) => {
   if (params.action !== "logout") return response(405, "Method not allowed");
   if (request.headers.get("Origin") !== url.origin)
     return response(403, "Forbidden");
+  const env = platform?.env ?? {};
+  // The session ends at WorkOS too, or it would stay in the list of their other browsers. Nobody waits for that,
+  // and without the cookies they're signed out here anyway.
+  const end = async () => {
+    const session = await userSession(request, env);
+    if (session?.sid) await endSession(env, session.user, session.sid);
+  };
+  platform?.ctx.waitUntil(end().catch(() => {}));
   return response(303, null, "/", signOut());
 };

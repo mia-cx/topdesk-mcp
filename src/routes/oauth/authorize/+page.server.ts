@@ -149,7 +149,7 @@ export const load: PageServerLoad = async (event) => {
   return {
     clientName: flow.clientName as string,
     nonce: flow.nonce as string,
-    email: (session.email as string | null) ?? null,
+    email: (await account(event)).email,
     environments,
     selected:
       (

@@ -120,13 +120,23 @@ export function dashboardEnv(event: RequestEvent): Env | null {
   return authReady(env, event.url.origin) && storageReady(env) ? env : null;
 }
 
+export type Session = { user: string; sid: string | null; sso?: boolean };
+
+/** Who is signed in, or null. Checked once per request. */
+export function currentSession(
+  event: RequestEvent,
+  env: Env,
+): Promise<Session | null> {
+  return (event.locals.session ??= userSession(event.request, env));
+}
+
 /** The signed-in user, or a redirect to sign in. */
 export async function signedIn(event: RequestEvent) {
   const env = dashboardEnv(event);
   if (!env) redirect(303, "/orgs");
-  const session = await userSession(event.request, env);
+  const session = await currentSession(event, env);
   if (!session) redirect(303, "/auth/login");
-  return { env, user: session.user as string };
+  return { env, user: session.user, session };
 }
 
 const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
@@ -169,9 +179,9 @@ export async function actor(event: RequestEvent) {
     error(403, "Submit the form from this site.");
   const env = dashboardEnv(event);
   if (!env) error(503, "Dashboard setup unavailable");
-  const session = await userSession(event.request, env);
+  const session = await currentSession(event, env);
   if (!session) error(401, "Sign in again to continue.");
-  return { env, user: session.user as string };
+  return { env, user: session.user, session };
 }
 
 /** `actor` plus the route's organisation its form data and a reader for trimmed form fields. */
