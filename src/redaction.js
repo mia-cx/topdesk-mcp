@@ -3,7 +3,9 @@ import { lookup, operations } from "./catalog.js";
 import { readable } from "./knowledge-text.js";
 import { answersWith, isField, isPersonal, idOrLink, typeOf } from "./record-fields.js";
 import { defaultCountries, isCountry } from "./countries.js";
-import { codeLengths, finderOf, nameFinders, textKinds, uuid, wordFinder } from "./redaction-texts.js";
+import { codeLengths, finderOf, textKinds, uuid } from "./redaction-texts.js";
+import { capitalised, nameFinders, wordFinder } from "./words-in-text.js";
+import { answerFinder, namesInForms } from "./forms-in-text.js";
 import { isRead } from "./scopes.js";
 
 /** What an agent sees in place of hidden data. */
@@ -49,9 +51,10 @@ const maxPatterns = 20;
 const minWordLength = 2;
 const maxWordLength = 100;
 const maxWords = 200;
+const maxQuestions = 50;
 
 /** What's wrong with the kinds of text, words and patterns to hide, for the admin, or null. */
-export function textProblem({ texts, countries = defaultCountries, words = [], patterns, codeLength = codeLengths.default }) {
+export function textProblem({ texts, countries = defaultCountries, words = [], questions = [], patterns, codeLength = codeLengths.default }) {
   if (!countries.every(isCountry)) return "Choose countries from the list.";
   if (texts.some(kind => !Object.hasOwn(textKinds, kind))) return "Choose what to hide.";
   if (!Number.isInteger(codeLength) || codeLength < codeLengths.min || codeLength > codeLengths.max) {
@@ -60,6 +63,9 @@ export function textProblem({ texts, countries = defaultCountries, words = [], p
   if (words.length > maxWords) return "Enter up to " + maxWords + " words.";
   const word = words.find(word => word.length < minWordLength || word.length > maxWordLength || !/[\p{L}\p{N}]/u.test(word));
   if (word) return "Enter words of " + minWordLength + " to " + maxWordLength + " characters, with a letter or digit in them, instead of " + word + ".";
+  if (questions.length > maxQuestions) return "Enter up to " + maxQuestions + " questions.";
+  const question = questions.find(text => text.length < minWordLength || text.length > maxWordLength || !/\p{L}/u.test(text));
+  if (question) return "Enter questions of " + minWordLength + " to " + maxWordLength + " characters, with a letter in them, instead of " + question + ".";
   if (patterns.length > maxPatterns) return "Enter up to " + maxPatterns + " patterns.";
   for (const pattern of patterns) {
     if (pattern.length > maxPatternLength) return "Enter patterns of up to " + maxPatternLength + " characters.";
@@ -96,6 +102,8 @@ function recordOf({ operation, path }) {
   return found ? { operation: found, path: { [/\{(\w+)\}$/.exec(found)[1]]: path?.[name] } } : null;
 }
 
+// The text of a ticket, which has the answers when somebody made it with a form.
+const formField = "request";
 const minValueLength = 3;
 const maxValueLength = 200;
 
@@ -146,16 +154,16 @@ const graphql = body => (typeof body === "string" ? body : typeof body?.query ==
 /**
  * What an environment's admins hide from agents, as `SettingsStore` keeps it: `fields` has the names of fields by
  * type of record, each the end of its path in an answer, and for the types in `everywhere` their values are hidden
- * in the rest of the answer too. `texts`, `words` and `patterns` say what to hide in any text, `countries`
+ * in the rest of the answer too. `texts`, `words`, `questions` of forms and `patterns` say what to hide in any text, `countries`
  * whose numbers, dates and addresses to look for, and `codeLength` from how many characters something can be a key.
  * `apply` wraps an identity's `call`, outside the read cache and the custom settings, which need the real values.
  * TOPdesk still searches and filters on the real values, so agents can find records by what's hidden in them.
  * `cleaned` hides text that the server put together itself.
  */
-export function redaction({ texts: kinds = [], words = [], patterns = [], fields = {}, everywhere = [], countries = defaultCountries, codeLength = codeLengths.default } = {}) {
+export function redaction({ texts: kinds = [], words = [], questions = [], patterns = [], fields = {}, everywhere = [], countries = defaultCountries, codeLength = codeLengths.default } = {}) {
   const finders = kinds.map(kind => ({ kind, find: finderOf(kind, { countries, codeLength }) }));
   const codes = finders.filter(({ kind }) => kind === "code").map(({ find }) => find);
-  const texts = [...finders.filter(({ kind }) => kind !== "code").map(({ find }) => find), ...(words.length ? [wordFinder(words)] : []), ...patterns.map(pattern => {
+  const texts = [...finders.filter(({ kind }) => kind !== "code").map(({ find }) => find), ...(words.length ? [wordFinder(words)] : []), ...(questions.length ? [answerFinder(questions)] : []), ...patterns.map(pattern => {
     const compiled = RE2JS.compile(pattern);
     return function* (text) {
       for (const matcher = compiled.matcher(text); matcher.find();) yield [matcher.start(), matcher.end()];
@@ -174,6 +182,10 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     const type = typeOf(operation);
     return (type ? [type] : Object.keys(fields)).filter(type => everywhere.includes(type)).flatMap(type => fields[type] ?? []);
   };
+  /** The fields to look for in an answer, to know what else to hide in it: those of `spread`, and the text with the names from a form. */
+  const sources = operation => [...new Set([
+    ...spread(operation), ...(kinds.includes("name") && typeOf(operation) !== "asset" && answersWith(operation, formField) ? [formField] : [])
+  ])];
   const spreadEndings = operation => spread(operation).flatMap(field => endings(field, operation));
 
   /**
@@ -252,6 +264,14 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     }
   }
 
+  /** The names that people gave in a form, anywhere in this data, as `valueFinders` takes them. */
+  function* formNames(item) {
+    if (typeof item === "string") {
+      if (!item.includes("\n") && !/[:<]/.test(item)) return;
+      for (const view of [item, readable(item).text]) for (const name of namesInForms(view)) yield { value: capitalised(name), person: true };
+    } else if (item && typeof item === "object") for (const part of Object.values(item)) yield* formNames(part);
+  }
+
   /** Hides data in an answer. What can't be searched for it is left out. `record` is the one it belongs to, see `recordOf`. */
   function redact(args, result, record) {
     if (!result?.headers) return result;
@@ -269,7 +289,9 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
       return without("The file isn't shown, because an admin hides some kinds of text and a file can't be checked for them. The user can open it in TOPdesk.");
     }
     const copied = spreadEndings(args.operation);
-    const values = copied.length ? valueFinders([...valuesIn(data, copied), ...valuesIn(record, copied)]) : [];
+    const values = valueFinders([
+      ...(copied.length ? [...valuesIn(data, copied), ...valuesIn(record, copied)] : []), ...(kinds.includes("name") ? [...formNames(data), ...formNames(record)] : [])
+    ]);
     return { ...result, headers, data: clean(data, hidden, values) };
   }
 
@@ -302,10 +324,11 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     if (!any) return call;
     const redacted = async (args, signal, how) => {
       check(args);
-      const copied = spread(args.operation);
-      const owner = copied.length ? recordOf(args) : null;
+      const parent = recordOf(args);
+      const owner = parent && sources(parent.operation).length ? parent : null;
+      const copied = parent ? [] : sources(args.operation);
       const [result, record] = await Promise.all([call(asText(args), signal, how), owner && call(owner, signal)]);
-      const rest = copied.length && !owner && result?.ok ? requestFor(copied, args, result.data) : null;
+      const rest = copied.length && result?.ok ? requestFor(copied, args, result.data) : null;
       const source = rest ? await call(rest, signal) : record;
       if ((owner || rest) && result?.ok && !source?.ok) {
         throw new Error("The answer isn't shown, because an admin hides some data and TOPdesk didn't return what to look for" +
@@ -315,8 +338,9 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
     };
     return call.recall ? Object.assign(redacted, {
       recall: async args => {
-        const copied = spread(args.operation);
-        if (copied.length && recordOf(args)) return undefined;
+        const parent = recordOf(args);
+        if (parent && sources(parent.operation).length) return undefined;
+        const copied = parent ? [] : sources(args.operation);
         const result = await call.recall(asText(args));
         if (copied.length && result?.ok && requestFor(copied, args, result.data)) return undefined;
         return result && redact(args, result);

@@ -70,6 +70,8 @@ export type Redactions = {
   countries: string[];
   countryList: { code: string; label: string }[];
   words: string[];
+  /** Questions of forms whose answers are hidden. */
+  questions: string[];
   patterns: string[];
   /** From how many characters something can be a key. */
   codeLength: number;

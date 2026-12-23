@@ -101,7 +101,7 @@ const six = "######";
  * of a national number, or its formats when it doesn't start with a 0. `postcode` only counts behind a street.
  */
 const data = {
-  NL: { languages: ["nl"], ids: [["#########", checks(nl.bsn, nl.onderwijsnummer)], ["#### ## ###", checks(nl.bsn, nl.onderwijsnummer)], ["### ### ###", checks(nl.bsn, nl.onderwijsnummer)]], phone: from0(10), accounts: [["##.##.##.###", text => weighted(digitsOf(text), [9, 8, 7, 6, 5, 4, 3, 2, 1]) % 11 === 0]] },
+  NL: { languages: ["nl"], ids: [["#########", checks(nl.bsn, nl.onderwijsnummer)], ["#### ## ###", checks(nl.bsn, nl.onderwijsnummer)], ["### ### ###", checks(nl.bsn, nl.onderwijsnummer)], ["<[0-9]9\\d{9}>"]], phone: from0(10), accounts: [["##.##.##.###", text => weighted(digitsOf(text), [9, 8, 7, 6, 5, 4, 3, 2, 1]) % 11 === 0]] },
   BE: { languages: ["nl", "fr", "de"], ids: [["##_##_##_###_##", checks(be.nn, be.bis, be.insz)]], phone: from0(9, 10), accounts: [["###-#######-##", text => (Number(digitsOf(text).slice(0, 10)) % 97 || 97) === Number(digitsOf(text).slice(10))]], postcode: four },
   LU: { languages: ["fr", "de", "lb"], ids: [["<(?:19|20)\\d{2}" + date + "\\d{5}>"]], postcode: four },
   DE: { languages: ["de"], ids: [["##_###_###_###", checks(de.idnr)], ["##_######_A_###", checks(de.svnr)]], phone: from0(7, 12), postcode: five },

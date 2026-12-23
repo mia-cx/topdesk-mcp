@@ -205,6 +205,18 @@
             spellcheck={false}
           />
         </div>
+        <div class="grid gap-2">
+          <Label for="questions">
+            Answers to these form questions, one per line
+          </Label>
+          <Textarea
+            id="questions"
+            name="questions"
+            rows={3}
+            value={(form?.values?.questions ?? data.questions).join("\n")}
+            spellcheck={false}
+          />
+        </div>
         <div class="grid gap-3" role="group" aria-labelledby="patterns-title">
           <span id="patterns-title" class="text-sm font-medium">
             Your own patterns
