@@ -81,16 +81,19 @@ const dates = [
   "\\b" + monthName + " " + day + "(?:st|nd|rd|th)?\\b(?:,? \\d{4}(?!\\d))?"
 ].map(source => finder(source, "i"));
 
-const mailbox = "[\\w.%+'-]{1,64}";
-const domain = "[a-z0-9-]+(?:\\.[a-z0-9-]+)+";
+// Everything an address may have in front of the @, also when that takes the start of a link along. It looks from
+// the start of a run of such characters only, because a file inside a text can be one of millions.
+const inMailbox = "[\\p{L}\\p{M}\\p{N}.!#$%&'*+/=?^_`{|}~-]";
+const mailbox = "(?:\"[^\"\\n]{1,64}\"|(?<!" + inMailbox + ")" + inMailbox + "+)";
+const domain = "[\\p{L}\\p{M}\\p{N}-]+(?:\\.[\\p{L}\\p{M}\\p{N}-]+)+";
 
 /** The kinds of text that can be hidden without writing a pattern. */
 const textKinds = {
   bsn: { label: "BSNs", find: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
   date: { label: "Dates", *find(text) { for (const find of dates) yield* find(text); } },
-  email: { label: "E-mail addresses", find: finder(mailbox + "@" + domain, "i") },
+  email: { label: "E-mail addresses", find: finder(mailbox + "@" + domain, "iu") },
   // The domain says which customer an unknown sender belongs to.
-  emailName: { label: "E-mail addresses, except the domain", find: finder(mailbox + "(?=@" + domain + ")", "i"), insteadOf: "email", option: "Show the domain" },
+  emailName: { label: "E-mail addresses, except the domain", find: finder(mailbox + "(?=@" + domain + ")", "iu"), insteadOf: "email", option: "Show the domain" },
   phone: {
     label: "Phone numbers",
     find: finder("(?<![\\d+])(?:" + [

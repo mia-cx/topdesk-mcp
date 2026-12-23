@@ -9,9 +9,10 @@ const freshMs = 24 * 3600_000;
 const patienceMs = 5000;
 const probes = Object.assign({}, ...modules.map(({ records }) => records));
 const allows = (access, { operation }) => access.allows(operation, lookup(operation).family);
-const assetFields = {
-  operation: "GET /tas/api/assetmgmt/fields", query: { includeInUse: true }, headers: { Accept: "application/x.topdesk-am-fields-v2+json" }
-};
+// TOPdesk says per category which fields are used.
+const assetFields = ["asset", "stock", "bulkItem"].map(resourceCategory => ({
+  operation: "GET /tas/api/assetmgmt/fields", query: { includeInUse: true, resourceCategory }, headers: { Accept: "application/x.topdesk-am-fields-v2+json" }
+}));
 
 /**
  * Finds out which types of record agents can read in an environment. TOPdesk doesn't say which modules somebody
@@ -65,12 +66,12 @@ export class ModuleFinder {
       }
       return sure ? false : null;
     };
-    const [fields, ...answers] = await Promise.all([ask(assetFields), ...Object.values(probes).map(ask)]);
+    const [inventories, answers] = await Promise.all([assetFields, Object.values(probes)].map(requests => Promise.all(requests.map(ask))));
+    const used = inventories.flatMap(inventory => inventory?.data?.fields ?? []).filter(({ id, inUse }) => typeof id === "string" && inUse !== false);
     const found = {
       at: Date.now(), version,
       types: Object.keys(probes).filter((type, index) => answers[index] !== false),
-      assetFields: (fields?.data?.fields ?? []).filter(({ id, inUse }) => typeof id === "string" && inUse !== false)
-        .map(({ id, label, displayName, name }) => ({ field: id, label: String(label ?? displayName ?? name ?? id) }))
+      assetFields: [...new Map(used.map(field => [field.id, field])).values()].map(({ id, label, displayName, name }) => ({ field: id, label: String(label ?? displayName ?? name ?? id) }))
         .sort((a, b) => a.label.localeCompare(b.label))
     };
     // Next time the admin may have connected TOPdesk, or TOPdesk may answer.

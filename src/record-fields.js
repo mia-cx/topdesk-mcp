@@ -71,8 +71,10 @@ function merged(first, second) {
  * the custom ones as `tabs`. The `main` groups are what admins look for first. Names and contact details are the first group, because those are hidden most.
  */
 function describe(type) {
-  const single = new RegExp("^GET /" + under(collections[type]) + "/(?:id/)?\\{\\w+\\}$");
-  const found = operations.filter(operation => single.test(operation)).map(operation => answerFields(lookup(operation))).reduce(merged, {});
+  // A list can have fields that a single record leaves out. Most lists have their records in one of these.
+  const reads = new RegExp("^GET /" + under(collections[type]) + "(?:/(?:id/)?\\{\\w+\\})?$");
+  const found = operations.filter(operation => reads.test(operation)).map(operation => answerFields(lookup(operation)))
+    .map(fields => fields.results?.fields ?? fields.item?.fields ?? fields).reduce(merged, {});
   const groups = new Map(Object.values({ personal: personalLabel, ...kindLabels }).map(label => [label, []]));
   const tabs = [];
   const add = (label, path, name = path) => {

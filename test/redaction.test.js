@@ -37,7 +37,11 @@ test("text is hidden wherever it is, without taking other text along", async () 
       // The value of a date field.
       ["2026-12-22T10:30:00.000+0000", null]
     ],
-    email: [["Mail jan.de-vries@example.co.uk, graag.", "Mail [redacted], graag."]],
+    email: [
+      ["Mail jan.de-vries@example.co.uk, graag.", "Mail [redacted], graag."],
+      ["jos\u00e9@example.com, <o&m@example.com>; o'neil@m\u00fcnchen.example, \"jan piet\"@example.com", "[redacted], <[redacted]>; [redacted], [redacted]"],
+      ["bounce+jan=example.com@example.org " + "a".repeat(80) + "@example.org", "[redacted] [redacted]"]
+    ],
     emailName: [["Mail <b>jan</b>.de-vries@example.co.uk, graag.", "Mail <b>[redacted]</b>@example.co.uk, graag."], ["jan@example", null]],
     phone: [
       ["06-12345678, +31 6 12345678 020-1234567", "[redacted], [redacted] [redacted]"],
@@ -63,7 +67,7 @@ test("text is hidden wherever it is, without taking other text along", async () 
   assert.equal(await hidden(texts("date"), "3\u2011mei\u20111980, 3\u2013mei\u20131980 en 3&mdash;mei&mdash;1980"), "[redacted], [redacted] en [redacted]");
   assert.equal(await hidden(texts("phone"), "\u202a+31\u00a06\u00a012345678\u202c"), "\u202a[redacted]\u202c");
   assert.equal(await hidden({ patterns: ["3456"], texts: ["bsn"] }, "123456782 of 3456"), "[redacted] of [redacted]");
-  assert.equal((await answer(texts("email"), null, {}, { link: "/x?query=email==a@example.com" })).headers.link, "/x?query=email==[redacted]");
+  assert.equal((await answer(texts("email"), null, {}, { link: "</x?query=email==a@example.com>" })).headers.link, "<[redacted]>");
 });
 
 test("a field is hidden at any depth, in every spelling, and only in its type of record", async () => {
@@ -127,6 +131,9 @@ test("what would hide nothing or everything isn't saved", () => {
     assert.match(textProblem(rules), problem);
   }
   assert.equal(textProblem({ texts: ["bsn"], patterns: ["(?i)dossier \\d+"] }), null);
+  // Only TOPdesk's lists have these.
+  assert.equal(fieldProblem("changeActivity", ["externalNumber"]), null);
+  assert.match(fieldProblem("person", ["next"]), /There's no field/);
   // The fields to choose from start with people's details, also those that only operators get to see.
   const [{ label, fields }] = recordFields.incident.groups;
   assert.deepEqual([label, fields.map(({ field }) => field).sort()],
@@ -205,7 +212,10 @@ test("admins only see the modules that TOPdesk has and agents can read", async t
   const { ada, org, page, post, addEnvironment } = await organisation(t, async (request, url) => {
     asked.push(url.pathname);
     if (url.pathname.endsWith("/assetmgmt/fields")) {
-      return Response.json({ fields: [{ id: "serial", label: "Serial number", inUse: true }, { id: "old", label: "Unused", inUse: false }] });
+      const stock = url.searchParams.get("resourceCategory") === "stock";
+      return Response.json({ fields: [
+        { id: "serial", label: "Serial number", inUse: !stock }, { id: "shelf", label: "Shelf", inUse: stock }, { id: "old", label: "Unused", inUse: false }
+      ] });
     }
     return Response.json([], { status: refused[url.pathname] ?? 200 });
   });
@@ -232,6 +242,7 @@ test("admins only see the modules that TOPdesk has and agents can read", async t
 
   const { html } = await page(redaction + "/asset", ada);
   assert.match(html, /Serial number/);
+  assert.match(html, /Shelf/);
   assert.doesNotMatch(html, /Unused/);
   // What's hidden stays in sight.
   assert.equal((await post(redaction + "/visitor", ada, { fields: "visitor.email" })).status, 303);
