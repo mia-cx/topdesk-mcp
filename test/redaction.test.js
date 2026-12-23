@@ -50,9 +50,12 @@ test("text is hidden wherever it is, without taking other text along", async () 
   for (const [text, expected] of [
     ["<p>BSN <b>123</b>456<i>782</i>!</p>", "<p>BSN <b>[redacted]</b><i></i>!</p>"], ["123&nbsp;456&nbsp; 782", "[redacted] "], ["&#49;23456782 &amp; 1", "[redacted] &amp; 1"],
     ["1234\u00ad56782", "[redacted]\u00ad"], ["<a href='x?a=123456782'>12</a>", "<a href='x?a=[redacted]'>12</a>"], ["1 < 2 <br>123<br>4", null],
+    // Written in ways that look the same.
+    ["123&shy;456&#8203;782", "[redacted]&shy;&#8203;"], ["1234\u201156\u2011782", "[redacted]"], ["123&#x202f;456\u2009782", "[redacted]"],
     // A link in the middle stays whole.
     ["123 <a href='/x'> 456</a> 782", "[redacted]<a href='/x'> </a>"]
   ]) assert.equal(await hidden([{ kind: "bsn" }], text), expected ?? text);
+  assert.equal(await hidden([{ kind: "phone" }], "\u202a+31\u00a06\u00a012345678\u202c"), "\u202a[redacted]\u202c");
   assert.equal(await hidden([{ kind: "pattern", pattern: "3456" }, { kind: "bsn" }], "123456782 of 3456"), "[redacted] of [redacted]");
   assert.equal((await answer([{ kind: "email" }], null, {}, { link: "/x?query=email==a@example.com" })).headers.link, "/x?query=email==[redacted]");
 });

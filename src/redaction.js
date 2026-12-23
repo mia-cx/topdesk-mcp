@@ -49,12 +49,15 @@ function endings({ field }, operation) {
 }
 
 const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-/** Returns a function that lists where `source` matches a text and `valid` accepts it, as `[start, end]`. IDs never count, also those in links. */
+/**
+ * Returns a function that finds where `source` matches a text and `valid` accepts it, as `[start, end]`. IDs never
+ * count, also those in links. Like all finders it gives them one by one, because a large text can have very many.
+ */
 function finder(source, flags = "", valid = () => true) {
   const pattern = new RegExp(uuid + "|(?<found>" + source + ")", "g" + flags);
-  return text => Array.from(text.matchAll(pattern))
-    .filter(({ groups: { found } }) => found && valid(found))
-    .map(({ index, 0: found }) => [index, index + found.length]);
+  return function* (text) {
+    for (const { index, groups: { found } } of text.matchAll(pattern)) if (found && valid(found)) yield [index, index + found.length];
+  };
 }
 
 /** A Dutch citizen service number has a check digit, which keeps most other numbers of nine digits out. */
@@ -71,16 +74,14 @@ function isIban(text) {
 }
 
 /** Words after an IBAN can look like a part of it, so this tries ever shorter ones. */
-function ibans(text) {
-  const found = [];
+function* ibans(text) {
   for (const { index, 0: match } of text.matchAll(/(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}/g)) {
     for (let end = match.length; end >= 15; end--) {
       if (match[end - 1] === " " || /^[A-Z0-9]/.test(match.slice(end)) || !isIban(match.slice(0, end))) continue;
-      found.push([index, index + end]);
+      yield [index, index + end];
       break;
     }
   }
-  return found;
 }
 
 const day = "(?:0?[1-9]|[12]\\d|3[01])";
@@ -98,7 +99,7 @@ const dates = [
 /** The kinds of text that can be hidden without writing a pattern. */
 const textKinds = {
   bsn: { label: "BSNs", find: finder("(?<!\\d)(?:\\d{9}|\\d{4}[. \\u00a0-]\\d{2}[. \\u00a0-]\\d{3}|\\d{3}[. \\u00a0-]\\d{3}[. \\u00a0-]\\d{3})(?!\\d)", "i", isBsn) },
-  date: { label: "Dates", find: text => dates.flatMap(find => find(text)) },
+  date: { label: "Dates", *find(text) { for (const find of dates) yield* find(text); } },
   email: { label: "E-mail addresses", find: finder("[\\w.%+'-]{1,64}@[a-z0-9-]+(?:\\.[a-z0-9-]+)+", "i") },
   phone: {
     label: "Phone numbers",
@@ -170,10 +171,8 @@ export function redaction(rules = []) {
   const texts = rules.filter(({ kind }) => kind !== "field").map(({ kind, pattern }) => {
     if (kind !== "pattern") return textKinds[kind].find;
     const compiled = RE2JS.compile(pattern);
-    return text => {
-      const found = [];
-      for (const matcher = compiled.matcher(text); matcher.find();) found.push([matcher.start(), matcher.end()]);
-      return found;
+    return function* (text) {
+      for (const matcher = compiled.matcher(text); matcher.find();) yield [matcher.start(), matcher.end()];
     };
   });
   const here = operation => {
@@ -187,31 +186,33 @@ export function redaction(rules = []) {
    */
   function cleaned(text) {
     if (!texts.length || !text || timestamp.test(text) || wholeId.test(text)) return text;
+    // Per character: 1 is hidden, and 2 is where something hidden starts.
     const hide = new Uint8Array(text.length);
-    const starts = new Set();
+    let any = false;
     const mark = (view, source = at => [at, at + 1]) => {
-      for (const [start, end] of texts.flatMap(find => find(view))) {
-        let first = null;
+      for (const find of texts) for (const [start, end] of find(view)) {
+        let first = true;
         for (let at = start; at < end; at++) {
           const [from, to] = source(at);
           if (from === to) continue;
-          first ??= from;
-          hide.fill(1, from, to);
+          for (let place = from; place < to; place++) hide[place] ||= 1;
+          if (first) hide[from] = 2;
+          first = false;
+          any = true;
         }
-        if (first !== null) starts.add(first);
       }
     };
     mark(text);
-    if (/[<&\u00ad\u200b-\u200d\ufeff]|\s\s/.test(text)) {
+    if (/[<&\t\u00a0\u2000-\u200a\u202f\u3000]|\p{Cf}|(?!-)\p{Pd}|\s\s/u.test(text)) {
       const { text: view, source } = readable(text);
       mark(view, source);
     }
-    if (!starts.size) return text;
+    if (!any) return text;
     let result = "";
     for (let at = 0; at < text.length;) {
       let end = at;
       let begins = false;
-      while (end < text.length && hide[end] === hide[at]) begins = starts.has(end++) || begins;
+      while (end < text.length && !hide[end] === !hide[at]) begins = hide[end++] === 2 || begins;
       // The rest of something that formatting splits up goes without a marker of its own.
       result += !hide[at] ? text.slice(at, end) : begins ? marker : "";
       at = end;
