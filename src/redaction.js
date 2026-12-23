@@ -82,8 +82,12 @@ const dates = [
 ].map(source => finder(source, "i"));
 
 const atDomain = /@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/gu;
-const beforeAt = /[\p{L}\p{M}\p{N}\p{Cs}.!#$%&'*+/=?^_`{|}~-]/u;
-const quotedName = /"[^"\n]{1,64}"$/;
+const beforeAt = /^[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]$/u;
+const maxQuoted = 64;
+// Anything can be between quotes, also an @ or a quote with a backslash.
+const quotedName = new RegExp('"(?:[^"\\\\\\n]|\\\\.){1,' + maxQuoted + '}"$');
+/** The last character before `end`, which can be two units long. */
+const lastCharacter = (text, end) => /[\udc00-\udfff]/.test(text[end - 1]) ? text.slice(Math.max(0, end - 2), end) : text[end - 1];
 
 /**
  * Finds e-mail addresses, or only the name in them with `keepDomain`. It goes back from each @ over everything a
@@ -94,10 +98,10 @@ const addresses = keepDomain => function* (text) {
   for (const { index: at, 0: found } of text.matchAll(atDomain)) {
     const from = limit => {
       let start = at;
-      while (start > limit && beforeAt.test(text[start - 1])) start--;
+      for (let character; start > limit && beforeAt.test(character = lastCharacter(text, start));) start -= character.length;
       return start;
     };
-    const quoted = quotedName.exec(text.slice(Math.max(previous.end, at - 66), at));
+    const quoted = quotedName.exec(text.slice(Math.max(0, at - 2 * maxQuoted - 2), at));
     let start = quoted ? at - quoted[0].length : from(previous.end);
     // What looked like the end of the previous domain is this name.
     if (start === at) start = from(previous.at + 1);
