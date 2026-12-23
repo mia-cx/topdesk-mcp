@@ -155,7 +155,10 @@ function leaveOut(data, fields) {
   const records = listed(data);
   if (!records) return tidy(data);
   const tidied = records.map(tidy);
-  return data === records ? tidied : { ...data, [listName(data)]: tidied };
+  if (data === records) return tidied;
+  // Assets come with a description of each column.
+  const columns = Array.isArray(data.columns) && { columns: data.columns.filter(({ fieldName }) => !fields.includes(fieldName)) };
+  return { ...data, ...columns, [listName(data)]: tidied };
 }
 
 /**

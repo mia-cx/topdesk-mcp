@@ -46,11 +46,12 @@ const folded = text => /[^\x00-\x7f]/.test(text) ? text.replace(/[^\x00-\x7f]/gu
 
 /**
  * Finds the answers to these questions, each `[start, end, answer]`: behind the question on the same line, or on
- * the next line that has something. An empty answer has the next question there, so that's no answer.
+ * the next line that has something. HTML can have several empty lines in between. An empty answer has the next
+ * question there, so that's no answer.
  */
 function answers(questions, accepts = () => true, most = maxAnswer) {
   const question = "^[ \\t>*\u2022\u00b7\\d.)\"'-]{0,8}(?:" + questions.join("|") + ")(?: ?\\([^()\\n]{0,60}\\))?[ *?\"']{0,4}";
-  const pattern = new RegExp(question + "(?:[:=\\t][ \\t]*(?<same>[^\\s][^\\n]*)|[: ]{0,3}\\r?\\n(?:[ \\t]*\\r?\\n){0,2}[ \\t]*(?<next>[^\\s][^\\n]*))", "gimu");
+  const pattern = new RegExp(question + "(?:[:=\\t][ \\t]*(?<same>[^\\s][^\\n]*)|[: ]{0,3}\\r?\\n(?:[ \\t]*\\r?\\n){0,8}[ \\t]*(?<next>[^\\s][^\\n]*))", "gimu");
   const another = new RegExp("^(?:" + [...known, ...questions].join("|") + ")(?: ?\\([^()]*\\))?[ *]*[:?]?$", "iu");
   return function* (text) {
     const plain = folded(text);
@@ -62,7 +63,7 @@ function answers(questions, accepts = () => true, most = maxAnswer) {
       const start = index + length - (same ?? next).length;
       const original = text.slice(start, start + answer.length);
       // The next question has an answer of its own.
-      const isQuestion = next && (another.test(answer) || /[:?]$/.test(answer));
+      const isQuestion = next && another.test(answer);
       if (answer.length <= most && !isQuestion && accepts(original)) yield [start, start + answer.length, original];
       // Others can use the pattern before this goes on.
       pattern.lastIndex = next ? plain.lastIndexOf("\n", start) + 1 : after;
@@ -173,7 +174,9 @@ export function* signatures(text) {
     const unclear = said === undefined || ambiguous.test(said);
     if (rest.length > maxClosingRest || (rest && (unclear ? !comma || !onlyName.test(rest) : !comma && !closingName.test(rest)))) continue;
     let last = index;
-    for (let below = index + 1; below < lines.length && below - index <= maxSignatureLines; below++) {
+    let count = 0;
+    // HTML can have several empty lines between two others, so those don't count.
+    for (let below = index + 1; below < lines.length && count < maxSignatureLines; below++) {
       const content = line(below);
       if (content.length > maxSignatureLine || boundary.test(content)) break;
       if (!content.trim()) {
@@ -183,6 +186,7 @@ export function* signatures(text) {
       }
       if (unclear && !rest && last === index && !onlyName.test(text.slice(...lines[below]))) break;
       last = below;
+      count++;
     }
     const [, stop] = lines[last];
     const begin = from + (/^\s*/.exec(plain.slice(from, stop))[0].length);

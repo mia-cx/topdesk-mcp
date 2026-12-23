@@ -42,6 +42,10 @@ test("names, births, employee numbers and signatures are hidden where forms and 
   // An admin's own questions, whatever their capitals, accents and punctuation.
   const questions = { questions: ["Kleur telefoonhoes?", "Cliëntnummer"] };
   assert.equal(clean(questions, "kleur telefoonhoes\nBlauw met stip\nCLIENTNUMMER: 12 a\nKleur\nRood"), "kleur telefoonhoes\n[redacted]\nCLIENTNUMMER: [redacted]\nKleur\nRood");
+  assert.equal(clean(questions, "Cliëntnummer\nWelk nummer bedoel je?"), "Cliëntnummer\n[redacted]");
+  assert.equal(clean(questions, "<div><p>Cliëntnummer</p></div><div><p></p><p>12 a</p></div>"), "<div><p>Cliëntnummer</p></div><div><p></p><p>[redacted]</p></div>");
+  const long = Array.from({ length: 20 }, (_, index) => "<div><p>Regel " + index + "</p></div>").join("");
+  assert.doesNotMatch(clean({ texts: ["signature"] }, "<p>Mvg</p>" + long), /Regel/);
   assert.equal(clean({ questions: ["Device code"] }, "Device code: A23\n\nPrinter still fails"), "Device code: [redacted]\n\nPrinter still fails");
   assert.match(textProblem({ texts: [], patterns: [], questions: ["?!"] }), /Enter questions of 2 to 100 characters/);
 });
