@@ -1,7 +1,7 @@
 import { RE2JS } from "re2js";
 import { lookup, operations } from "./catalog.js";
 import { readable } from "./knowledge-text.js";
-import { answersWith, isField, isPersonal, typeOf } from "./record-fields.js";
+import { answersWith, isField, isPersonal, idOrLink, typeOf } from "./record-fields.js";
 import { defaultCountries, isCountry } from "./countries.js";
 import { codeLengths, finderOf, nameFinders, textKinds, uuid, wordFinder } from "./redaction-texts.js";
 import { isRead } from "./scopes.js";
@@ -23,9 +23,17 @@ const elsewhere = [
 // An asset's history names the field that changed, with its old and new value, so with any hidden field those go.
 const history = { path: /\/history\//, names: ["field", "summary"] };
 
+// Where a record starts, for a field that only counts in the record itself.
+const root = "^";
+const recordNumber = [root, "number"];
+// What TOPdesk puts around the records of a list.
+const wrappers = new Set(["results", "item", "dataset"]);
+
 /** Every way that a hidden field can end the path to a value in an answer to this operation. */
 function endings(field, operation) {
   const path = parts(field);
+  // The ID of a ticket isn't that of its operator, which has a field of its own. In reports and searches it can be anywhere.
+  if (path.length === 1 && idOrLink.test(field) && typeOf(operation)) return [[root, ...path]];
   const last = path.at(-1);
   const names = elsewhere.filter(other => other.field === last && other.path.test(operation)).flatMap(({ names }) => names);
   // The same text, with and without its formatting.
@@ -118,7 +126,11 @@ function contains(item, ending, path = []) {
 }
 
 /** Whether a path ends in one of these. */
-const hides = (hidden, path) => hidden.some(ending => ending.every((part, index) => path[path.length - ending.length + index] === part));
+function hides(hidden, path) {
+  const start = path.findIndex(name => !wrappers.has(name));
+  const whole = [root, ...path.slice(start === -1 ? path.length - 1 : start)];
+  return hidden.some(ending => ending.every((part, index) => whole[whole.length - ending.length + index] === part));
+}
 
 /** Finders for the values of hidden fields in other text: people by their names in any order, and the rest as it is. */
 function valueFinders(values) {
@@ -208,7 +220,8 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
 
   function clean(value, hidden, values, path = []) {
     if (value === null || value === undefined || typeof value === "boolean") return value;
-    const text = () => cleanedOf(String(value), [...texts, ...values, ...(technical.test(path.at(-1) ?? "") ? [] : codes)]);
+    // Agents need a record's number, and a part of it can be the same as some other value.
+    const text = () => cleanedOf(String(value), [...texts, ...(hides([recordNumber], path) ? [] : values), ...(technical.test(path.at(-1) ?? "") ? [] : codes)]);
     if (typeof value === "string") return text();
     if (typeof value === "number") return text() === String(value) ? value : marker;
     if (Array.isArray(value)) return value.map(item => clean(item, hidden, values, path));
@@ -219,19 +232,20 @@ export function redaction({ texts: kinds = [], words = [], patterns = [], fields
   }
 
   /**
-   * The values of hidden fields, each `{ value, person }`. Of a hidden part of a record those are its own name and
-   * the names and contact details in it, but not the name of a caller's branch, for example.
+   * The values of hidden fields, each `{ value, person }`. In a part of a record that's hidden as a whole those are
+   * all of its own, the names of what it refers to, such as the caller's branch, and any contact details in it.
+   * `depth` is how far in such a part this is, and 0 outside it.
    */
-  function* valuesIn(item, hidden, path = [], within = false) {
+  function* valuesIn(item, hidden, path = [], depth = 0) {
     if (Array.isArray(item)) {
-      for (const part of item) yield* valuesIn(part, hidden, path, within);
+      for (const part of item) yield* valuesIn(part, hidden, path, depth);
     } else if (item && typeof item === "object") {
       for (const [name, part] of Object.entries(item)) {
         const here = [...path, plain(name)];
         const itself = hides(hidden, here);
-        if (part && typeof part === "object") yield* valuesIn(part, hidden, here, within || itself);
+        if (part && typeof part === "object") yield* valuesIn(part, hidden, here, itself ? 1 : depth && depth + 1);
         else if (["string", "number"].includes(typeof part) && String(part).length <= maxValueLength && !timestamp.test(part) && !wholeId.test(part) &&
-          (itself || (within && (isPersonal(name, path.at(-1)) || (name === "name" && hides(hidden, path)))))) {
+          (itself || depth === 1 || (depth === 2 && name === "name") || (depth && isPersonal(name, path.at(-1))))) {
           yield { value: String(part).trim(), person: /name$/.test(here.at(-1)) && isPersonal(name, path.at(-1)) };
         }
       }

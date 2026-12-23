@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Response } from "miniflare";
-import { recordFields } from "../src/record-fields.js";
+import { answerFields, lookup, operations } from "../src/catalog.js";
+import { recordFields, typeOf } from "../src/record-fields.js";
 import { fieldProblem, redaction, textProblem } from "../src/redaction.js";
 import { organisation } from "./organisation-fixture.js";
 
@@ -110,6 +111,15 @@ test("a field is hidden at any depth, in every spelling, and only in its type of
   const data = { id: "1", email: "a", caller: { email: "b", phoneNumber: null }, operator: { email: "c" }, optionalFields1: { text1: "d" }, closed: true };
   assert.deepEqual(await hidden(fields("caller.email", "closed"), data), { ...data, caller: { ...data.caller, email: "[redacted]" }, closed: "[redacted]" });
   assert.deepEqual(await hidden(fields("caller"), [data]), [{ ...data, caller: "[redacted]" }]);
+  // An ID is only that of the record itself, also in a list.
+  const linked = { id: "1", operator: { id: "2" }, caller: { id: "3" } };
+  for (const answer of [linked, [linked], { results: [linked] }, { item: [linked], next: "x" }]) {
+    const text = JSON.stringify(await hidden(fields("id", "caller.id"), answer));
+    assert.match(text, /"id":"\[redacted\]","operator":\{"id":"2"\},"caller":\{"id":"\[redacted\]"\}/);
+  }
+  // Other answers can have any type of record in them, at any depth.
+  const graphql = await hidden({ fields: { knowledgeItem: ["id"] } }, { data: { knowledgeItems: { results: [{ id: "1" }] } } }, { operation: "POST /tas/api/knowledgeBase/public", body: "{ x }" });
+  assert.equal(graphql.data.knowledgeItems.results[0].id, "[redacted]");
   assert.deepEqual(await hidden(fields("phone_number"), { phoneNumber: "1" }), { phoneNumber: "[redacted]" });
 
   // Reports and searches can have any type of record in them.
@@ -133,10 +143,18 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
   const ticket = { caller, briefDescription: "Laptop van Jan", request: "Mail jdv@example.com, tel. 204.<br>Groeten, <b>Jan</b> de Vries", action: "jan. en Zuid" };
   const everywhere = { everywhere: ["incident"] };
   const shown = { ...ticket, briefDescription: "Laptop van [redacted]", request: "Mail [redacted], tel. 204.<br>Groeten, <b>[redacted]</b>" };
-  assert.deepEqual(await hidden({ ...fields("caller"), ...everywhere }, [ticket]), [{ ...shown, caller: "[redacted]" }]);
+  // Everything about the caller includes what their branch is called.
+  assert.deepEqual(await hidden({ ...fields("caller"), ...everywhere }, [ticket]), [{ ...shown, caller: "[redacted]", action: "jan. en [redacted]" }]);
+  const custom = { optionalFields1: { text1: "Dossier Zandkasteel", searchlist1: { id: caller.id, name: "Kamer Oost" }, boolean1: true }, request: "Over dossier zandkasteel in kamer oost" };
+  assert.equal((await hidden({ ...fields("optionalFields1"), ...everywhere }, custom)).request, "Over [redacted] in [redacted]");
   const partly = { ...shown, request: shown.request.replace("[redacted]", "jdv@example.com"), caller: { ...caller, dynamicName: "[redacted]" } };
   assert.deepEqual(await hidden({ ...fields("caller.dynamicName"), ...everywhere }, ticket), partly);
   assert.deepEqual(await hidden(fields("caller.dynamicName"), ticket), { ...ticket, caller: partly.caller });
+
+  assert.equal((await hidden({ ...fields("optionalFields1"), ...everywhere }, { number: "I 2612 001", optionalFields1: { number1: 2612 } })).number, "I 2612 001");
+  const addresses = { number: "B 1234", address: { number: "1234" }, postalAddress: { number: "1234" } };
+  assert.deepEqual(await hidden({ fields: { branch: ["address.number"] }, everywhere: ["branch"] }, addresses, { operation: "GET /tas/api/branches/id/{id}" }),
+    { number: "B 1234", address: { number: "[redacted]" }, postalAddress: { number: "[redacted]" } });
 
   // The requests of a ticket come without its caller, so the ticket is read too.
   const operation = incident + "/requests";
@@ -216,7 +234,7 @@ test("an answer can't get around the rules in another format or under another na
 });
 
 test("what would hide nothing or everything isn't saved", () => {
-  for (const [type, field] of [["incident", "caller.emial"], ["incident", "email"], ["incident", "id"], ["nothing", "email"], ["asset", "a b"], ["asset", "unid"]]) {
+  for (const [type, field] of [["incident", "caller.emial"], ["incident", "email"], ["incident", "_links"], ["nothing", "email"], ["asset", "a b"], ["asset", "unid"]]) {
     assert.match(fieldProblem(type, [field]), /There's no field/, type + " " + field);
   }
   assert.equal(fieldProblem("incident", ["caller.email", "request", "optionalFields2.text5"]), null);
@@ -230,9 +248,30 @@ test("what would hide nothing or everything isn't saved", () => {
   assert.equal(fieldProblem("changeActivity", ["externalNumber"]), null);
   assert.match(fieldProblem("person", ["next"]), /There's no field/);
   // The fields to choose from start with people's details, also those that only operators get to see.
-  const [{ label, fields }] = recordFields.incident.groups;
-  assert.deepEqual([label, fields.map(({ field }) => field).sort()],
-    ["Names and contact details", ["caller.dynamicName", "caller.email", "caller.mobileNumber", "caller.phoneNumber"]]);
+  const [{ label, whole, fields }] = recordFields.incident.groups;
+  assert.deepEqual([label, whole, fields.slice(0, 4).map(({ field }) => field)],
+    ["Caller", "caller", ["caller.dynamicName", "caller.email", "caller.mobileNumber", "caller.phoneNumber"]]);
+  assert.equal(recordFields.incident.groups[1].whole, "callerBranch");
+  assert.equal(recordFields.person.groups[0].label, "Names and contact details");
+});
+
+test("everything TOPdesk can answer in a record can be hidden, in part or as a whole", () => {
+  const types = Object.keys(recordFields).filter(type => type !== "asset");
+  for (const type of types) {
+    const own = new Set(recordFields[type].groups.flatMap(({ whole, fields }) => [whole, ...fields.map(({ field }) => field)]).concat(recordFields[type].tabs.map(({ field }) => field)));
+    const reads = operations.filter(operation => operation.startsWith("GET ") && typeOf(operation) === type && /(\/(id\/|number\/)?\{\w+\}|\/[a-zA-Z]+)$/.test(operation) && operation.split("/").length <= 7);
+    const check = (fields, path) => {
+      for (const [name, { fields: parts }] of Object.entries(fields)) {
+        const here = [...path, name];
+        if (/^[_@]/.test(name) || own.has(here.join("."))) continue;
+        assert.ok(parts, type + " has no way to hide " + here.join("."));
+        check(parts, here);
+      }
+    };
+    const detail = lookup(reads.find(operation => /\{\w+\}$/.test(operation)));
+    const fields = answerFields(detail);
+    check(fields.results?.fields ?? fields.item?.fields ?? fields, []);
+  }
 });
 
 test("admins hide data in every tool, and agents can still search for it", async t => {
@@ -304,6 +343,15 @@ test("admins hide data in every tool, and agents can still search for it", async
   assert.match((await page(redactionPage + "/incident", ada)).html, /name="everywhere"/);
   item.request = "Groeten, Bo";
   assert.equal((await run("list_incidents", { query: "number==1" })).data[0].request, "Groeten, [redacted]");
+  // Also with all of the caller and the ticket's ID hidden, agents can find it and work with it.
+  await save("/incident", [["fields", "caller"], ["fields", "id"]]);
+  assert.match(await names(), /Incidents Caller, ID/);
+  const bare = (await run("get_incident", path)).data;
+  assert.deepEqual([bare.caller, bare.id, bare.number], ["[redacted]", "[redacted]", item.number]);
+  assert.deepEqual((await run("execute", { code: script.replace("data.caller.email + data.request", "data.caller + data.id") })), Array(2).fill("[redacted][redacted]"));
+  asked.length = 0;
+  assert.equal((await run("list_incidents", { query: "caller.dynamicName==Bo" })).data[0].caller, "[redacted]");
+  assert.match(asked[0], /query=caller\.dynamicName==Bo/);
   await save("/incident", { fields: "caller.phoneNumber" });
   await save("", {});
   assert.equal((await run("get_incident", path)).data.request, item.request);

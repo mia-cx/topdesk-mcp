@@ -32,31 +32,48 @@
     "Choices",
     "Other",
     "Fields",
+    "IDs and links",
   ];
+  // What TOPdesk calls them elsewhere, so that people find them by those names too.
+  const otherNames: Record<string, string> = {
+    caller: "customer client klant aanmelder melder",
+    callerBranch: "customer client klant vestiging",
+    requester: "customer client klant aanvrager",
+    operator: "behandelaar",
+  };
 
   /** Every field with a name that also says enough outside its group. */
   let all: Field[] = $derived([
-    ...data.groups.flatMap((group) =>
-      group.fields.map(({ field, label }) => ({
+    ...data.groups.flatMap((group) => [
+      ...(group.whole
+        ? [{ field: group.whole, label: group.label + ": everything" }]
+        : []),
+      ...group.fields.map(({ field, label }) => ({
         field,
         label: plainGroups.includes(group.label)
           ? label
           : group.label + ": " + label.toLowerCase(),
       })),
-    ),
-    ...data.tabs.flatMap((tab) =>
-      tab.kinds.flatMap(({ kind, label }) =>
+    ]),
+    ...data.tabs.flatMap((tab) => [
+      { field: tab.field, label: tab.label + ": everything" },
+      ...tab.kinds.flatMap(({ kind, label }) =>
         numbers.map((number) => ({
           field: tab.field + "." + kind + number,
           label: tab.label + ": " + label.toLowerCase() + " " + number,
         })),
       ),
-    ),
+    ]),
   ]);
   let words = $derived(search.toLowerCase().split(/\s+/).filter(Boolean));
   let results = $derived(
     all.filter(({ field, label }) =>
-      words.every((word) => (label + " " + field).toLowerCase().includes(word)),
+      words.every((word) =>
+        [label, field, otherNames[field.split(".")[0]]]
+          .join(" ")
+          .toLowerCase()
+          .includes(word),
+      ),
     ),
   );
   // Some asset registers have hundreds of fields, so then only what's hidden is shown until someone searches.
@@ -72,25 +89,60 @@
     showExtra || extra.length <= maxExtra
       ? extra
       : extra.filter(({ fields }) =>
-          fields.some(({ field }) => data.hidden.includes(field)),
+          fields.some(({ field }) => covered(field, data.hidden)),
         ),
   );
 
-  function toggle(field: string, hide: boolean) {
-    chosen = hide
-      ? [...chosen, field]
-      : chosen.filter((other) => other !== field);
+  /** Whether a field is hidden because all of the part it's in is. */
+  const inWhole = (field: string, hidden: string[]) =>
+    hidden.some((other) => field.startsWith(other + "."));
+  const covered = (field: string, hidden: string[]) =>
+    hidden.includes(field) || inWhole(field, hidden);
+
+  /** Hides or shows fields. What's in a part that's hidden as a whole needs no choice of its own. */
+  function toggle(fields: string[], hide: boolean) {
+    const rest = chosen.filter(
+      (other) =>
+        !fields.includes(other) &&
+        !fields.some((field) => other.startsWith(field + ".")),
+    );
+    chosen = hide ? [...rest, ...fields] : rest;
   }
-  const count = (fields: string[]) =>
-    fields.filter((field) => chosen.includes(field)).length;
+  function hiddenText(fields: string[]) {
+    const count = fields.filter((field) => covered(field, chosen)).length;
+    if (!count) return "";
+    return count === fields.length ? "All hidden" : count + " hidden";
+  }
+  const tabFields = ({ field, kinds }: (typeof data.tabs)[number]) =>
+    kinds.flatMap(({ kind }) =>
+      numbers.map((number) => field + "." + kind + number),
+    );
 </script>
 
 {#snippet option({ field, label }: Field)}
   <Label class="font-normal">
     <Checkbox
-      bind:checked={() => chosen.includes(field), (hide) => toggle(field, hide)}
+      disabled={inWhole(field, chosen)}
+      bind:checked={
+        () => covered(field, chosen), (hide) => toggle([field], hide)
+      }
     />
     <span class="[overflow-wrap:anywhere]">{label}</span>
+  </Label>
+{/snippet}
+
+{#snippet everything(fields: string[], whole: string | null)}
+  <Label class="mb-3 border-b pb-3">
+    <Checkbox
+      bind:checked={
+        () =>
+          whole
+            ? chosen.includes(whole)
+            : fields.every((field) => covered(field, chosen)),
+        (hide) => toggle(whole ? [whole] : fields, hide)
+      }
+    />
+    Everything
   </Label>
 {/snippet}
 
@@ -102,11 +154,11 @@
   </div>
 {/snippet}
 
-{#snippet trigger(label: string, hidden: number)}
+{#snippet trigger(label: string, hidden: string)}
   <Accordion.Trigger class="py-3">
     <span class="flex-1">{label}</span>
     <span class="mr-2 font-normal text-muted-foreground">
-      {hidden ? hidden + " hidden" : ""}
+      {hidden}
     </span>
   </Accordion.Trigger>
 {/snippet}
@@ -116,9 +168,13 @@
     <Accordion.Item value={group.label}>
       {@render trigger(
         group.label,
-        count(group.fields.map(({ field }) => field)),
+        hiddenText(group.fields.map(({ field }) => field)),
       )}
       <Accordion.Content>
+        {@render everything(
+          group.fields.map(({ field }) => field),
+          group.whole,
+        )}
         {@render options(group.fields)}
       </Accordion.Content>
     </Accordion.Item>
@@ -187,12 +243,9 @@
             {@render groups(main)}
             {#each data.tabs as tab (tab.field)}
               <Accordion.Item value={tab.field}>
-                {@render trigger(
-                  tab.label,
-                  chosen.filter((field) => field.startsWith(tab.field + "."))
-                    .length,
-                )}
+                {@render trigger(tab.label, hiddenText(tabFields(tab)))}
                 <Accordion.Content>
+                  {@render everything(tabFields(tab), tab.field)}
                   <div class="grid gap-4 sm:gap-3">
                     {#each tab.kinds as { kind, label } (kind)}
                       <div
