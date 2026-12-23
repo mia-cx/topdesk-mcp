@@ -1,5 +1,7 @@
+import { fieldLabel, modules, recordFields, recordLabels } from "./record-fields.js";
+import { fieldProblem, redactionTexts, textProblem } from "./redaction.js";
 import { fixedValue, kinds, knownFields, settingTypes } from "./settings.js";
-import { closedKey, instructionsKey, settingsKey } from "./worker-connections.js";
+import { closedKey, instructionsKey, redactionsKey, settingsKey } from "./worker-connections.js";
 
 const maxDescriptionLength = 500;
 const maxNameLength = 64;
@@ -10,6 +12,9 @@ const settingName = /^[a-z][a-z0-9_]{0,63}$/i;
 /** The field a setting changes. Two settings of one record type can't share it. */
 const fieldOf = ({ type, field, tab, kind, number }) => [type, field ?? [tab, kind, number].join(" ")].join(" ");
 
+/** The names in two lists that aren't in both. */
+const difference = (before, after) => ({ added: after.filter(name => !before.includes(name)), removed: before.filter(name => !after.includes(name)) });
+
 /**
  * The custom settings of an organisation's environments and their instructions for agents, stored per TOPdesk host. `TopdeskConnectionStore`
  * hands them to MCP with the credentials, and deletes them with the environment. A setting is `{ id, name,
@@ -17,7 +22,7 @@ const fieldOf = ({ type, field, tab, kind, number }) => [type, field ?? [tab, ki
  * record type a `tab` and `number`. `behaviour` is "keep" for a value that stays, "change" for one that's put
  * back after the change, "block" for a field that keeps agents from changing the record while it's ticked, and
  * "fill" for one that gets the same `value` in every change. Agents don't hear of the last, so it has no
- * description. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
+ * description. What's hidden from agents is `{ texts, patterns, fields }`, see `redaction`. `choose` says when agents have to give a value: "no", "always", or "fields" for changes to one of `fields`.
  */
 export class SettingsStore {
   constructor(ctx) {
@@ -28,6 +33,29 @@ export class SettingsStore {
   async environmentSettings(host) {
     const [settings = [], instructions = ""] = await Promise.all([settingsKey, instructionsKey].map(key => this.ctx.storage.get(key(host))));
     return { settings, instructions, types: settingTypes };
+  }
+
+  /**
+   * What's hidden from agents in the environment: the kinds of text as `texts` and the `patterns`, with the `kinds`
+   * an admin can choose, and per module its `label` and `records`, each `{ type, label, hidden }` with the `hidden`
+   * fields as `{ field, label }`.
+   */
+  async environmentRedactions(host) {
+    const { texts = [], patterns = [], fields = {} } = await this.ctx.storage.get(redactionsKey(host)) ?? {};
+    return {
+      texts, patterns, kinds: redactionTexts,
+      modules: modules.map(({ label, records }) => ({
+        label, records: Object.keys(records).map(type => ({
+          type, label: recordLabels[type],
+          hidden: (fields[type] ?? []).map(field => ({ field, label: type === "asset" ? field : fieldLabel(field) }))
+        }))
+      }))
+    };
+  }
+
+  /** The label and fields of a record type, as `recordFields` describes them, or null when there's no such type. */
+  recordType(type) {
+    return Object.hasOwn(recordFields, type) ? { label: recordLabels[type], ...recordFields[type] } : null;
   }
 
   /** Saves how agents should work in this environment, or removes that when it's empty. Returns whether it `changed`, or an `error` for the admin. */
@@ -66,6 +94,31 @@ export class SettingsStore {
       if (sameField) return { error: sameField.name + " already changes that field." };
       await storage.put(settingsKey(host), previous ? stored.map(other => other.id === id ? saved : other) : [...stored, saved]);
       return { changed: Object.keys(saved).filter(key => JSON.stringify(saved[key]) !== JSON.stringify(previous?.[key])) };
+    });
+  }
+
+  /** Saves which kinds of text agents don't see. Returns what was `added` and `removed`, or an `error` for the admin. */
+  async saveHiddenTexts(host, { texts, patterns }) {
+    const error = textProblem({ texts, patterns });
+    if (error) return { error };
+    const names = saved => [...(saved.texts ?? []).map(kind => redactionTexts.find(text => text.kind === kind).label), ...(saved.patterns ?? [])];
+    return this.#saveHidden(host, saved => ({ ...saved, texts: [...new Set(texts)], patterns: [...new Set(patterns)] }), names);
+  }
+
+  /** Saves which fields of a record type agents don't see. Returns what was `added` and `removed`, or an `error` for the admin. */
+  async saveHiddenFields(host, type, fields) {
+    const error = fieldProblem(type, fields);
+    if (error) return { error };
+    return this.#saveHidden(host, saved => ({ ...saved, fields: { ...saved.fields, [type]: [...new Set(fields)] } }), saved => saved.fields?.[type] ?? []);
+  }
+
+  #saveHidden(host, change, names) {
+    return this.ctx.storage.transaction(async storage => {
+      const [closed, saved = {}] = await Promise.all([storage.get(closedKey), storage.get(redactionsKey(host))]);
+      if (closed || !await this.#exists(storage, host)) return { error: "This environment was deleted." };
+      const changed = change(saved);
+      await storage.put(redactionsKey(host), changed);
+      return difference(names(saved), names(changed));
     });
   }
 

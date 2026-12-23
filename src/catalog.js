@@ -91,6 +91,28 @@ export function requestFields(detail) {
   return Object.assign({}, ...bodies.map(({ schema: body }) => schemaFields(detail.family, body)));
 }
 
+/**
+ * What's in one record that this operation answers with, by name: `fields` for something with parts, and else its `kind`,
+ * "text", "date", "number", "boolean" or "other".
+ */
+export function answerFields(detail) {
+  const visit = (node, seen) => {
+    const name = node?.$ref;
+    if (!node || seen.includes(name)) return { kind: "other" };
+    const { type, format, items, properties, allOf = [], oneOf = [], anyOf = [] } = name ? schema(detail.family, name) : node;
+    const within = name ? [...seen, name] : seen;
+    if (items) return visit(items, within);
+    const parts = [...allOf, ...oneOf, ...anyOf].map(part => visit(part, within));
+    const fields = Object.assign({}, ...parts.map(part => part.fields),
+      Object.fromEntries(Object.entries(properties ?? {}).map(([key, value]) => [key, visit(value, within)])));
+    if (Object.keys(fields).length) return { fields };
+    const known = parts.find(({ kind }) => kind && kind !== "other");
+    return known ?? { kind: type === "string" ? format?.startsWith("date") ? "date" : "text" : type === "integer" ? "number" : ["number", "boolean"].includes(type) ? type : "other" };
+  };
+  const answer = detail.responses?.["200"];
+  return visit(answer?.$ref || answer?.schema ? answer.schema ?? answer : Object.values(answer ?? {})[0]?.schema, []).fields ?? {};
+}
+
 /** Every operation's name. */
 export const operations = [...routes.keys()];
 

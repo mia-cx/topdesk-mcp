@@ -63,6 +63,41 @@ export function typedValue({ kind, value }: CustomSetting): string {
   return kind === "date" ? String(value).slice(0, 10) : String(value);
 }
 
+/** What admins hide from agents in an environment, see `environmentRedactions`. */
+export type Redactions = {
+  texts: string[];
+  patterns: string[];
+  /** A kind can be an `option` of another one, `insteadOf` which it's then used. */
+  kinds: {
+    kind: string;
+    label: string;
+    insteadOf?: string;
+    option?: string;
+  }[];
+  modules: {
+    label: string;
+    records: {
+      type: string;
+      label: string;
+      hidden: { field: string; label: string }[];
+    }[];
+  }[];
+};
+/** The record types agents can read in an environment, and its asset fields, see `ModuleFinder`. */
+export type FoundModules = {
+  types: string[];
+  assetFields: { field: string; label: string }[];
+};
+
+/** What an admin changed about what's hidden, for the audit log. */
+export const hidingDetail = (added: string[], removed: string[]) =>
+  [
+    added.length && "hid " + added.join(", "),
+    removed.length && "shows " + removed.join(", ") + " again",
+  ]
+    .filter(Boolean)
+    .join("; ");
+
 export type Account = { email: string | null; memberships: Membership[] };
 export type Directory = {
   members: { id: string; userId: string; role: Role; email: string }[];

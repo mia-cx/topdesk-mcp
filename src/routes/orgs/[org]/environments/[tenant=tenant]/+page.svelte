@@ -3,6 +3,7 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
@@ -129,6 +130,34 @@
 
   <Card.Root>
     <Card.Header>
+      <Card.Title>Redaction</Card.Title>
+      <Card.Description>
+        Hide fields, or text such as BSNs and dates, from agents. They can still
+        search for it.
+      </Card.Description>
+    </Card.Header>
+    {#if data.hidden.length}
+      <Card.Content>
+        <ul class="flex flex-wrap gap-2" aria-label="Hidden from agents">
+          {#each data.hidden as hidden (hidden)}
+            <li class="max-w-full">
+              <Badge variant="secondary" class="max-w-full">
+                <span class="truncate">{hidden}</span>
+              </Badge>
+            </li>
+          {/each}
+        </ul>
+      </Card.Content>
+    {/if}
+    <Card.Footer>
+      <Button href={base + data.host + "/redaction"} variant="outline">
+        Choose what to hide
+      </Button>
+    </Card.Footer>
+  </Card.Root>
+
+  <Card.Root>
+    <Card.Header>
       <Card.Title id="instructions-title">Instructions for agents</Card.Title>
       <Card.Description id="instructions-description">
         How your team works in TOPdesk, such as what your statuses mean and
@@ -155,9 +184,9 @@
     <Card.Header>
       <Card.Title>Delete environment</Card.Title>
       <Card.Description>
-        Deletes all its sign-in methods, custom settings and instructions,
-        disconnects every member's TOPdesk account, deletes their API tokens and
-        signs out all MCP clients.
+        Deletes all its sign-in methods, custom settings, redactions and
+        instructions, disconnects every member's TOPdesk account, deletes their
+        API tokens and signs out all MCP clients.
       </Card.Description>
     </Card.Header>
     <Card.Footer>

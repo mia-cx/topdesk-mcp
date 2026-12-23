@@ -1,7 +1,8 @@
 const entities = {
   __proto__: null,
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", euro: "€", deg: "°", middot: "·", bull: "•", hellip: "…",
-  ndash: "–", mdash: "—", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", szlig: "ß"
+  ndash: "–", mdash: "—", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", szlig: "ß",
+  ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", zwj: "\u200d", zwnj: "\u200c", lrm: "\u200e", rlm: "\u200f"
 };
 // Combining marks, for entities such as &eacute; and &Uuml;.
 const accents = {
@@ -24,6 +25,53 @@ function decodeEntity(entity, decimal, hex, name) {
   return entities[name] ?? (accents[accent] ? (letter + accents[accent]).normalize("NFC") : entity);
 }
 
+const entity = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});/iy;
+const readablePiece = /<(?<tag>[a-z/!][^<>]*)>|(?<entity>&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});)|(?<space>\s+)|(?<special>\p{Cf}|\p{Pd})|[^<&\s\p{Cf}\p{Pd}]+|[<&]/giu;
+/**
+ * A character as people read it between `before` and `after`, where any dash or space will do. Nothing for soft
+ * hyphens, direction marks and the like. Only a long dash between two words stays, because a hyphen would join them.
+ */
+const asRead = (character, before, after) => character.replace(/\p{Cf}/gu, "").replace(/\s/g, " ")
+  .replace(/\p{Pd}/gu, dash => /[\u2014\u2015]/.test(dash) && [before, after].every(other => /\p{L}/u.test(other)) ? dash : "-");
+const [newline, space] = ["\n", " "].map(character => character.charCodeAt(0));
+
+/**
+ * How TOPdesk's HTML reads, as `text`. A block starts a line, other formatting is left out, and characters are
+ * simplified by `asRead`. `source(at)` says which part of `html` the character at that place stands for, as
+ * `[start, end]`, which is empty for the start of a line. Answers can be megabytes, so it keeps numbers only.
+ */
+export function readable(html) {
+  const codes = new Uint16Array(html.length);
+  const starts = new Uint32Array(html.length);
+  let length = 0;
+  const add = (code, start) => {
+    if (code === space && codes[length - 1] === space) return;
+    codes[length] = code;
+    starts[length++] = start;
+  };
+  for (const { index, 0: piece, groups } of html.matchAll(readablePiece)) {
+    if (groups.tag !== undefined) {
+      if (blockTag.test(groups.tag)) add(newline, index);
+    } else if (groups.space) add(space, index);
+    else if (groups.entity || groups.special) {
+      const decoded = asRead(groups.special ?? decodedEntity(piece), String.fromCharCode(codes[length - 1] ?? space), html[index + piece.length] ?? "");
+      for (let at = 0; at < decoded.length; at++) add(decoded.charCodeAt(at), index);
+    } else for (let at = 0; at < piece.length; at++) add(piece.charCodeAt(at), index + at);
+  }
+  return {
+    text: Buffer.from(codes.buffer, 0, length * 2).toString("utf16le"),
+    source(at) {
+      const start = starts[at];
+      if (codes[at] === newline) return [start, start];
+      entity.lastIndex = start;
+      return [start, start + (html[start] === "&" && entity.exec(html)?.[0].length || 1)];
+    }
+  };
+}
+
+/** Decodes the entities in a text. */
+const decodedEntity = text => text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]{2,8}));/gi, decodeEntity);
+
 /** The text of TOPdesk's HTML, with a line for each block. */
 export function plainText(html = "") {
   const [start, ...pieces] = html.split("<");
@@ -34,7 +82,7 @@ export function plainText(html = "") {
     if (end < 0 || !/^[a-z/!]/i.test(piece)) text += "<" + piece;
     else text += (blockTag.test(piece) ? "\n" : "") + piece.slice(end + 1);
   }
-  return text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]{2,8}));/gi, decodeEntity)
+  return decodedEntity(text)
     .split("\n").map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
 }
 

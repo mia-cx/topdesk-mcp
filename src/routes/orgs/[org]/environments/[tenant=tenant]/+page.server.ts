@@ -8,6 +8,7 @@ import {
   typedValue,
   type CustomSetting,
   type Method,
+  type Redactions,
 } from "$lib/server/dashboard";
 import { knowledgeScope } from "../../../../../scopes.js";
 import {
@@ -79,6 +80,10 @@ export const load: PageServerLoad = async (event) => {
   } = await orgStore(env, event.params.org).environmentSettings(
     event.params.tenant,
   );
+  const redactions: Redactions = await orgStore(
+    env,
+    event.params.org,
+  ).environmentRedactions(event.params.tenant);
   return {
     host: event.params.tenant,
     instructions,
@@ -93,6 +98,22 @@ export const load: PageServerLoad = async (event) => {
         records: types.find((option) => option.type === type)?.label ?? type,
       };
     }),
+    hidden: [
+      ...redactions.kinds
+        .filter(({ kind }) => redactions.texts.includes(kind))
+        .map(({ label }) => label),
+      ...redactions.patterns,
+      ...redactions.modules
+        .flatMap(({ records }) => records)
+        .filter(({ hidden }) => hidden.length)
+        .map(
+          ({ label, hidden }) =>
+            label +
+            ": " +
+            hidden.length +
+            (hidden.length === 1 ? " field" : " fields"),
+        ),
+    ],
     methods: methods.map(({ envId, label, mode, everyone, members }) => {
       const chosen = Object.values(members);
       const some = chosen.filter((scopes) => scopes.length).length;

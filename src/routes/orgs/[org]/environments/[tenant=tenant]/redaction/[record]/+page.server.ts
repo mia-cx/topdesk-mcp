@@ -1,0 +1,87 @@
+import { error, fail, redirect } from "@sveltejs/kit";
+import {
+  adminMembership,
+  audit,
+  formActor,
+  hidingDetail,
+  signedIn,
+  type FoundModules,
+  type Redactions,
+} from "$lib/server/dashboard";
+import { orgStore } from "../../../../../../../worker-connections.js";
+import type { Actions, PageServerLoad } from "./$types";
+
+type RecordType = {
+  label: string;
+  groups: {
+    label: string;
+    main: boolean;
+    fields: { field: string; label: string }[];
+  }[];
+  /** The custom fields, five of each kind per tab. */
+  tabs: {
+    field: string;
+    label: string;
+    kinds: { kind: string; label: string }[];
+  }[];
+};
+
+export const load: PageServerLoad = async (event) => {
+  const { isAdmin } = await event.parent();
+  if (!isAdmin) error(403, "Only organisation admins can do that.");
+  const { env, user } = await signedIn(event);
+  const { org, tenant, record: type } = event.params;
+  const store = orgStore(env, org);
+  const [methods, record]: [{ host: string }[], RecordType | null] =
+    await Promise.all([store.listMethods(), store.recordType(type)]);
+  if (!record || !methods.some(({ host }) => host === tenant))
+    error(404, "Page not found.");
+  const redactions: Redactions = await store.environmentRedactions(tenant);
+  const hidden =
+    redactions.modules
+      .flatMap(({ records }) => records)
+      .find((item) => item.type === type)?.hidden ?? [];
+  if (type === "asset") {
+    // Each TOPdesk has its own fields for assets.
+    const { assetFields }: FoundModules = await store.findModules(tenant, user);
+    const known = new Set(assetFields.map(({ field }) => field));
+    const fields = [
+      ...hidden.filter(({ field }) => !known.has(field)),
+      ...assetFields,
+    ];
+    record.groups = fields.length
+      ? [{ label: "Fields", main: true, fields }]
+      : [];
+  }
+  return {
+    host: tenant,
+    type,
+    ...record,
+    hidden: hidden.map(({ field }) => field),
+  };
+};
+
+export const actions = {
+  default: async (event) => {
+    const { env, user, orgId, form } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    const { tenant, record: type } = event.params;
+    const store = orgStore(env, orgId);
+    const record: RecordType | null = await store.recordType(type);
+    if (!record) error(404, "Page not found.");
+    const fields = form.getAll("fields").map(String);
+    const {
+      error: message,
+      added,
+      removed,
+    } = await store.saveHiddenFields(tenant, type, fields);
+    if (message) return fail(400, { fields, message });
+    if (added.length || removed.length)
+      await audit(env, orgId, user, "Changed redaction", {
+        environment: tenant,
+        target: record.label,
+        detail: hidingDetail(added, removed),
+      });
+    redirect(303, "/orgs/" + orgId + "/environments/" + tenant + "/redaction");
+  },
+} satisfies Actions;

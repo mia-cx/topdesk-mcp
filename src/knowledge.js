@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { excerpt, matchesInPart, rankScore, scoreByWords, textParts, words, wordWeights } from "./knowledge-text.js";
+import { marker } from "./redaction.js";
 
 export const knowledgeList = "GET /services/knowledge-base-v1/knowledgeItems";
 export const knowledgeRead = knowledgeList + "/{identifier}";
@@ -93,10 +94,11 @@ async function searchTitles(call, query, signal) {
  * `search(query)` asks it for matches, see `searchKnowledge`. Titles are always searched as the caller, who
  * may see items that the index's environment can't. If one of the two fails, the other one still answers.
  * Each match is then read with `call`, as the caller, and only what TOPdesk returns to them comes back, so
- * the index never shows that something they can't open exists. `count(items)` hears which ones those were.
+ * the index never shows that something they can't open exists. `searchCall` reads the titles to search in, with
+ * what an admin hides from agents, and `cleaned` hides that in an excerpt, where lines have become one text. `count(items)` hears which ones those were.
  */
-export async function findKnowledgeItems({ search, count, call, url }, { query }, signal) {
-  const [indexed, titles] = await Promise.all([search?.(query), searchTitles(call, query, signal).catch(error => ({ error }))]);
+export async function findKnowledgeItems({ search, count, call, searchCall = call, cleaned = text => text, url }, { query }, signal) {
+  const [indexed, titles] = await Promise.all([search?.(query), searchTitles(searchCall, query, signal).catch(error => ({ error }))]);
   if (titles.error && !indexed) throw titles.error;
   const scores = new Map();
   for (const ranked of [indexed?.matches ?? [], titles.matches ?? []]) {
@@ -137,10 +139,10 @@ export async function findKnowledgeItems({ search, count, call, url }, { query }
     id,
     number,
     title: translation.content?.title,
-    excerpt: excerpt(textParts(translation.content ?? {}), query, part),
+    excerpt: cleaned(excerpt(textParts(translation.content ?? {}), query, part)),
     language: translation.language,
     updated: (translation.modificationDate ?? modificationDate)?.slice(0, isoDateLength),
-    ...(urls?.operator && { url: new URL(urls.operator, url).href })
+    ...(urls?.operator && !urls.operator.includes(marker) && { url: new URL(urls.operator, url).href })
   }));
   if (found.length) count?.(found.map(({ id, number, url }) => ({ id, number, url })));
   return {
