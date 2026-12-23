@@ -133,8 +133,10 @@ function withFields(fields, args) {
   return { args: { ...args, query }, added };
 }
 
+/** What TOPdesk calls the list in an answer with one, or undefined when the answer is the list, or has none. */
+const listName = data => Array.isArray(data) ? undefined : ["results", "item", "dataSet"].find(name => Array.isArray(data?.[name]));
 /** The records in an answer with a list of them, or null when it's something else. */
-const listed = data => [data, data?.results, data?.item].find(Array.isArray) ?? null;
+const listed = data => Array.isArray(data) ? data : data?.[listName(data)] ?? null;
 
 /** Takes these fields out of the records in an answer. */
 function leaveOut(data, fields) {
@@ -153,7 +155,7 @@ function leaveOut(data, fields) {
   const records = listed(data);
   if (!records) return tidy(data);
   const tidied = records.map(tidy);
-  return data === records ? tidied : { ...data, [data.results === records ? "results" : "item"]: tidied };
+  return data === records ? tidied : { ...data, [listName(data)]: tidied };
 }
 
 /**
@@ -359,7 +361,7 @@ export function redaction({ texts: kinds = [], words = [], questions = [], patte
     if (!records || !typeOf(args.operation)) return { ...result, headers, data: cleanRecord(data, record) };
     const about = new Map((listed(record) ?? []).map(other => [other?.id, other]));
     const cleaned = records.map(item => cleanRecord(item, about.get(item?.id) ?? record));
-    return { ...result, headers, data: data === records ? cleaned : { ...clean(Object.fromEntries(Object.entries(data).filter(([, value]) => value !== records)), hidden, []), [data.results === records ? "results" : "item"]: cleaned } };
+    return { ...result, headers, data: data === records ? cleaned : { ...clean(Object.fromEntries(Object.entries(data).filter(([, value]) => value !== records)), hidden, []), [listName(data)]: cleaned } };
   }
 
   /** Refuses requests that would return a hidden field under another name, or that would store the marker. */

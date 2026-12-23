@@ -138,7 +138,7 @@ const closings = [
 ];
 // These also just say thanks, so then only a name right below them counts.
 const thanks = ["(?:alvast |hartelijk |heel erg |bij voorbaat )?(?:be)?dank(?:t| je(?: wel)?| u(?: wel)?)?(?: alvast| bij voorbaat)?", "thanks?(?: you)?(?: (?:so|very) much| in advance)?", "danke(?: im voraus)?", "vielen dank(?: im voraus)?", "merci(?: d'avance)?", "gracias", "grazie", "obrigad[oa]"];
-const closing = new RegExp("^[ \\t]*(?:(?:" + closings.join("|") + ")(?![\\p{L}\\p{N}])|--(?= ?$))[ \\t]*[,.!]*[ \\t]*", "iu");
+const closing = new RegExp("^[ \\t]*(?:(?:" + closings.join("|") + ")(?![\\p{L}\\p{N}])|--(?= ?$))[ \\t]*[,.!:\\p{Pd}]*[ \\t]*", "iu");
 const thanked = new RegExp("^[ \\t]*(?:" + thanks.join("|") + ")[ \\t]*[,.!]*[ \\t]*$", "iu");
 // Where another message or something else begins.
 const boundary = new RegExp("^[ \\t]*(?:>|[-_=]{5,}|(?:van|from|von|de|verzonden|sent|gesendet|envoye|aan|to|an|onderwerp|subject|betreff|objet|datum|date) ?:|(?:op|on|am|le) .{4,80}(?:schreef|wrote|schrieb|a ecrit)|\\d{1,2}-\\d{1,2}-\\d{4},? \\d{1,2}:\\d{2}|p\\.?s\\.?[ :]|(?:" + known.join("|") + ")(?: ?\\([^()]*\\))?[ *]*[:?]?$)", "iu");
@@ -166,7 +166,7 @@ export function* signatures(text) {
     if (said === undefined && !thanked.test(own)) continue;
     const from = lines[index][0] + (said ?? own).length;
     const rest = said === undefined ? "" : text.slice(from, lines[index][1]).trim();
-    if (rest.length > maxClosingRest || (rest && !/[,.!]\s*$/.test(said) && !closingRest.test(rest))) continue;
+    if (rest.length > maxClosingRest || (rest && !/[,.!:\p{Pd}]\s*$/u.test(said) && !closingRest.test(rest))) continue;
     let last = index;
     for (let below = index + 1; below < lines.length && below - index <= maxSignatureLines; below++) {
       const content = line(below);

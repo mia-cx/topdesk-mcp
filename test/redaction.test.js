@@ -187,6 +187,11 @@ test("the values of hidden fields can be hidden in the rest of the answer too", 
   assert.equal((await list("GET /tas/api/incidents", { fields: "request,caller" }))[0].caller.dynamicName, "[redacted]");
   assert.equal(asked[0].fields, "request,caller");
 
+  const assets = await redaction({ fields: { asset: ["owner"] }, everywhere: ["asset"] }).apply(async ({ query }) => ({
+    status: 200, ok: true, headers: json, data: { dataSet: [Object.fromEntries(query.fields.split(",").map(name => [name, { name: "Laptop van Jan de Vries", owner: "Jan de Vries" }[name]]))] }
+  }))({ operation: "GET /tas/api/assetmgmt/assets", query: { fields: "name" } });
+  assert.deepEqual(assets.data, { dataSet: [{ name: "Laptop van [redacted]" }] });
+
   // Some lists leave fields out by themselves. Then it's asked for apart, and has to be about the same records.
   const change = (id, more) => ({ status: 200, ok: true, headers: json, data: { results: [{ id, ...more }] } });
   const changes = other => list("GET /tas/api/operatorChanges", undefined, query => query ? change(other, { requester: { name: "Jan de Vries" } }) : change("1", { briefDescription: "Laptop van Jan" }));
