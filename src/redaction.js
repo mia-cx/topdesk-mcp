@@ -96,15 +96,17 @@ const lastCharacter = (text, end) => /[\udc00-\udfff]/.test(text[end - 1]) ? tex
 const addresses = keepDomain => function* (text) {
   let previous = { at: -1, end: 0 };
   for (const { index: at, 0: found } of text.matchAll(atDomain)) {
-    const from = limit => {
+    const from = (limit, part = beforeAt) => {
       let start = at;
-      for (let character; start > limit && beforeAt.test(character = lastCharacter(text, start));) start -= character.length;
+      for (let character; start > limit && part.test(character = lastCharacter(text, start));) start -= character.length;
       return start;
     };
     const quoted = quotedName.exec(text.slice(Math.max(0, at - 2 * maxQuoted - 2), at));
     let start = quoted ? at - quoted[0].length : from(previous.end);
     // What looked like the end of the previous domain is this name.
     if (start === at) start = from(previous.at + 1);
+    // Something else is right in front of the @, such as a symbol, so then it's everything since the last space.
+    if (start === at) start = from(previous.end, /[^\s<>]/);
     const end = at + found.length;
     if (start < at) yield [start, keepDomain ? at : end];
     previous = { at, end };
