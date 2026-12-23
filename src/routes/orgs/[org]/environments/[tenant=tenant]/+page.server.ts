@@ -9,7 +9,6 @@ import {
   type CustomSetting,
   type Method,
   type Redactions,
-  waitUntil,
 } from "$lib/server/dashboard";
 import { knowledgeScope } from "../../../../../scopes.js";
 import {
@@ -61,7 +60,7 @@ const readers = (methods: Method[]) =>
 export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
-  const { env, user } = await signedIn(event);
+  const { env } = await signedIn(event);
   const methods = await methodsHere(env, event);
   const reader = methods.find(({ knowledge }) => knowledge);
   const status: KnowledgeStatus | null = reader
@@ -85,10 +84,6 @@ export const load: PageServerLoad = async (event) => {
     env,
     event.params.org,
   ).environmentRedactions(event.params.tenant);
-  // Asking TOPdesk takes a moment, so it's done before the admin opens the page that needs it.
-  waitUntil(event)(
-    orgStore(env, event.params.org).findModules(event.params.tenant, user),
-  );
   return {
     host: event.params.tenant,
     instructions,

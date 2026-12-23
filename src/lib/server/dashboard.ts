@@ -113,7 +113,7 @@ export async function signedIn(event: RequestEvent) {
   return { env, user: session.user as string };
 }
 
-export const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
+const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
   event.platform?.ctx.waitUntil(promise);
 
 /** The signed-in user's email and memberships, from the copy. Asked once per request. */

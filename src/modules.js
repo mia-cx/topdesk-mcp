@@ -1,5 +1,6 @@
 import { lookup } from "./catalog.js";
 import { createClient } from "./client.js";
+import { Fault } from "./fault.js";
 import { modules } from "./record-fields.js";
 import { connectionAccess } from "./scopes.js";
 import { clientConfig, isShared, modulesKey } from "./worker-connections.js";
@@ -15,7 +16,7 @@ const assetFields = {
 /**
  * Finds out which types of record agents can read in an environment. TOPdesk doesn't say which modules somebody
  * bought, so this asks each one for a record, with the sign-in methods that have a scope for it. The answers are
- * kept for a day, or until those methods change. `store` and `sessions` are the organisation's own.
+ * kept until those methods change, and after a day it asks again in the background. `store` and `sessions` are the organisation's own.
  */
 export class ModuleFinder {
   #finding = new Map();
@@ -34,12 +35,16 @@ export class ModuleFinder {
     const methods = (await this.store.listMethods()).filter(method => method.host === host);
     const version = JSON.stringify(methods.map(({ envId, version, scopes }) => [envId, version, scopes]));
     const known = await this.ctx.storage.get(modulesKey(host));
-    if (known?.version === version && known.at + freshMs > Date.now()) return known;
+    const current = known?.version === version;
+    if (current && known.at + freshMs > Date.now()) return known;
     const key = host + " " + userId;
     if (!this.#finding.has(key)) {
       this.#finding.set(key, this.#find(host, methods, version, userId).finally(() => this.#finding.delete(key)));
     }
-    return this.#finding.get(key);
+    const finding = this.#finding.get(key);
+    if (!current) return finding;
+    this.ctx.waitUntil(finding.catch(error => console.error(new Fault("Finding modules again failed", { cause: error }))));
+    return known;
   }
 
   async #find(host, methods, version, userId) {
