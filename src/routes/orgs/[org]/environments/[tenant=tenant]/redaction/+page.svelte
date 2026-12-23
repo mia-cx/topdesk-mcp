@@ -11,6 +11,7 @@
   import { Label } from "$lib/components/ui/label/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
+  import CountryPicker from "./CountryPicker.svelte";
   import type { PageProps } from "./$types";
 
   let { data, form }: PageProps = $props();
@@ -20,6 +21,7 @@
   let base = $derived(environment + "/redaction/");
   let texts: string[] = $derived(form?.values?.texts ?? data.texts);
   let patterns = $derived(form?.values?.patterns ?? data.patterns);
+  let countries: string[] = $derived(form?.values?.countries ?? data.countries);
 
   const maxNamed = 3;
   /** The first few names, and how many more there are. */
@@ -133,6 +135,14 @@
     </Card.Header>
     <Card.Content>
       <form method="POST" autocomplete="off" class="grid gap-6">
+        <div class="grid gap-2">
+          <Label for="countries">Countries</Label>
+          <CountryPicker
+            id="countries"
+            countries={data.countryList}
+            bind:chosen={countries}
+          />
+        </div>
         <div class="grid gap-3 sm:grid-cols-2">
           {#each data.kinds.filter(({ insteadOf }) => !insteadOf) as { kind, label } (kind)}
             {@const option = data.kinds.find(

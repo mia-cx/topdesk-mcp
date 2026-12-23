@@ -24,7 +24,16 @@ export const load: PageServerLoad = async (event) => {
     store.environmentRedactions(tenant),
     store.findModules(tenant, user),
   ]);
-  const { texts, words, patterns, codeLength, kinds, modules } = redactions;
+  const {
+    texts,
+    countries,
+    countryList,
+    words,
+    patterns,
+    codeLength,
+    kinds,
+    modules,
+  } = redactions;
   const labels = new Map(
     found.assetFields.map(({ field, label }) => [field, label]),
   );
@@ -34,6 +43,8 @@ export const load: PageServerLoad = async (event) => {
   return {
     host: tenant,
     texts,
+    countries,
+    countryList,
     words,
     patterns,
     codeLength,
@@ -63,6 +74,7 @@ export const actions = {
     const { tenant } = event.params;
     const values = {
       texts: form.getAll("texts").map(String),
+      countries: form.getAll("countries").map(String),
       words: String(form.get("words") ?? "")
         .split("\n")
         .map((word) => word.trim())

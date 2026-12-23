@@ -132,8 +132,8 @@
     <Card.Header>
       <Card.Title>Redaction</Card.Title>
       <Card.Description>
-        Hide fields, or text such as BSNs and dates, from agents. They can still
-        search for it.
+        Hide fields, or text such as ID numbers and dates, from agents. They can
+        still search for it.
       </Card.Description>
     </Card.Header>
     {#if data.hidden.length}
