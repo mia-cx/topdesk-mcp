@@ -2,7 +2,8 @@ import { RE2JS } from "re2js";
 import { lookup, operations } from "./catalog.js";
 import { readable } from "./knowledge-text.js";
 import { answersWith, isField, isPersonal, typeOf } from "./record-fields.js";
-import { codeLengths, nameFinders, textKinds, uuid, wordFinder } from "./redaction-texts.js";
+import { defaultCountries, isCountry } from "./countries.js";
+import { codeLengths, finderOf, nameFinders, textKinds, uuid, wordFinder } from "./redaction-texts.js";
 import { isRead } from "./scopes.js";
 
 /** What an agent sees in place of hidden data. */
@@ -42,7 +43,8 @@ const maxWordLength = 100;
 const maxWords = 200;
 
 /** What's wrong with the kinds of text, words and patterns to hide, for the admin, or null. */
-export function textProblem({ texts, words = [], patterns, codeLength = codeLengths.default }) {
+export function textProblem({ texts, countries = defaultCountries, words = [], patterns, codeLength = codeLengths.default }) {
+  if (!countries.every(isCountry)) return "Choose countries from the list.";
   if (texts.some(kind => !Object.hasOwn(textKinds, kind))) return "Choose what to hide.";
   if (!Number.isInteger(codeLength) || codeLength < codeLengths.min || codeLength > codeLengths.max) {
     return "Enter a length from " + codeLengths.min + " to " + codeLengths.max + " characters for keys and other long codes.";
@@ -132,15 +134,16 @@ const graphql = body => (typeof body === "string" ? body : typeof body?.query ==
 /**
  * What an environment's admins hide from agents, as `SettingsStore` keeps it: `fields` has the names of fields by
  * type of record, each the end of its path in an answer, and for the types in `everywhere` their values are hidden
- * in the rest of the answer too. `texts`, `words` and `patterns` say what to hide in any text, and `codeLength`
- * from how many characters something can be a key.
+ * in the rest of the answer too. `texts`, `words` and `patterns` say what to hide in any text, `countries`
+ * whose numbers, dates and addresses to look for, and `codeLength` from how many characters something can be a key.
  * `apply` wraps an identity's `call`, outside the read cache and the custom settings, which need the real values.
  * TOPdesk still searches and filters on the real values, so agents can find records by what's hidden in them.
  * `cleaned` hides text that the server put together itself.
  */
-export function redaction({ texts: kinds = [], words = [], patterns = [], fields = {}, everywhere = [], codeLength = codeLengths.default } = {}) {
-  const codes = kinds.filter(kind => textKinds[kind].finder).map(kind => textKinds[kind].finder(codeLength));
-  const texts = [...kinds.flatMap(kind => textKinds[kind].find ?? []), ...(words.length ? [wordFinder(words)] : []), ...patterns.map(pattern => {
+export function redaction({ texts: kinds = [], words = [], patterns = [], fields = {}, everywhere = [], countries = defaultCountries, codeLength = codeLengths.default } = {}) {
+  const finders = kinds.map(kind => ({ kind, find: finderOf(kind, { countries, codeLength }) }));
+  const codes = finders.filter(({ kind }) => kind === "code").map(({ find }) => find);
+  const texts = [...finders.filter(({ kind }) => kind !== "code").map(({ find }) => find), ...(words.length ? [wordFinder(words)] : []), ...patterns.map(pattern => {
     const compiled = RE2JS.compile(pattern);
     return function* (text) {
       for (const matcher = compiled.matcher(text); matcher.find();) yield [matcher.start(), matcher.end()];

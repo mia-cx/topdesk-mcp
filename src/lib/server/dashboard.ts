@@ -66,6 +66,9 @@ export function typedValue({ kind, value }: CustomSetting): string {
 /** What admins hide from agents in an environment, see `environmentRedactions`. */
 export type Redactions = {
   texts: string[];
+  /** The countries whose numbers, dates and addresses are hidden, by code. */
+  countries: string[];
+  countryList: { code: string; label: string }[];
   words: string[];
   patterns: string[];
   /** From how many characters something can be a key. */
@@ -77,6 +80,7 @@ export type Redactions = {
     insteadOf?: string;
     option?: string;
     lengths?: { default: number; min: number; max: number };
+    byCountry?: boolean;
   }[];
   modules: {
     label: string;
