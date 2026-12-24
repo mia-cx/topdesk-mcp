@@ -39,6 +39,16 @@
         <Card.Description>
           Your organisation manages your details and how you sign in.
         </Card.Description>
+      {:else}
+        {#await data.details then { password }}
+          {#if password === false}
+            <!-- WorkOS drops a Google login whose address no longer matches. -->
+            <Card.Description>
+              If you sign in with Google, set a password before you change your
+              email. Changing it can disconnect Google.
+            </Card.Description>
+          {/if}
+        {:catch}{/await}
       {/if}
     </Card.Header>
     <Card.Content class="grid gap-2">
