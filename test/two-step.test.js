@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Response } from "miniflare";
 import { organisation, users } from "./organisation-fixture.js";
 
 const list = { name: "list_incidents", args: {} };
 
 /** `organisation` with an environment that Bo already uses through MCP, before Ada requires two-step sign-in. */
 async function requiring(t) {
-  const fixture = await organisation(t);
+  const sent = [];
+  const fixture = await organisation(t, (request, url) => {
+    sent.push(url.pathname);
+    return Response.json([{ number: "I-42" }]);
+  });
   const { ada, bo, org, post, workos, use, connect, addEnvironment } = fixture;
-  const environment = await addEnvironment({ everyone: "on" });
+  const environment = await addEnvironment({ mode: "account", scopes: ["incidents.read", "incidents.write", "other.read"], everyone: "on" });
   const client = await connect(bo, environment);
   const mcp = async tokens => {
     const { isError, content } = await use({ Authorization: "Bearer " + tokens.access_token }, list.name, list.args);
@@ -18,7 +23,7 @@ async function requiring(t) {
   const accounts = workos.accounts;
   accounts[users.ada.id].twoStep = true;
   const require = () => post(org + "/settings?/twoStep", ada, { required: "yes" });
-  return { ...fixture, environment, client, mcp, accounts, require };
+  return { ...fixture, environment, client, mcp, accounts, require, sent };
 }
 
 /** Turns two-step sign-in on or off on the Account page. */
@@ -48,7 +53,7 @@ async function change({ request, workos, cookie }, session, name) {
 
 test("requiring two-step sign-in keeps members without it out until they turn it on", async t => {
   const fixture = await requiring(t);
-  const { ada, bo, org, request, post, page, approval, client, mcp, refresh, require, tools, environment } = fixture;
+  const { ada, bo, org, request, post, page, approval, client, mcp, refresh, require, tools, environment, use, sent } = fixture;
   assert.equal((await require()).status, 303);
   assert.equal((await page(org + "/settings", ada)).status, 200);
 
@@ -67,6 +72,11 @@ test("requiring two-step sign-in keeps members without it out until they turn it
   const refused = await mcp(client);
   assert.equal(refused.isError, true);
   assert.match(refused.text, /requires two-step sign-in, so nothing was sent.*https:\/\/fixture\.invalid\/orgs\/account/);
+  // Also for what TOPdesk tells anyone without credentials.
+  sent.length = 0;
+  const { content } = await use({ Authorization: "Bearer " + client.access_token }, "call", { operation: "GET /.well-known/oauth-authorization-server" });
+  assert.match(content[0].text, /requires two-step sign-in/);
+  assert.deepEqual(sent, []);
   const renewed = await refresh(client.refresh_token);
   assert.equal((await mcp(renewed)).isError, true);
   const screen = await approval(bo);
