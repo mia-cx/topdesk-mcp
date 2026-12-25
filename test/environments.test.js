@@ -123,7 +123,7 @@ test("people without a way to work as themselves choose the shared method they m
 });
 
 test("a client acts as a shared integration only where the member allowed it and the call asks for it", async t => {
-  const { ada, bo, org, page, post, robot, envId, own, approval, approve, connectTopdesk, exchange, rpc, use, authorization } = await fixture(t);
+  const { ada, bo, org, page, post, robot, envId, own, approval, approve, connectTopdesk, exchange, rpc, use, authorization, workos } = await fixture(t);
   await connectTopdesk(bo, { envId }, "code");
   assert.doesNotMatch((await approval(bo)).html, /name="also"/);
   await post(robot.path + "?/access", ada, { userId: "user_BO", access: "custom", scopes: "tasks.write" });
@@ -187,6 +187,13 @@ test("a client acts as a shared integration only where the member allowed it and
   assert.match(log, /bo@example\.com Claude [^@]*Create an Incident [^@]*acme\.topdesk\.net as Robot Done/);
   assert.match(log, /Connected an MCP client Claude also as Robot acme\.topdesk\.net/);
   assert.match(text((await page(org + "/clients", bo)).html), /acme\.topdesk\.net Read only Also as Robot/);
+
+  // While the member lacks the two-step sign-in their organisation requires, the integration is no way around it.
+  workos.accounts.user_ADA.twoStep = true;
+  await post(org + "/settings?/twoStep", ada, { required: "yes" });
+  assert.match(await both.call("create_incident", { as: "Robot", body: { briefDescription: "Bulk" } }), /^Error: .*requires two-step sign-in/);
+  assert.deepEqual(authorization, []);
+  await post(org + "/settings?/twoStep", ada, {});
 
   // It ends as soon as the member loses access to the integration, or its secret is replaced, and the rest goes on.
   await post(robot.path + "?/access", ada, { userId: "user_BO", access: "none" });

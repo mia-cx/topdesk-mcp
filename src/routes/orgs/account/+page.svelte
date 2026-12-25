@@ -194,7 +194,7 @@
       </Card.Root>
     {/if}
 
-    {#if details.twoStep || (details.twoStep === false && (!data.managed || data.requiredBy))}
+    {#if details.twoStep || (details.twoStep === false && data.offersTwoStep)}
       <Card.Root>
         <Card.Header>
           <Card.Title>Two-step sign-in</Card.Title>

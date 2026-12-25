@@ -56,7 +56,7 @@
       <Card.Content>
         <p role="alert" class="text-sm text-destructive">
           Turn on two-step sign-in for <a
-            href="/orgs/account"
+            href="/orgs/account?required={data.organisation.id}"
             class="underline"
           >
             your own account

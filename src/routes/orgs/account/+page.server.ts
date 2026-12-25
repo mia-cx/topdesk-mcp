@@ -44,11 +44,13 @@ export const load: PageServerLoad = async (event) => {
   );
   details.catch(() => {});
   const { memberships } = await account(event);
+  const required = event.url.searchParams.get("required");
   const requiring = memberships.find(
-    ({ organization_id }) =>
-      organization_id === event.url.searchParams.get("required"),
+    ({ organization_id }) => organization_id === required,
   );
   return {
+    /** Someone whose organisation signs them in only needs it for another one, and then the link says so. */
+    offersTwoStep: !isManaged(session) || required !== null,
     /** The organisation that sent them here to turn on two-step sign-in. */
     requiredBy:
       requiring && (await lacksTwoStep(event, requiring.organization_id))

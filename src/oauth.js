@@ -569,9 +569,14 @@ const sessionProblems = {
   unavailable: () => "TOPdesk couldn't renew the member's sign-in, so nothing was sent. Try again in a minute."
 };
 
-/** What a client hears for every TOPdesk operation while the organisation's two-step rule keeps the member out. */
-const twoStepProblem = origin => "The member's organisation requires two-step sign-in, so nothing was sent. Ask them to " +
-  "turn it on at " + origin + "/orgs/account and then try again. This client stays connected.";
+/**
+ * What a client hears for every TOPdesk operation while the organisation's two-step rule keeps the member out.
+ * A client from before the rule existed has no `sso` in its claims, so its member may only have to connect it again.
+ */
+const twoStepProblem = (origin, { orgId, sso }) =>
+  "The member's organisation requires two-step sign-in, so nothing was sent. Ask them to turn it on at " +
+  origin + "/orgs/account?required=" + orgId + " and then try again. This client stays connected." +
+  (sso === undefined ? " If they sign in through their organisation's own SSO, they can connect this client again instead." : "");
 
 /**
  * What a client can work with: the TOPdesk client `config`, the `actor` for the audit log, the name of the
@@ -584,18 +589,18 @@ async function liveGrant(env, claims, origin, waitUntil) {
   if (!credentials) return null;
   const { orgId, envId, userId } = claims;
   const { knowledge, settings, redactions, instructions, zeroRetention } = credentials;
-  const keptOut = credentials.twoStepRequired && !claims.sso && !await copiedTwoStep(env, waitUntil, userId);
+  const keptOut = credentials.twoStepRequired && !claims.sso && !await copiedTwoStep(env, waitUntil, userId)
+    ? twoStepProblem(origin, claims) : undefined;
   const actorFor = ({ envId, mode, label }) => ({ orgId, envId, userId, mode, environment: label, client: credentials.client });
-  if (keptOut) {
-    const signedOut = twoStepProblem(origin);
-    return {
-      actor: actorFor(credentials), knowledge: null, settings: [], redactions: {}, zeroRetention, others: [],
-      // Clients read these first, so they hear it right away.
-      instructions: instructions && signedOut, config: clientConfig(credentials, { signedOut })
-    };
-  }
-  const others = credentials.others.map(other => ({ name: other.name, config: clientConfig(other), actor: actorFor(other) }));
+  const others = credentials.others.map(other => ({
+    name: other.name, config: clientConfig(other, { signedOut: keptOut }), actor: actorFor(other)
+  }));
   const grant = { actor: actorFor(credentials), knowledge, settings, redactions, instructions, zeroRetention, others };
+  if (keptOut) {
+    // Clients read the instructions first, so they hear it right away.
+    return { ...grant, knowledge: null, settings: [], redactions: {}, instructions: instructions && keptOut,
+      config: clientConfig(credentials, { signedOut: keptOut }) };
+  }
   if (isShared(credentials.mode)) return { ...grant, config: clientConfig(credentials) };
   const store = orgStore(env, orgId);
   const [{ session, problem }, apiToken] = await Promise.all([
