@@ -42,6 +42,68 @@
     </Card.Content>
   </Card.Root>
 
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>Require two-step sign-in</Card.Title>
+      <Card.Description>
+        Members without it can't open this organisation or use it through MCP
+        until they turn it on. Your own SSO counts as two-step sign-in.
+      </Card.Description>
+    </Card.Header>
+    {#if data.twoStepRequired}
+      <Card.Content class="text-sm">Turned on.</Card.Content>
+    {:else if form?.needsTwoStep}
+      <Card.Content>
+        <p role="alert" class="text-sm text-destructive">
+          Turn on two-step sign-in for <a
+            href="/orgs/account"
+            class="underline"
+          >
+            your own account
+          </a> first.
+        </p>
+      </Card.Content>
+    {/if}
+    <Card.Footer>
+      {#if data.twoStepRequired}
+        <form method="POST" action="?/twoStep">
+          <Button
+            type="submit"
+            variant="outline"
+            aria-label="Stop requiring two-step sign-in"
+          >
+            Turn off
+          </Button>
+        </form>
+      {:else}
+        <AlertDialog.Root>
+          <AlertDialog.Trigger
+            class={buttonVariants({ variant: "outline" })}
+            aria-label="Require two-step sign-in"
+          >
+            Turn on
+          </AlertDialog.Trigger>
+          <AlertDialog.Content>
+            <AlertDialog.Header>
+              <AlertDialog.Title>Require two-step sign-in?</AlertDialog.Title>
+              <AlertDialog.Description>
+                Members without it lose access right away, and their MCP clients
+                stop working until they turn it on.
+              </AlertDialog.Description>
+            </AlertDialog.Header>
+            <form method="POST" action="?/twoStep">
+              <input type="hidden" name="required" value="yes" />
+              <AlertDialog.Footer>
+                <AlertDialog.Cancel type="button">Cancel</AlertDialog.Cancel>
+                <Button type="submit">Require it</Button>
+              </AlertDialog.Footer>
+            </form>
+          </AlertDialog.Content>
+        </AlertDialog.Root>
+      {/if}
+    </Card.Footer>
+  </Card.Root>
+
   {#if !data.zeroRetention}
     <Card.Root>
       <Card.Header>

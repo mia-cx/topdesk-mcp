@@ -1,6 +1,10 @@
 import { error, redirect, type RequestEvent } from "@sveltejs/kit";
 import { orgStore, storageReady } from "../../worker-connections.js";
-import { copiedAccount, copiedDirectory } from "../../workos-copy.js";
+import {
+  copiedAccount,
+  copiedDirectory,
+  copiedTwoStep,
+} from "../../workos-copy.js";
 import { authReady, getMembership, userSession } from "../../workos.js";
 
 type Env = Record<string, any>;
@@ -153,7 +157,13 @@ export function dashboardEnv(event: RequestEvent): Env | null {
   return authReady(env, event.url.origin) && storageReady(env) ? env : null;
 }
 
-export type Session = { user: string; sid: string | null; sso?: boolean };
+export type Session = {
+  user: string;
+  sid: string | null;
+  sso?: boolean;
+  /** The organisation whose own SSO signed them in, if that's certain. */
+  ssoOrg?: string | null;
+};
 
 /** Who is signed in, or null. Checked once per request. */
 export function currentSession(
@@ -174,6 +184,22 @@ export async function signedIn(event: RequestEvent) {
 
 const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
   event.platform?.ctx.waitUntil(promise);
+
+/**
+ * Whether the visitor may use an organisation that requires two-step sign-in. With the organisation's own SSO,
+ * its identity provider takes care of that.
+ */
+export async function hasTwoStep(event: RequestEvent, orgId: string) {
+  const { env, user, session } = await signedIn(event);
+  return session.ssoOrg === orgId || copiedTwoStep(env, waitUntil(event), user);
+}
+
+/** Whether the organisation requires two-step sign-in and the visitor doesn't have it. */
+export async function lacksTwoStep(event: RequestEvent, orgId: string) {
+  const { env } = await signedIn(event);
+  const required: boolean = await orgStore(env, orgId).twoStepRequired();
+  return required && !(await hasTwoStep(event, orgId));
+}
 
 /** The signed-in user's email and memberships, from the copy. Asked once per request. */
 export async function account(event: RequestEvent): Promise<Account> {

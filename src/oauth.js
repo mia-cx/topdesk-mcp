@@ -5,6 +5,7 @@ import { apiTokenScopes } from "./scopes.js";
 import { clampLifetime, exchangeTopdeskToken, grantedScope } from "./topdesk-oauth.js";
 import { clientConfig, environmentId, isShared, orgStore, storageReady } from "./worker-connections.js";
 import { getMembership, orgId as orgIdPattern, userSession } from "./workos.js";
+import { copiedTwoStep } from "./workos-copy.js";
 
 const flowCookie = "__Host-topdesk-oauth";
 const topdeskConnectCookie = "__Host-topdesk-connect";
@@ -365,7 +366,8 @@ export async function validateAuthorizeRequest(env, url) {
 /**
  * Issues a one-time code for the chosen environment, bound to the credential version the user
  * approved. `grant.checkedAt` is when membership was read, so a removal after that check still revokes the grant. `grant.also` lists
- * the `{ envId, version }` of shared methods that the client may act as too.
+ * the `{ envId, version }` of shared methods that the client may act as too, and `grant.sso` says whether the
+ * organisation's own SSO signed the user in.
  */
 export async function issueAuthorizationCode(env, flow, userId, grant) {
   // It names the organisation, whose storage keeps it.
@@ -383,6 +385,7 @@ export async function issueAuthorizationCode(env, flow, userId, grant) {
     envId: grant.envId,
     version: grant.version,
     also: grant.also,
+    sso: grant.sso,
     issuedAt: grant.checkedAt
   });
   await orgStore(env, grant.orgId).saveOAuthCode(codeHash, sealedRecord, expiresAt);
@@ -566,18 +569,31 @@ const sessionProblems = {
   unavailable: () => "TOPdesk couldn't renew the member's sign-in, so nothing was sent. Try again in a minute."
 };
 
+/** What a client hears for every TOPdesk operation while the organisation's two-step rule keeps the member out. */
+const twoStepProblem = origin => "The member's organisation requires two-step sign-in, so nothing was sent. Ask them to " +
+  "turn it on at " + origin + "/orgs/account and then try again. This client stays connected.";
+
 /**
  * What a client can work with: the TOPdesk client `config`, the `actor` for the audit log, the name of the
  * knowledge index it may search, the environment's custom settings, redactions and instructions for agents, whether the
  * organisation has zero data retention and the `others` it may act as, each with a `name`, `config` and
  * `actor`. Null when the grant doesn't hold anymore.
  */
-async function liveGrant(env, claims, origin) {
+async function liveGrant(env, claims, origin, waitUntil) {
   const credentials = await checkedGrant(env, claims);
   if (!credentials) return null;
   const { orgId, envId, userId } = claims;
   const { knowledge, settings, redactions, instructions, zeroRetention } = credentials;
+  const keptOut = credentials.twoStepRequired && !claims.sso && !await copiedTwoStep(env, waitUntil, userId);
   const actorFor = ({ envId, mode, label }) => ({ orgId, envId, userId, mode, environment: label, client: credentials.client });
+  if (keptOut) {
+    const signedOut = twoStepProblem(origin);
+    return {
+      actor: actorFor(credentials), knowledge: null, settings: [], redactions: {}, zeroRetention, others: [],
+      // Clients read these first, so they hear it right away.
+      instructions: instructions && signedOut, config: clientConfig(credentials, { signedOut })
+    };
+  }
   const others = credentials.others.map(other => ({ name: other.name, config: clientConfig(other), actor: actorFor(other) }));
   const grant = { actor: actorFor(credentials), knowledge, settings, redactions, instructions, zeroRetention, others };
   if (isShared(credentials.mode)) return { ...grant, config: clientConfig(credentials) };
@@ -681,6 +697,7 @@ export async function handleToken(request, env, url) {
       orgId: record.orgId,
       envId: record.envId,
       version: record.version,
+      sso: record.sso,
       issuedAt: record.issuedAt,
       scope: record.scope,
       resource: resource || record.resource,
@@ -718,6 +735,7 @@ export async function handleToken(request, env, url) {
       orgId: record.orgId,
       envId: record.envId,
       version: record.version,
+      sso: record.sso,
       issuedAt: record.issuedAt,
       scope: record.scope,
       resource: resource || record.resource,
@@ -729,7 +747,7 @@ export async function handleToken(request, env, url) {
 }
 
 /** What `liveGrant` returns for the grant behind an MCP access token, or null. `origin` is this server's. */
-export async function verifyAccessToken(env, authorizationHeader, origin) {
+export async function verifyAccessToken(env, authorizationHeader, origin, waitUntil) {
   if (!storageReady(env) || typeof authorizationHeader !== "string") return null;
   const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader.trim());
   if (!match) return null;
@@ -737,5 +755,5 @@ export async function verifyAccessToken(env, authorizationHeader, origin) {
   if (!token.startsWith(accessTokenPrefix)) return null;
   const data = await open(env.TOPDESK_STORAGE_PASSWORD, "mcp-access", token.slice(accessTokenPrefix.length));
   if (!data || data.exp <= Date.now()) return null;
-  return liveGrant(env, issuedGrant(data), origin);
+  return liveGrant(env, issuedGrant(data), origin, waitUntil);
 }

@@ -33,7 +33,8 @@
       How you sign in: your password, two-step sign-in and passkeys, and the
       browsers you're signed in with, with their approximate location. WorkOS
       stores these. This service passes your changes on without keeping them,
-      and only remembers for about a day which sessions you signed out.
+      and only remembers for about a day which sessions you signed out, and
+      whether you have two-step sign-in if an organisation of yours requires it.
     </li>
     <li>
       Your TOPdesk environments: their URL, how to sign in to them, OAuth client

@@ -4,6 +4,7 @@ import {
   adminMembership,
   audit,
   formActor,
+  hasTwoStep,
   signedIn,
   type Membership,
 } from "$lib/server/dashboard";
@@ -28,8 +29,12 @@ export const load: PageServerLoad = async (event) => {
   const { isAdmin } = await event.parent();
   if (!isAdmin) error(403, "Only organisation admins can do that.");
   const { env } = await signedIn(event);
-  const auditDays: number = await orgStore(env, event.params.org).auditDays();
-  return { auditDays };
+  const store = orgStore(env, event.params.org);
+  const [auditDays, twoStepRequired]: [number, boolean] = await Promise.all([
+    store.auditDays(),
+    store.twoStepRequired(),
+  ]);
+  return { auditDays, twoStepRequired };
 };
 
 export const actions = {
@@ -59,6 +64,25 @@ export const actions = {
       await audit(env, orgId, user, "Changed how long the audit log is kept", {
         detail: `${previous} days to ${days} days`,
       });
+    }
+    redirect(303, "/orgs/" + orgId + "/settings");
+  },
+  twoStep: async (event) => {
+    const { env, user, orgId, field } = await formActor(event);
+    await adminMembership(env, user, orgId);
+    const on = field("required") === "yes";
+    // Or they would lock themselves out.
+    if (on && !(await hasTwoStep(event, orgId)))
+      return fail(409, { needsTwoStep: true });
+    const store = orgStore(env, orgId);
+    if (on !== (await store.twoStepRequired())) {
+      await store.requireTwoStep(on);
+      await audit(
+        env,
+        orgId,
+        user,
+        on ? "Required two-step sign-in" : "Stopped requiring two-step sign-in",
+      );
     }
     redirect(303, "/orgs/" + orgId + "/settings");
   },

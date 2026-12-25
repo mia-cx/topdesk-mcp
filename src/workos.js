@@ -159,6 +159,20 @@ export async function startSignIn(env, returnTo = "/orgs") {
   return { location: url.href, cookie: await issue(env, flowCookie, { state, verifier, returnTo: safeReturnTo }, 600) };
 }
 
+/**
+ * The organisation whose own SSO signed this user in, or null when that isn't certain. WorkOS doesn't say whose
+ * connection was used, so it's only certain when just one of their organisations has SSO.
+ */
+async function ssoOrganization(env, userId) {
+  const members = await listUserMemberships(env, userId);
+  const withSso = await Promise.all(members.map(async ({ organization_id: id }) => {
+    const connections = await list(env, "connections", { organization_id: id });
+    return connections.some(({ state }) => state === "active") ? id : null;
+  }));
+  const [only, ...others] = withSso.filter(Boolean);
+  return only && !others.length ? only : null;
+}
+
 /** The WorkOS session an access token is for. It comes from WorkOS itself, so its signature needs no check. */
 function sessionId(accessToken) {
   try {
@@ -175,7 +189,7 @@ export async function finishSignIn(request, env, params) {
   if (!flow || params.get("state") !== flow.state || !code || params.has("error")) {
     return { status: 400, cookies };
   }
-  let user, method, sid;
+  let user, method, sid, ssoOrg;
   try {
     const response = await fetch(workos + "authenticate", {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
@@ -192,10 +206,11 @@ export async function finishSignIn(request, env, params) {
     if (typeof user?.id !== "string" || !userId.test(user.id)) {
       return { status: 403, cookies };
     }
+    ssoOrg = method === "SSO" ? await ssoOrganization(env, user.id) : null;
   } catch {
     return { status: 502, cookies };
   }
-  cookies.push(await issue(env, sessionCookie, { user: user.id, sid, sso: method === "SSO" }, sessionSeconds));
+  cookies.push(await issue(env, sessionCookie, { user: user.id, sid, sso: method === "SSO", ssoOrg }, sessionSeconds));
   const returnTo = flow.returnTo === "/oauth/authorize" ? "/oauth/authorize" : "/orgs";
   return { status: 303, cookies, returnTo, user: user.id };
 }
@@ -204,8 +219,8 @@ export async function finishSignIn(request, env, params) {
 export const copyOf = (env, id) => env.TOPDESK_CONNECTIONS.getByName("workos:" + id);
 
 /**
- * Who is signed in: their `user` ID, the `sid` of their WorkOS session and whether they signed in through
- * their organisation (`sso`). Null when they aren't, or when they ended this session from another one.
+ * Who is signed in: their `user` ID, the `sid` of their WorkOS session, whether they signed in through an
+ * organisation (`sso`) and which one, if that's certain (`ssoOrg`). Null when they aren't, or when they ended this session from another one.
  */
 export async function userSession(request, env) {
   const session = await read(request, env, sessionCookie);

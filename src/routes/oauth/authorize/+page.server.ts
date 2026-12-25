@@ -9,7 +9,7 @@ import {
   topdeskConnectCookieName,
   validateAuthorizeRequest,
 } from "../../../oauth.js";
-import { account, signedIn } from "$lib/server/dashboard";
+import { account, lacksTwoStep, signedIn } from "$lib/server/dashboard";
 import { stopReports } from "../../../monitoring.js";
 import { canWrite } from "../../../scopes.js";
 import {
@@ -45,13 +45,21 @@ type OwnMethod = {
  * hasn't connected their TOPdesk account yet isn't `ready`, and connects it before approving.
  * `also` lists the shared methods they may let the client act as too, next to working as themselves.
  * Each `key` includes the credential version, so approving after an admin changed the
- * method fails instead of granting access to credentials the user never saw.
+ * method fails instead of granting access to credentials the user never saw. `blocked` are the organisations
+ * that require two-step sign-in, which the user doesn't have.
  */
 async function choicesForUser(event: RequestEvent) {
   const { env, user } = await signedIn(event);
   const { memberships } = await account(event);
+  const blockedOrNot = await Promise.all(
+    memberships.map(({ organization_id }) =>
+      lacksTwoStep(event, organization_id),
+    ),
+  );
+  const blocked = memberships.filter((_, index) => blockedOrNot[index]);
+  const open = memberships.filter((_, index) => !blockedOrNot[index]);
   const perOrg = await Promise.all(
-    memberships.map(async ({ organization_id: orgId, organization_name }) => {
+    open.map(async ({ organization_id: orgId, organization_name }) => {
       const store = orgStore(env, orgId);
       if (await store.zeroRetention()) stopReports();
       const [all, connected]: [OwnMethod[], string[]] = await Promise.all([
@@ -93,7 +101,7 @@ async function choicesForUser(event: RequestEvent) {
       });
     }),
   );
-  return perOrg
+  const environments = perOrg
     .flat()
     .sort(
       (a, b) =>
@@ -101,6 +109,15 @@ async function choicesForUser(event: RequestEvent) {
         a.host.localeCompare(b.host) ||
         (a.as ?? "").localeCompare(b.as ?? ""),
     );
+  return {
+    environments,
+    blocked: blocked.map(
+      ({ organization_id: id, organization_name: name }) => ({
+        id,
+        name,
+      }),
+    ),
+  };
 }
 
 export const load: PageServerLoad = async (event) => {
@@ -140,7 +157,7 @@ export const load: PageServerLoad = async (event) => {
     redirect(303, "/auth/login?next=/oauth/authorize");
   }
 
-  const environments = await choicesForUser(event);
+  const { environments, blocked } = await choicesForUser(event);
   const query = event.url.searchParams;
   const justConnected = environments.find(
     ({ envId, ready }) => ready && envId === query.get("connected"),
@@ -151,6 +168,7 @@ export const load: PageServerLoad = async (event) => {
     nonce: flow.nonce as string,
     email: (await account(event)).email,
     environments,
+    blocked,
     selected:
       (
         justConnected ??
@@ -197,7 +215,7 @@ export const actions = {
       );
     }
     const checkedAt = Date.now();
-    const environments = await choicesForUser(event);
+    const { environments } = await choicesForUser(event);
     const match = environments.find(
       (item) => item.key === form.get("environment"),
     );
@@ -243,6 +261,7 @@ export const actions = {
       envId: match.envId,
       version: match.version,
       also: also.map(({ envId, version }) => ({ envId, version })),
+      sso: session.ssoOrg === match.orgId,
       checkedAt,
     });
     event.cookies.delete(oauthFlowCookieName, {

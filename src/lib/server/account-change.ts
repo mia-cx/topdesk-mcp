@@ -70,11 +70,28 @@ export async function accountActor(event: RequestEvent) {
   return { ...signedInAs, field };
 }
 
+/**
+ * Stops people whose organisation manages their details, except for their two-step sign-in: another
+ * organisation they're in can require that.
+ */
+export function checkManaged(session: Session, change?: Change) {
+  if (isManaged(session) && change !== "two-step" && change !== "no-two-step")
+    error(403, "Your organisation manages your details.");
+}
+
 /** Like `accountActor`, but not for people whose organisation manages their details. */
 export async function detailsActor(event: RequestEvent) {
   const signedInAs = await accountActor(event);
-  if (isManaged(signedInAs.session))
-    error(403, "Your organisation manages your details.");
+  checkManaged(signedInAs.session);
+  return signedInAs;
+}
+
+/** Like `detailsActor`, for the steps that two-step sign-in has too. */
+export async function changeActor(event: RequestEvent) {
+  const signedInAs = await accountActor(event);
+  const { env, session } = signedInAs;
+  const current = await saved(event, env, session, changeCookie);
+  checkManaged(session, current?.pending.change);
   return signedInAs;
 }
 

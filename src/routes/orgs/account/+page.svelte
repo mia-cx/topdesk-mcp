@@ -32,6 +32,19 @@
     </Alert.Root>
   {/if}
 
+  {#if data.requiredBy}
+    <Alert.Root>
+      <Alert.Title>{data.requiredBy} requires two-step sign-in</Alert.Title>
+      <Alert.Description>
+        <p>Turn it on to open this organisation and use it through MCP.</p>
+        <form method="POST" action="?/start" class="mt-2">
+          <input type="hidden" name="change" value="two-step" />
+          <Button type="submit">Turn on two-step sign-in</Button>
+        </form>
+      </Alert.Description>
+    </Alert.Root>
+  {/if}
+
   <Card.Root>
     <Card.Header>
       <Card.Title>Email</Card.Title>
@@ -181,7 +194,7 @@
       </Card.Root>
     {/if}
 
-    {#if !data.managed && details.twoStep !== null}
+    {#if details.twoStep || (details.twoStep === false && (!data.managed || data.requiredBy))}
       <Card.Root>
         <Card.Header>
           <Card.Title>Two-step sign-in</Card.Title>

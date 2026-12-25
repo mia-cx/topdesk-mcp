@@ -101,12 +101,23 @@
             {/each}
           </fieldset>
         </form>
-      {:else}
+      {:else if !data.blocked.length}
         <p class="text-sm text-muted-foreground">
           You don't have access to a TOPdesk environment yet. Add one on the
           dashboard or ask an admin, then connect again from your MCP client.
         </p>
       {/if}
+      {#each data.blocked as organisation (organisation.id)}
+        <p class="text-sm text-muted-foreground">
+          {organisation.name} requires two-step sign-in.
+          <a
+            href="/orgs/account?required={organisation.id}"
+            class="text-foreground underline"
+          >
+            Turn it on
+          </a>, then connect again from your MCP client.
+        </p>
+      {/each}
     </Card.Content>
     <Card.Footer class="flex gap-2">
       {#if data.environments.length}

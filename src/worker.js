@@ -185,7 +185,8 @@ async function route(request, env, ctx) {
   let zeroRetention = false;
   let others = [];
   if (authorization !== null) {
-    ({ config, actor, knowledge, settings, redactions, instructions, zeroRetention, others } = await verifyAccessToken(env, authorization, url.origin) ?? {});
+    ({ config, actor, knowledge, settings, redactions, instructions, zeroRetention, others } = await verifyAccessToken(
+      env, authorization, url.origin, promise => ctx.waitUntil(promise)) ?? {});
     if (!config) return unauthorizedResponse(url.origin, "invalid_token");
   } else if (token !== null) {
     ({ config, actor, knowledge, settings, redactions, instructions, zeroRetention } = await storedConnection(env, token) ?? {});
