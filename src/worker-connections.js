@@ -66,7 +66,8 @@ export async function storedConnection(env, token) {
  * Maps stored environment credentials to the TOPdesk client config. An API account signs in with
  * Basic auth. The other modes store an OAuth client: an application integration gets its own token
  * by client credentials, and a user-delegated integration works with a member's TOPdesk `session`, plus their
- * personal API token if they have one. Without a session, `signedOut` says what to tell the client.
+ * personal API token if they have one. Without a session, `signedOut` says what to tell the client. In every
+ * mode it means that nothing can be sent.
  */
 export function clientConfig({ mode, url, id, secret, scopes }, { session, signedOut, apiToken } = {}) {
   const config = { TOPDESK_URL: url, TOPDESK_SCOPES: scopeSetting(mode, scopes, session?.scope) };
@@ -78,6 +79,7 @@ export function clientConfig({ mode, url, id, secret, scopes }, { session, signe
       ...(apiToken && { TOPDESK_USERNAME: apiToken.loginName, TOPDESK_API_KEY: apiToken.token })
     };
   }
+  if (signedOut) return { ...config, TOPDESK_SIGNED_OUT: signedOut };
   return mode === "account"
     ? { ...config, TOPDESK_USERNAME: id, TOPDESK_API_KEY: secret }
     : { ...config, TOPDESK_CLIENT_ID: id, TOPDESK_CLIENT_SECRET: secret };
@@ -109,6 +111,7 @@ const connectionLabel = (method, name) => hostOf(method) + (isShared(method.mode
 // Durable Object storage deletes at most 128 keys per call.
 const maxDeleteBatch = 128;
 export const closedKey = "closed";
+const twoStepKey = "twoStepRequired";
 const envKey = envId => "env:" + envId;
 const settingsPrefix = "settings:";
 /** Where the custom settings of an environment are, see `SettingsStore`. */
@@ -167,6 +170,15 @@ export class TopdeskConnectionStore {
 
   async #methods() {
     return [...(await this.ctx.storage.list({ prefix: "env:" })).values()];
+  }
+
+  /** Whether members need two-step sign-in to use this organisation. */
+  async twoStepRequired() {
+    return Boolean(await this.ctx.storage.get(twoStepKey));
+  }
+
+  requireTwoStep(on) {
+    return on ? this.ctx.storage.put(twoStepKey, true) : this.ctx.storage.delete(twoStepKey);
   }
 
   /** Whether members without scopes of their own may use the method. */
@@ -477,7 +489,7 @@ export class TopdeskConnectionStore {
    * Credentials for an MCP grant authorized at `issuedAt`, or null once the user has been removed
    * from the organisation since then or has no access to the environment. With a `grantId`, the
    * client's grant must also not be revoked, `client` is the client's name, and `others` are the credentials
-   * of the shared methods it may act as too.
+   * of the shared methods it may act as too. `twoStepRequired` is for the caller to check.
    */
   async grantCredentials(envId, userId, issuedAt, grantId = null) {
     const grant = grantId === null ? null : await this.#useGrant(userId, grantId);
@@ -490,7 +502,10 @@ export class TopdeskConnectionStore {
       const other = await this.credentials(envId, userId);
       return other?.version === version && isShared(other.mode) ? other : null;
     }));
-    return { ...credentials, client: grant?.clientName ?? null, others: others.filter(Boolean) };
+    return {
+      ...credentials, client: grant?.clientName ?? null, others: others.filter(Boolean),
+      twoStepRequired: await this.twoStepRequired()
+    };
   }
 
   /**

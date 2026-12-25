@@ -1,5 +1,6 @@
 import { fail, redirect, type RequestEvent } from "@sveltejs/kit";
 import {
+  changeActor,
   continueChange,
   detailsActor,
   finishChange,
@@ -9,7 +10,7 @@ import {
 } from "$lib/server/account-change";
 import { account } from "$lib/server/dashboard";
 import { changeAccount, sendCode } from "../../../../workos-account.js";
-import { forget } from "../../../../workos-copy.js";
+import { forget, twoStepId } from "../../../../workos-copy.js";
 import type { Actions, PageServerLoad } from "./$types";
 
 const maxEmailLength = 254;
@@ -32,8 +33,8 @@ export const load: PageServerLoad = async (event) => {
 };
 
 /** For a step that comes after the code sent to the current address. Without that, it starts over. */
-async function provenChange(event: RequestEvent) {
-  const { env, user, field } = await detailsActor(event);
+async function provenChange(event: RequestEvent, actor = detailsActor) {
+  const { env, user, field } = await actor(event);
   const { pending, token } = await submittedChange(event, field("id"));
   const { proof } = pending;
   if (!proof) redirect(303, "/orgs/account/change");
@@ -64,7 +65,7 @@ async function enrol(
 export const actions = {
   /** Checks the code sent to the current address, and makes the change if nothing else is needed for it. */
   code: async (event) => {
-    const { env, field } = await detailsActor(event);
+    const { env, user, field } = await changeActor(event);
     const { pending, token } = await submittedChange(event, field("id"));
     const { elevatedAccessToken: proof, message } = await changeAccount(
       env,
@@ -87,6 +88,7 @@ export const actions = {
             elevatedAccessToken: proof,
           }));
       if (removed.message) return fail(400, { message: removed.message });
+      if (pending.change === "no-two-step") await forget(env, twoStepId(user));
       finishChange(event, pending.change);
     }
     await continueChange(event, proven);
@@ -94,7 +96,7 @@ export const actions = {
     redirect(303, "/orgs/account/change");
   },
   resend: async (event) => {
-    const { env, field } = await detailsActor(event);
+    const { env, field } = await changeActor(event);
     const { pending, token } = await submittedChange(event, field("id"));
     const { challengeId, message } = await sendCode(env, token);
     if (!challengeId) return fail(400, { message });
@@ -144,17 +146,21 @@ export const actions = {
   },
   /** Shows a new secret, because the page can't show the last one again. */
   enrol: async (event) => {
-    const { env, pending, token } = await provenChange(event);
+    const { env, pending, token } = await provenChange(event, changeActor);
     return enrol(event, env, token, pending);
   },
   twoStep: async (event) => {
-    const { env, field, pending, token, proof } = await provenChange(event);
+    const { env, user, field, pending, token, proof } = await provenChange(
+      event,
+      changeActor,
+    );
     const { message } = await changeAccount(env, token, "verifyTotp", {
       elevatedAccessToken: proof,
       authenticationChallengeId: pending.twoStepChallengeId,
       code: enteredCode(field("code")),
     });
     if (message) return fail(400, { message });
+    await forget(env, twoStepId(user));
     finishChange(event, "two-step");
   },
 } satisfies Actions;

@@ -118,6 +118,12 @@ function device(userAgent = "") {
   return [browser, system].filter(Boolean).join(" on ") || "Unknown device";
 }
 
+/** Whether the user has two-step sign-in turned on. AuthKit then asks for a code when they sign in. */
+export async function twoStepOn(env, userId) {
+  const { me } = await ask(env, await accountToken(env, userId), "{ me { mfaEnabled } }");
+  return me.mfaEnabled === true;
+}
+
 /** How the user signs in, and where they're signed in. `sessionId` is the session that asks. */
 export async function accountDetails(env, userId, sessionId) {
   const { me, authenticationSettings: settings, passkeys, sessions } = await ask(env, await accountToken(env, userId), `{

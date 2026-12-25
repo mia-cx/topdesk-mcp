@@ -13,7 +13,7 @@ export const env = {
 
 /**
  * In-memory WorkOS: users sign in with their key as the authorization code.
- * A user with `sso` signs in through their organisation. `memberships` and `invitations` are exposed so tests
+ * A user with `sso` signs in through an organisation, and `ssoOrganizations` has the IDs of those with SSO. `memberships` and `invitations` are exposed so tests
  * can accept invites, and `accounts` holds how each user signs in and the codes that were sent.
  */
 export function fakeWorkos(people) {
@@ -23,6 +23,7 @@ export function fakeWorkos(people) {
   const organizations = new Map();
   const memberships = new Map();
   const invitations = new Map();
+  const ssoOrganizations = new Set();
   let nextId = 0;
   const id = prefix => prefix + "_" + String(++nextId).padStart(4, "0");
   const membership = (organization_id, user_id, role = "member") => {
@@ -130,6 +131,10 @@ export function fakeWorkos(people) {
     const [area, resource, recordId, action] = url.pathname.slice(1).split("/");
     const body = method === "POST" || method === "PUT" ? await request.json().catch(() => ({})) : null;
     if (url.pathname === "/widgets/token") return Response.json({ token: "widget-" + body.user_id }, { status: 201 });
+    if (area === "connections") {
+      const on = ssoOrganizations.has(url.searchParams.get("organization_id"));
+      return Response.json({ data: [{ state: "draft" }, ...(on ? [{ state: "active" }] : [])], list_metadata: {} });
+    }
     if (area === "organizations") {
       if (method === "POST") {
         const org = { id: id("org"), name: body.name };
@@ -198,7 +203,7 @@ export function fakeWorkos(people) {
     failRemovals: false,
     /** What was asked from the Widgets API. */
     queries: [],
-    organizations, memberships, invitations, users, sessions, accounts, handle,
+    organizations, memberships, invitations, ssoOrganizations, users, sessions, accounts, handle,
     /** Accepts a pending invite the way AuthKit would. */
     accept(email) {
       const invitation = [...invitations.values()].find(invite => invite.email === email && invite.state === "pending");

@@ -177,6 +177,8 @@ export function createClient(env, send = fetch, cache = null, access = connectio
         preview: { operation, family: detail.family, path: url.pathname, query, fields, responses: detail.responses }
       };
     }
+    // Before anything is sent, also what needs no credentials or uses a personal API token.
+    if (env.TOPDESK_SIGNED_OUT) throw new Error(env.TOPDESK_SIGNED_OUT);
     if (token) {
       if (!env.TOPDESK_CLIENT_ID || !env.TOPDESK_CLIENT_SECRET) {
         throw new Error("Set TOPDESK_CLIENT_ID and TOPDESK_CLIENT_SECRET for token exchange");
@@ -193,8 +195,6 @@ export function createClient(env, send = fetch, cache = null, access = connectio
         await pendingGrant;
         signal.throwIfAborted();
       }
-      // Also when there's a personal API token, because disconnecting TOPdesk stops everything a client does there.
-      if (env.TOPDESK_SIGNED_OUT) throw new Error(env.TOPDESK_SIGNED_OUT);
       const auth = login ? initialAuth : apiToken ? basicAuth(env) : authorization;
       if (!auth) throw new Error("Configure TOPDESK_USERNAME with TOPDESK_API_KEY or TOPDESK_APPLICATION_PASSWORD, or configure OAuth");
       headers.set("authorization", auth);

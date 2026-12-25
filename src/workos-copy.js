@@ -1,5 +1,6 @@
 import { Fault } from "./fault.js";
 import { copyOf, getUser, listInvitations, listOrgMemberships, listOrgUsers, listUserMemberships, sessionSeconds } from "./workos.js";
+import { twoStepOn } from "./workos-account.js";
 
 const copyKey = "workosCopy";
 const endedKey = "endedSessions";
@@ -65,9 +66,10 @@ export class WorkosCopy {
  * The copy of what `load` answers for `id`, or the answer itself when there's no copy yet. A copy older than
  * half a minute is still used, and refreshed after the response with `waitUntil`. So a change made in WorkOS
  * itself shows up one page later. If refreshing fails the copy is dropped, so that nobody keeps access they
- * may have lost. The dashboard's own changes call `forget`.
+ * may have lost. The dashboard's own changes call `forget`. A copy for which `usable` is false doesn't
+ * count anymore once it's that old.
  */
-async function copied(env, waitUntil, id, load) {
+async function copied(env, waitUntil, id, load, usable = () => true) {
   const copy = copyOf(env, id);
   const { value, at, version } = await copy.recallWorkos();
   const refresh = async () => {
@@ -75,8 +77,9 @@ async function copied(env, waitUntil, id, load) {
     await copy.rememberWorkos(version, answer);
     return answer;
   };
-  if (value === undefined) return refresh();
-  if (Date.now() - at > freshMs) {
+  const old = Date.now() - at > freshMs;
+  if (value === undefined || (old && !usable(value))) return refresh();
+  if (old) {
     waitUntil(refresh().catch(async error => {
       console.error(new Fault("Refreshing the copy from WorkOS failed", { cause: error }));
       await copy.forgetWorkos();
@@ -90,6 +93,13 @@ export const copiedAccount = (env, waitUntil, userId) => copied(env, waitUntil, 
   const [memberships, user] = await Promise.all([listUserMemberships(env, userId), getUser(env, userId)]);
   return { email: user?.email ?? null, memberships };
 });
+
+/** Under which `id` to `forget` whether a user has two-step sign-in. */
+export const twoStepId = userId => "two-step:" + userId;
+
+/** Whether the user has two-step sign-in on. An old no is asked again, so nobody stays out who just turned it on. */
+export const copiedTwoStep = (env, waitUntil, userId) =>
+  copied(env, waitUntil, twoStepId(userId), () => twoStepOn(env, userId), on => on);
 
 /** An organisation's `members`, each `{ id, userId, role, email }`, and pending `invitations`, each `{ id, email }`. */
 export const copiedDirectory = (env, waitUntil, organizationId) => copied(env, waitUntil, organizationId, async () => {

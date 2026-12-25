@@ -2,12 +2,13 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import {
   accountActor,
   changes,
+  checkManaged,
   detailsActor,
   isManaged,
   startChange,
   type AccountDetails,
 } from "$lib/server/account-change";
-import { signedIn } from "$lib/server/dashboard";
+import { account, lacksTwoStep, signedIn } from "$lib/server/dashboard";
 import {
   accountDetails,
   accountToken,
@@ -42,7 +43,19 @@ export const load: PageServerLoad = async (event) => {
     session.sid,
   );
   details.catch(() => {});
+  const { memberships } = await account(event);
+  const required = event.url.searchParams.get("required");
+  const requiring = memberships.find(
+    ({ organization_id }) => organization_id === required,
+  );
   return {
+    /** Someone whose organisation signs them in only needs it for another one, and then the link says so. */
+    offersTwoStep: !isManaged(session) || required !== null,
+    /** The organisation that sent them here to turn on two-step sign-in. */
+    requiredBy:
+      requiring && (await lacksTwoStep(event, requiring.organization_id))
+        ? requiring.organization_name
+        : null,
     managed: isManaged(session),
     done: results[event.url.searchParams.get("done") ?? ""] ?? null,
     details,
@@ -88,8 +101,9 @@ export const actions = {
   },
   /** Starts a change that needs a code from the current email address first. */
   start: async (event) => {
-    const { env, user, field } = await detailsActor(event);
+    const { env, user, session, field } = await accountActor(event);
     const change = changes.find((name) => name === field("change"));
+    checkManaged(session, change);
     if (!change) error(400, "Choose what to change.");
     const token = await accountToken(env, user);
     const { challengeId, message } = await sendCode(env, token);

@@ -1,6 +1,10 @@
 import * as Sentry from "@sentry/cloudflare";
-import type { Handle, HandleServerError } from "@sveltejs/kit";
-import { dashboardEnv } from "$lib/server/dashboard";
+import { redirect, type Handle, type HandleServerError } from "@sveltejs/kit";
+import {
+  currentSession,
+  dashboardEnv,
+  lacksTwoStep,
+} from "$lib/server/dashboard";
 import { isReporting, reportFor, stopReports } from "./monitoring.js";
 import { orgStore } from "./worker-connections.js";
 import { orgId } from "./workos.js";
@@ -14,6 +18,9 @@ export const handle: Handle = async ({ event, resolve }) => {
     event.locals.zeroRetention = await orgStore(env, org).zeroRetention();
     if (event.locals.zeroRetention) stopReports();
     else reportFor(org);
+    // Here, so that it holds for every page and form of the organisation.
+    if ((await currentSession(event, env)) && (await lacksTwoStep(event, org)))
+      redirect(303, "/orgs/account?required=" + org);
   }
   const response = await resolve(event);
   if (!privatePath.test(event.url.pathname)) return response;
