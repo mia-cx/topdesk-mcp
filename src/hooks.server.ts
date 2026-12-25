@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/cloudflare";
-import { redirect, type Handle, type HandleServerError } from "@sveltejs/kit";
+import { redirect } from "@sveltejs/kit";
+import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
 import {
   currentSession,
   dashboardEnv,
@@ -40,13 +41,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 };
 
 /** Reports faults, and gives the error page a code to find the report by. The Worker sets Sentry up. */
-export const handleError: HandleServerError = ({
-  error,
-  event,
-  status,
-  message,
-}) => {
-  if (status < 500) return { message };
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+  if (kind !== "unknown") return;
   if (isReporting()) {
     // A form's action is in the query, such as `?/save`. For a page that only opens, anything can be there.
     const action =
@@ -54,8 +50,7 @@ export const handleError: HandleServerError = ({
         ? event.url.search.match(/^\?\/(\w{1,30})/)?.[1]
         : undefined;
     const contexts = { page: { route: event.route.id, action } };
-    return { message, code: Sentry.captureException(error, { contexts }) };
+    return { code: Sentry.captureException(error, { contexts }) };
   }
   console.error(error);
-  return { message };
 };

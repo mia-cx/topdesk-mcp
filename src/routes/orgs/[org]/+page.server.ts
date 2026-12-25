@@ -168,7 +168,7 @@ export const actions = {
       sameSite: "lax",
       maxAge: 600,
     });
-    redirect(303, started.location);
+    redirect(303, started.location, { external: true });
   },
   disconnect: async (event) => {
     const { env, user, orgId, field } = await formActor(event);

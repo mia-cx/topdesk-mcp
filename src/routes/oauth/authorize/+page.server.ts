@@ -1,4 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
+import { env } from "cloudflare:workers";
 import {
   issueAuthorizationCode,
   oauthFlowCookieName,
@@ -27,6 +28,9 @@ const flowCookieOptions = {
   sameSite: "lax" as const,
   maxAge: 600,
 };
+
+/** Approving and connecting lead to the MCP client's registered redirect URI and to TOPdesk. */
+const external = { external: true };
 
 type OwnMethod = {
   envId: string;
@@ -121,7 +125,6 @@ async function choicesForUser(event: RequestEvent) {
 }
 
 export const load: PageServerLoad = async (event) => {
-  const env = event.platform?.env ?? {};
   if (!authReady(env, event.url.origin) || !storageReady(env)) {
     error(503, "OAuth is unavailable on this server.");
   }
@@ -132,7 +135,7 @@ export const load: PageServerLoad = async (event) => {
     event.url.searchParams.has("response_type")
   ) {
     const result = await validateAuthorizeRequest(env, event.url);
-    if (result.redirectError) redirect(302, result.redirectError);
+    if (result.redirectError) redirect(302, result.redirectError, external);
     if (result.errorPage || !result.flow) {
       error(result.status ?? 400, result.errorPage ?? "Invalid OAuth request.");
     }
@@ -185,7 +188,6 @@ export const actions = {
     if (event.request.headers.get("Origin") !== event.url.origin) {
       error(403, "Submit the form from this site.");
     }
-    const env = event.platform?.env ?? {};
     const session = await userSession(event.request, env);
     if (!session) {
       redirect(303, "/auth/login?next=/oauth/authorize");
@@ -212,6 +214,7 @@ export const actions = {
           error_description: "The user denied access.",
           state: flow.state,
         }),
+        external,
       );
     }
     const checkedAt = Date.now();
@@ -254,7 +257,7 @@ export const actions = {
         started.cookieValue,
         flowCookieOptions,
       );
-      redirect(303, started.location);
+      redirect(303, started.location, external);
     }
     const code = await issueAuthorizationCode(env, flow, session.user, {
       orgId: match.orgId,
@@ -276,6 +279,7 @@ export const actions = {
         code,
         state: flow.state,
       }),
+      external,
     );
   },
 } satisfies Actions;

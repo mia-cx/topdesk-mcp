@@ -59,7 +59,7 @@ export const load: PageServerLoad = async (event) => {
     entries.map(({ userId }) => userId).filter((id) => id && !emails.has(id)),
   );
   await Promise.all(
-    [...former].map(async (id) => emails.set(id!, await emailOf(event, id!))),
+    [...former].map(async (id) => emails.set(id!, await emailOf(id!))),
   );
   return {
     reads,

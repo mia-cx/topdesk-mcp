@@ -44,8 +44,8 @@
     "@cloudflare/workers-types": "5.20261217.1",
     "@lucide/svelte": "1.94.0",
     "@sentry/cli": "4.8.0",
-    "@sveltejs/adapter-cloudflare": "7.2.10",
-    "@sveltejs/kit": "2.70.4",
+    "@sveltejs/adapter-cloudflare": "8.0.3",
+    "@sveltejs/kit": "3.7.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tailwindcss/vite": "4.3.5",
     "bits-ui": "2.24.1",
@@ -65,5 +65,10 @@
     "vite": "8.4.4",
     "wrangler": "4.176.0",
     "yaml": "2.9.1"
+  },
+  "overrides": {
+    "runed": {
+      "@sveltejs/kit": "$@sveltejs/kit"
+    }
   }
 }

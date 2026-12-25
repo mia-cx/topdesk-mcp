@@ -1,4 +1,5 @@
 import { error, redirect, type RequestEvent } from "@sveltejs/kit";
+import { env as workerEnv, waitUntil } from "cloudflare:workers";
 import { orgStore, storageReady } from "../../worker-connections.js";
 import {
   copiedAccount,
@@ -151,10 +152,11 @@ export type Directory = {
   invitations: { id: string; email: string }[];
 };
 
-/** The platform env when WorkOS sign-in and storage are configured, else null. */
+/** The Worker's env when WorkOS sign-in and storage are configured, else null. */
 export function dashboardEnv(event: RequestEvent): Env | null {
-  const env = event.platform?.env ?? {};
-  return authReady(env, event.url.origin) && storageReady(env) ? env : null;
+  return authReady(workerEnv, event.url.origin) && storageReady(workerEnv)
+    ? workerEnv
+    : null;
 }
 
 export type Session = {
@@ -182,16 +184,13 @@ export async function signedIn(event: RequestEvent) {
   return { env, user: session.user, session };
 }
 
-const waitUntil = (event: RequestEvent) => (promise: Promise<unknown>) =>
-  event.platform?.ctx.waitUntil(promise);
-
 /**
  * Whether the visitor may use an organisation that requires two-step sign-in. With the organisation's own SSO,
  * its identity provider takes care of that.
  */
 export async function hasTwoStep(event: RequestEvent, orgId: string) {
   const { env, user, session } = await signedIn(event);
-  return session.ssoOrg === orgId || copiedTwoStep(env, waitUntil(event), user);
+  return session.ssoOrg === orgId || copiedTwoStep(env, waitUntil, user);
 }
 
 /** Whether the organisation requires two-step sign-in and the visitor doesn't have it. */
@@ -204,29 +203,22 @@ export async function lacksTwoStep(event: RequestEvent, orgId: string) {
 /** The signed-in user's email and memberships, from the copy. Asked once per request. */
 export async function account(event: RequestEvent): Promise<Account> {
   const { env, user } = await signedIn(event);
-  return (event.locals.account ??= copiedAccount(env, waitUntil(event), user));
+  return (event.locals.account ??= copiedAccount(env, waitUntil, user));
 }
 
 /** The people in the route's organisation, from the copy. Check that the visitor is one of them first. */
 export function directory(event: RequestEvent): Promise<Directory> {
-  return copiedDirectory(
-    event.platform?.env,
-    waitUntil(event),
-    event.params.org,
-  );
+  return copiedDirectory(workerEnv, waitUntil, event.params.org);
 }
 
 /**
  * The email address of someone who may have left the organisation, from the copy. Their ID if WorkOS can't
  * say, so that a change is still logged.
  */
-export async function emailOf(
-  event: RequestEvent,
-  userId: string,
-): Promise<string> {
+export async function emailOf(userId: string): Promise<string> {
   const known: Account | null = await copiedAccount(
-    event.platform?.env,
-    waitUntil(event),
+    workerEnv,
+    waitUntil,
     userId,
   ).catch(() => null);
   return known?.email ?? userId;
