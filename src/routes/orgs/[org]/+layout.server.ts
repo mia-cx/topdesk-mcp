@@ -1,3 +1,4 @@
+import { waitUntil } from "cloudflare:workers";
 import {
   account,
   directory,
@@ -21,7 +22,7 @@ export const load: LayoutServerLoad = async (event) => {
     await forget(env, user);
   }
   // Has the copy ready for the pages that show people. If this fails, those ask again and show the error.
-  event.platform?.ctx.waitUntil(directory(event).catch(() => {}));
+  waitUntil(directory(event).catch(() => {}));
   return {
     organisation: { id: org, name: member.organization_name },
     isAdmin: member.role === "admin",

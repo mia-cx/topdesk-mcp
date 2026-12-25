@@ -258,7 +258,7 @@ export const actions = {
       );
       await audit(env, orgId, user, "Changed a member's access", {
         ...about,
-        target: (await emailOf(event, userId)) + " for " + method.label,
+        target: (await emailOf(userId)) + " for " + method.label,
         detail:
           access === "default"
             ? "default"

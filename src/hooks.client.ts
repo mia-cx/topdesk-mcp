@@ -1,7 +1,11 @@
 import * as Sentry from "@sentry/browser";
-import type { HandleClientError } from "@sveltejs/kit";
+import type { HandleClientError } from "@sveltejs/kit/hooks";
 import { page } from "$app/state";
-import { env } from "$env/dynamic/public";
+import {
+  PUBLIC_SENTRY_DSN,
+  PUBLIC_SENTRY_ENVIRONMENT,
+  PUBLIC_SENTRY_RELEASE,
+} from "$app/env/public";
 import { dataCollection, scrubEvent } from "$lib/scrub.js";
 
 // Without Dedupe, as in monitoring.js.
@@ -18,9 +22,9 @@ const isSilent = () =>
 
 // Errors only: no timings, clicks, sessions or recordings from the browser.
 Sentry.init({
-  dsn: env.PUBLIC_SENTRY_DSN,
-  environment: env.PUBLIC_SENTRY_ENVIRONMENT,
-  release: env.PUBLIC_SENTRY_RELEASE,
+  dsn: PUBLIC_SENTRY_DSN,
+  environment: PUBLIC_SENTRY_ENVIRONMENT,
+  release: PUBLIC_SENTRY_RELEASE,
   dataCollection,
   integrations: (defaults) =>
     defaults.filter(({ name }) => integrations.includes(name)),
@@ -29,11 +33,10 @@ Sentry.init({
     isSilent() ? null : (scrubEvent(event, hint) as Sentry.ErrorEvent),
 });
 
-export const handleError: HandleClientError = ({ error, status, message }) =>
-  status < 500 || !Sentry.isEnabled() || isSilent()
-    ? { message }
+export const handleError: HandleClientError = ({ kind, error }) =>
+  kind !== "unknown" || !Sentry.isEnabled() || isSilent()
+    ? undefined
     : {
-        message,
         code: Sentry.captureException(error, {
           contexts: { page: { route: page.route.id } },
         }),

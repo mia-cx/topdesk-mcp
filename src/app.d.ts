@@ -13,10 +13,6 @@ declare global {
       /** The signed-in user's account, once something on the page asked for it. */
       account?: Promise<import("$lib/server/dashboard").Account>;
     }
-    interface Platform {
-      env: Record<string, any>;
-      ctx: { waitUntil(promise: Promise<unknown>): void };
-    }
   }
 }
 

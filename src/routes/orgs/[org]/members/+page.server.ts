@@ -104,7 +104,7 @@ export const actions = {
     await updateMembershipRole(env, target.id, role);
     await forget(env, orgId, target.user_id);
     await audit(env, orgId, user, "Changed a member's role", {
-      target: await emailOf(event, target.user_id),
+      target: await emailOf(target.user_id),
       detail: role,
     });
     back(orgId);
@@ -133,7 +133,7 @@ export const actions = {
       await store.removeMember(target.user_id, true);
     }
     await audit(env, orgId, user, "Removed a member", {
-      target: await emailOf(event, target.user_id),
+      target: await emailOf(target.user_id),
     });
     if (target.user_id === user) redirect(303, "/orgs");
     back(orgId);
